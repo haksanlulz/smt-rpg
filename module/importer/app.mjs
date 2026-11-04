@@ -13,7 +13,7 @@ import { GENERAL_PAGES, BOSS_PAGES, PRINTED_OFFSET, parseDemons, verifyDemons }
   from "./demon-parse.mjs";
 import { MAGATAMA_PAGE, MAGATAMA_PROSE, parseMagatama, verifyMagatama }
   from "./magatama-parse.mjs";
-import { SKILL_PAGES, parseSkillList, verifySkillList } from "./skill-parse.mjs";
+import { SKILL_PAGES, TALK_PAGES, parseSkillList, verifySkillList } from "./skill-parse.mjs";
 import { ITEM_PAGES, GEAR_PAGE, parseGearItems, verifyGearItems } from "./gear-parse.mjs";
 import { loadPdfjs, extractPages } from "./extract.mjs";
 import { buildDemonSystem, buildDemonSkills } from "../helpers/compendium.mjs";
@@ -143,6 +143,7 @@ export default class SMTImporterApp extends HandlebarsApplicationMixin(Applicati
     for (let p = BOSS_PAGES[0]; p <= BOSS_PAGES[1]; p++) indices.push(p + PRINTED_OFFSET);
     for (let p = MAGATAMA_PROSE[0]; p <= MAGATAMA_PAGE; p++) indices.push(p + PRINTED_OFFSET);
     for (let p = SKILL_PAGES[0]; p <= SKILL_PAGES[1]; p++) indices.push(p + PRINTED_OFFSET);
+    for (let p = TALK_PAGES[0]; p <= TALK_PAGES[1]; p++) indices.push(p + PRINTED_OFFSET);
     for (let p = ITEM_PAGES[0]; p <= GEAR_PAGE; p++) indices.push(p + PRINTED_OFFSET);
     const maxIndex = Math.max(...indices);
 

@@ -861,7 +861,8 @@ export default class SMTItem extends Item {
         rejectClose: false,
         modal: false
       }).catch(() => false);
-      await startNegotiation({ talker: actor, target, skillName: this.name, impressMatch: !!impressMatch });
+      await startNegotiation({ talker: actor, target, skillName: this.name,
+        impressMatch: !!impressMatch, modifier: this.system.talk?.modifier });
       return;
     }
 

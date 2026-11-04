@@ -190,7 +190,7 @@ if (existsSync(MAGATAMA)) {
   console.log("  SKIPPED: magatama-stats.json absent — magatama parity leg did not run.");
 }
 
-// ------------------------------------------------- ch4 skill-list parity (248)
+// ------------------------------------------ ch4 skill-list parity (248 + 26 talk)
 
 const { parseSkillList, verifySkillList } = await import("../module/importer/skill-parse.mjs");
 
@@ -223,12 +223,28 @@ if (existsSync(SKILLS)) {
     const refMagatama = JSON.parse(readFileSync(MAGATAMA, "utf8")).magatama;
     const sv = verifySkillList(portSkills, reference, refMagatama, junk);
     eq(sv.errs, [], "ported skill verifier: zero errors");
-    eq(sv.distinct, 248, "ported skill verifier: 248 distinct");
+    eq(sv.distinct, 274, "ported skill verifier: 274 distinct including 26 talk skills");
     eq(sv.crossChecked, 863, "ported skill verifier: 863 costs cross-checked");
     const dissent = sv.warns.filter(w => w.includes("kept as printed"));
     eq(dissent.length, 4, "…the four outvoted book slips are warned, not errored");
     ok(sv.warns.some(w => w.includes("Makajamaon")), "…Makajamaon resolves from the corpus");
-    ok(sv.warns.some(w => w.includes("Jive Talk")), "…and the Jive Talk gap is named");
+    ok(!sv.warns.some(w => w.includes("Jive Talk")), "Jive Talk no longer has an import gap");
+    const talks = portSkills.filter(s => s.kind === "talk");
+    eq(talks.length, 26, "all 26 printed talk skills are present");
+    eq(talks.filter(s => s.use === "approach").length, 16, "16 approach skills");
+    eq(talks.filter(s => s.use === "support").length, 10, "10 support skills");
+    const jive = talks.find(s => s.name === "Jive Talk");
+    eq([jive?.use, jive?.modifier, jive?.page, jive?.impress, jive?.offend],
+      ["approach", 20, 112, [], []], "Jive Talk metadata matches rendered p.112");
+    eq(talks.find(s => s.name === "Pester")?.impress,
+      [{ speaker: "Female+Youth", subject: "Male" }, { speaker: "Child", subject: "Adult/Youth" }],
+      "Pester preserves both printed profile pairs");
+    eq(talks.find(s => s.name === "Intimidate")?.impress,
+      [{ speaker: "Level higher than the subject's", subject: "" }, { speaker: "Adult/Youth", subject: "Child" }],
+      "Intimidate preserves its merged condition and second profile");
+    const missingTalk = verifySkillList(portSkills.filter(s => s.name !== "Jive Talk"), reference, refMagatama, junk);
+    ok(missingTalk.errs.some(e => e.includes("Jive Talk")), "removing Jive Talk fails Magatama completeness");
+    ok(missingTalk.errs.some(e => e.includes("26 distinct talk")), "removing one talk row fails the table count");
   }
 } else {
   console.log("  SKIPPED: skill-stats.json absent — skill parity leg did not run.");

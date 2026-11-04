@@ -25,8 +25,8 @@ export function hpDemand(demonMaxHp) {
 }
 
 // Negotiation-check bonus a talk skill grants (p.75/112).
-export function talkCheckBonus(isTalkSkill) {
-  return isTalkSkill ? SMT.negotiation.talkBonus : 0;
+export function talkCheckBonus(isTalkSkill, modifier) {
+  return isTalkSkill ? (Number.isFinite(modifier) ? modifier : SMT.negotiation.talkBonus) : 0;
 }
 
 // Conversation stoppers the engine can decide (p.73); returns an i18n key or null.
@@ -54,7 +54,7 @@ async function _canDriveNegotiation(talker, target) {
 }
 
 // Begin a negotiation (p.72): gate, roll the check, post the GM-driven card.
-export async function startNegotiation({ talker, target, skillName, impressMatch = false }) {
+export async function startNegotiation({ talker, target, skillName, impressMatch = false, modifier }) {
   if (!talker || !target) return null;
 
   // Conversation stoppers (p.73).
@@ -79,7 +79,7 @@ export async function startNegotiation({ talker, target, skillName, impressMatch
 
   // +talkBonus% (p.75/112); impress match widens crit via the hasMight path (p.76).
   const baseTN = Number(talker.system.negotiationTN) || 0;
-  const tn = baseTN + talkCheckBonus(true);
+  const tn = baseTN + talkCheckBonus(true, modifier);
 
   const roll = new Roll("1d100");
   await roll.evaluate();

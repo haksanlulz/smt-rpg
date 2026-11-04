@@ -242,9 +242,7 @@ for (const s of skills) {
 }
 
 // The point of the whole unit: every Magatama, at its own top learn level, hands its
-// fiend a set of real skills. Two talk skills have no definition in the ch4 list and are
-// named here rather than allowed to look like a parse failure.
-const TALK_NOT_IMPORTED = new Set(["Jive Talk", "Stone Hunt"]);
+// fiend a set of real skills, including the separately printed talk tables.
 for (const m of magatama) {
   const top = Math.max(...m.skills.map(s => s.learnLv));
   const plan = magatamaLearnPlan({
@@ -254,7 +252,6 @@ for (const m of magatama) {
   });
   eq(plan.learn.length, m.skills.length, `${m.name}: all ${m.skills.length} skills owed at level ${top}`);
   for (const s of plan.learn) {
-    if (TALK_NOT_IMPORTED.has(s.skillName)) continue;
     const entry = entryFor(s.skillName);
     ok(entry.listed || entry.corpus, `${m.name}: ${s.skillName} has a definition`);
     const system = buildSkillSystem(entry);
@@ -263,16 +260,18 @@ for (const m of magatama) {
   }
 }
 
-// Exactly ONE Magatama skill has no definition anywhere. Both talk skills are missing
-// from the ch4 import — that table is not read — but Stone Hunt is printed on a stat
-// block and so still resolves; Jive Talk is on neither. A second name appearing here
-// means the ch4 import lost a table rather than the book omitting a skill.
+// No exceptions: Jive Talk must resolve from the talk table, and Stone Hunt's
+// full table record must supersede its abbreviated stat-block printing.
 const unresolved = magatama.flatMap(m => m.skills.map(s => s.name))
   .filter(n => !listedBy.has(skillKey(n)) && !corpusBy.has(skillKey(n)));
-eq([...new Set(unresolved)].sort(), ["Jive Talk"],
-  "Jive Talk is the only Magatama skill with no definition in either printing");
-ok(!listedBy.has(skillKey("Stone Hunt")) && corpusBy.has(skillKey("Stone Hunt")),
-  "Stone Hunt is absent from the ch4 import but recovered from the stat blocks");
+eq([...new Set(unresolved)].sort(), [], "every Magatama skill has a definition");
+for (const name of ["Jive Talk", "Stone Hunt"]) {
+  const entry = entryFor(name);
+  eq(entry.listed?.kind, "talk", `${name} is defined by the talk table`);
+  const system = buildSkillSystem(entry);
+  eq(system.skillType, SMT.talk.approachType, `${name} is an approach skill`);
+  eq(system.talk?.modifier, 20, `${name} keeps its printed negotiation modifier`);
+}
 
 console.log(`\nsmt-rpg skill-learning tests: ${passed} passed, ${failed} failed`);
 if (failed) {

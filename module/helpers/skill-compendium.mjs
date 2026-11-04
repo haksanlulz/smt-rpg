@@ -1,4 +1,4 @@
-// Skill compendium: the ch4 skill list (p.97-110), so a skill can be built by NAME
+// Skill compendium: the ch4 skill lists (p.97-110, p.112-113), so a skill can be built by NAME
 // rather than only as a copy of some demon's row.
 //
 // Same arrangement as the demon and Magatama compendiums: the data file is not shipped
@@ -102,6 +102,9 @@ export function targetsFrom(effect, corpusTarget) {
 // blocks print no type, the COST RESOURCE decides it -- that is the book's own division,
 // not an inference of ours. Element still overrides for the two non-attacking columns.
 export function skillTypeFrom({ listed, corpus }) {
+  if (listed?.kind === "talk") {
+    return listed.use === "support" ? CONFIG.SMT.talk.supportType : CONFIG.SMT.talk.approachType;
+  }
   if (corpus?.type) return mapSkillType(corpus.type);
   if (!listed) return "support";
   if (listed.kind === "passive") return "passive";
@@ -200,6 +203,24 @@ export function attackRiders(effect) {
 export function buildSkillSystem(entry) {
   const { listed, corpus } = entry ?? {};
   const effect = listed?.effect || corpus?.effect || "";
+  // Talk has its own columns; combat fields in a stat-block printing must not
+  // overwrite the approach/support classification or the negotiation modifier.
+  if (listed?.kind === "talk") {
+    return {
+      skillType: skillTypeFrom({ listed, corpus }),
+      element: "none",
+      cost: { value: 0, resource: "none" },
+      power: 0,
+      targets: "1",
+      effectDescription: effect,
+      inheritanceType: String(corpus?.traits ?? "").trim(),
+      talk: {
+        modifier: listed.modifier,
+        impress: (listed.impress ?? []).map(row => ({ ...row })),
+        offend: (listed.offend ?? []).map(row => ({ ...row }))
+      }
+    };
+  }
   const system = {
     skillType: skillTypeFrom({ listed, corpus }),
     element: listed ? mapElement(listed.element) : mapElement(corpus?.element),
@@ -273,8 +294,8 @@ export function skillPackEntries(listedSkills, demons) {
 }
 
 // Item payloads for a list of skill names. Names with no definition in either printing
-// are returned separately rather than created as blanks -- the two talk skills two
-// Magatama teach are exactly this, and a blank Item is worse than a stated gap.
+// are returned separately rather than created as blanks. A blank Item is worse
+// than a stated gap.
 export function buildSkillItems(names) {
   const items = [];
   const unknown = [];

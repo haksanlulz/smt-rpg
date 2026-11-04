@@ -76,6 +76,9 @@ export default class SMTItemSheet extends HandlebarsApplicationMixin(ItemSheetV2
       statKeys: ["strength", "magic", "vitality", "agility", "luck"]
     };
 
+    context.isTalkSkill = this.document.type === "skill"
+      && [SMT.talk.approachType, SMT.talk.supportType].includes(this.document.system.skillType);
+
     // Consumable-specific display flags
     if (this.document.type === "consumable") {
       const ct = this.document.system.consumableType;

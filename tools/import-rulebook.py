@@ -601,8 +601,8 @@ def extract_grant(paragraph):
     return best
 
 
-SKILL_PAGES = (97, 110)                # the skill list proper; talk (p.112) and gear
-                                       # (p.115+) are different tables and not skills
+SKILL_PAGES = (97, 110)                # combat and passive skill tables
+TALK_PAGES = (112, 113)                # alternating metadata / full-width effect rows
 # Every column set the skill list uses, keyed by the cost resource it declares. The
 # shape IS the resource: spells print an MP column, physical skills an HP one, and
 # passives cost nothing and print neither.
@@ -799,20 +799,84 @@ class SkillListImporter:
             row["spendsAll"] = True
         return row
 
+    def page_talk_skills(self, printed):
+        """Talk metadata is bounded by the full-width effect lines, not a name-centred
+        band: a name may sit halfway between two speaker/subject profile pairs."""
+        rows = self.rows(self.words(printed + PRINTED_OFFSET))
+        headers = [(y, items) for y, items in rows
+                   if [w for _x, w in items] == ["Name", "Mod", "Use"]]
+        skills, junk = [], []
+        for hy, labels in headers:
+            sub = next(((y, items) for y, items in rows if hy < y < hy + 20
+                        and [w for _x, w in items] == ["Speaker", "Subject", "Speaker", "Subject"]), None)
+            if sub is None:
+                junk.append(f"p.{printed}: talk column header incomplete")
+                continue
+            cols = labels + sub[1]
+            name_x, mod_x, use_x, impress_x, subject_x, offend_x, offended_x = [x for x, _w in cols]
+            next_group = next((y for y, items in rows if y > sub[0]
+                               and len(items) > 1 and items[0][1] in ("Approach", "Support")
+                               and items[1][1] == "Group"), float("inf"))
+            next_header = next((y for y, _items in headers if y > hy), float("inf"))
+            stop = min(next_group, next_header)
+            body = [(y, items) for y, items in rows if sub[0] < y < stop]
+
+            def left_aligned(items):
+                return bool(items) and abs(items[0][0] - name_x) <= SKILL_COL_TOL
+
+            anchors = [(y, items) for y, items in body
+                       if any(abs(x - mod_x) <= SKILL_COL_TOL and re.fullmatch(r"\d+%", w)
+                              for x, w in items)
+                       and any(abs(x - use_x) <= SKILL_COL_TOL and w in ("Approach", "Appraoch", "Support")
+                               for x, w in items)]
+            for ai, (y, items) in enumerate(anchors):
+                next_y = anchors[ai + 1][0] if ai + 1 < len(anchors) else stop
+                effects = [(by, words) for by, words in body if y < by < next_y and left_aligned(words)]
+                effect_start = effects[0][0] if effects else next_y
+                previous_rows = [by for by, words in body if by < y and left_aligned(words)]
+                previous = previous_rows[-1] if previous_rows else sub[0]
+                profiles = [(by, words) for by, words in body if previous < by < effect_start]
+
+                def pairs(start, subject, end):
+                    out = []
+                    for _by, words in profiles:
+                        group = [(x, w) for x, w in words
+                                 if start - SKILL_COL_TOL <= x < end - SKILL_COL_TOL]
+                        if not group:
+                            continue
+                        joined = clean(" ".join(w for _x, w in group))
+                        # The printed comparisons merge the speaker and subject cells.
+                        if re.match(r"^Level (higher|lower) than\b", joined):
+                            out.append({"speaker": joined, "subject": ""})
+                        else:
+                            out.append({
+                                "speaker": clean(" ".join(w for x, w in group if x < subject - SKILL_COL_TOL)),
+                                "subject": clean(" ".join(w for x, w in group if x >= subject - SKILL_COL_TOL))})
+                    return out
+
+                name = clean(" ".join(w for x, w in items if x < mod_x - SKILL_COL_TOL))
+                use = next(w for x, w in items if abs(x - use_x) <= SKILL_COL_TOL)
+                modifier = num(next(w for x, w in items if abs(x - mod_x) <= SKILL_COL_TOL))
+                skills.append({"name": title_case(name), "kind": "talk",
+                               "use": "support" if use == "Support" else "approach", "modifier": modifier,
+                               "impress": pairs(impress_x, subject_x, offend_x),
+                               "offend": pairs(offend_x, offended_x, float("inf")),
+                               "effect": clean(" ".join(w for _by, words in effects for _x, w in words)),
+                               "page": printed})
+        return skills, junk
+
     def run(self):
         skills, junk = [], []
         for printed in range(SKILL_PAGES[0], SKILL_PAGES[1] + 1):
             s, j = self.page_skills(printed)
             skills.extend(s)
             junk.extend(j)
+        for printed in range(TALK_PAGES[0], TALK_PAGES[1] + 1):
+            s, j = self.page_talk_skills(printed)
+            skills.extend(s)
+            junk.extend(j)
         return skills, junk
 
-
-# Talk skills (p.112-113) are a different table with a different schema -- a
-# negotiation modifier plus impress/offend speaker and subject types -- and are NOT
-# imported here. Two Magatama teach one, so they are named rather than left to look
-# like a parse failure.
-TALK_SKILLS_NOT_IMPORTED = {"Jive Talk", "Stone Hunt"}
 
 # The book spells two skills differently between the p.42 Magatama table and the ch4
 # list. Spacing folds out on its own; the vowel does not, so it is recorded here with
@@ -851,11 +915,34 @@ def verify_skills(skills, demons, magatama, junk):
     if len(by_key) < 200:
         errs.append(f"expected at least 200 distinct skills in the ch4 list, got {len(by_key)}")
 
+    talk = [s for s in by_key.values() if s["kind"] == "talk"]
+    if len(talk) != 26:
+        errs.append(f"expected 26 distinct talk skills, got {len(talk)}")
+    for page, count in ((112, 14), (113, 12)):
+        got = sum(1 for s in talk if s["page"] == page)
+        if got != count:
+            errs.append(f"p.{page}: expected {count} talk skills, got {got}")
+    for use, count in (("approach", 16), ("support", 10)):
+        got = sum(1 for s in talk if s.get("use") == use)
+        if got != count:
+            errs.append(f"expected {count} {use} talk skills, got {got}")
+
     for s in skills:
         if re.fullmatch(r"\d+", s["name"]) or "Order #" in s["name"]:
             errs.append(f"p.{s['page']}: page furniture imported as a skill: {s['name']!r}")
         if s["kind"] == "active" and not 0 <= s["potency"] <= 999:
             errs.append(f"{s['name']}: potency {s['potency']} out of range")
+        if s["kind"] == "talk":
+            def valid_pairs(pairs):
+                return isinstance(pairs, list) and all(
+                    isinstance(p, dict) and isinstance(p.get("speaker"), str)
+                    and isinstance(p.get("subject"), str) and (p["speaker"] or p["subject"])
+                    for p in pairs)
+            if (not isinstance(s.get("name"), str) or not s["name"].strip()
+                    or s.get("use") not in ("approach", "support") or s.get("modifier") != 20
+                    or not isinstance(s.get("effect"), str) or not s["effect"].strip()
+                    or not valid_pairs(s.get("impress")) or not valid_pairs(s.get("offend"))):
+                errs.append(f"{s['name']}: malformed talk skill fields")
 
     # Cross-printing check. A column landing one place right, or a row read off its
     # neighbour, breaks agreement immediately -- and silently, otherwise.
@@ -903,8 +990,7 @@ def verify_skills(skills, demons, magatama, junk):
     # the parse, and the runtime falls back to the corpus for exactly these. Reported
     # so the omission stays visible instead of being absorbed silently.
     in_corpus = {skill_key(row["name"]) for d in demons for row in d.get("skills", [])}
-    unknown = [n for n in wanted
-               if skill_key(n) not in by_key and n not in TALK_SKILLS_NOT_IMPORTED]
+    unknown = [n for n in wanted if skill_key(n) not in by_key]
     omitted = sorted(n for n in unknown if skill_key(n) in in_corpus)
     missing = sorted(n for n in unknown if skill_key(n) not in in_corpus)
     if missing:
@@ -913,14 +999,6 @@ def verify_skills(skills, demons, magatama, junk):
     if omitted:
         warns.append(f"{len(omitted)} Magatama skill(s) the ch4 list omits but the stat "
                      f"blocks print (resolved from the corpus): " + ", ".join(omitted))
-    skipped_talk = sorted(n for n in wanted if n in TALK_SKILLS_NOT_IMPORTED)
-    if skipped_talk:
-        recovered = [n for n in skipped_talk if skill_key(n) in in_corpus]
-        absent = [n for n in skipped_talk if skill_key(n) not in in_corpus]
-        warns.append("talk skills are a different table and are NOT imported from ch4: "
-                     + ", ".join(skipped_talk)
-                     + (f" ({', '.join(recovered)} still resolves from a stat block)" if recovered else "")
-                     + (f" - NO definition anywhere for {', '.join(absent)}" if absent else ""))
 
     for j in junk[:8]:
         warns.append(f"row skipped as not-a-skill: {j}")
@@ -1321,6 +1399,7 @@ def main():
             (BOSS_PAGES[0] + PRINTED_OFFSET, BOSS_PAGES[1] + PRINTED_OFFSET),
             (MAGATAMA_PROSE[0] + PRINTED_OFFSET, MAGATAMA_PAGE + PRINTED_OFFSET),
             (SKILL_PAGES[0] + PRINTED_OFFSET, SKILL_PAGES[1] + PRINTED_OFFSET),
+            (TALK_PAGES[0] + PRINTED_OFFSET, TALK_PAGES[1] + PRINTED_OFFSET),
             (ITEM_PAGES[0] + PRINTED_OFFSET, GEAR_PAGE + PRINTED_OFFSET),
         ]
         pages = {}

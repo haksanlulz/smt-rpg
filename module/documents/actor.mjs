@@ -249,9 +249,8 @@ export default class SMTActor extends Actor {
     });
     if (!plan.learn.length && !plan.blocked.length) return [];
 
-    const { loadSkillStats, buildSkillItems } = await import("../helpers/skill-compendium.mjs");
-    await loadSkillStats();
-    const { items, unknown } = buildSkillItems(plan.learn.map(s => s.skillName));
+    const { resolveSkillItems } = await import("../helpers/skill-learning.mjs");
+    const { items, unknown } = await resolveSkillItems(plan.learn.map(s => s.skillName));
     const created = items.length
       ? await this.createEmbeddedDocuments("Item", items)
       : [];

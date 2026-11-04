@@ -7,7 +7,7 @@
 // importer-parity.test.mjs proves the PARSERS over PyMuPDF's words. This rung proves
 // the other half: Foundry's own bundled pdf.js build extracts the operator's PDF,
 // extract.mjs shapes the words, and the full parse output must be BYTE-IDENTICAL to
-// the CLI reference across all five corpora — 194 demons, 25 Magatama, 248 skills,
+// the CLI reference across all five corpora — 194 demons, 25 Magatama, 274 skills,
 // 48 items, 20 gear — plus zero verifier errors. Two engines, one output.
 //
 // Born from the first live run (2026-08-01): the import refused because pdf.js gives
@@ -91,6 +91,7 @@ for (let p = dp.GENERAL_PAGES[0]; p <= dp.GENERAL_PAGES[1]; p++) indices.add(p +
 for (let p = dp.BOSS_PAGES[0]; p <= dp.BOSS_PAGES[1]; p++) indices.add(p + dp.PRINTED_OFFSET);
 for (let p = mp.MAGATAMA_PROSE[0]; p <= mp.MAGATAMA_PAGE; p++) indices.add(p + mp.PRINTED_OFFSET);
 for (let p = sp.SKILL_PAGES[0]; p <= sp.SKILL_PAGES[1]; p++) indices.add(p + sp.PRINTED_OFFSET);
+for (let p = sp.TALK_PAGES[0]; p <= sp.TALK_PAGES[1]; p++) indices.add(p + sp.PRINTED_OFFSET);
 for (let p = gp.ITEM_PAGES[0]; p <= gp.GEAR_PAGE; p++) indices.add(p + gp.PRINTED_OFFSET);
 
 const pages = {};

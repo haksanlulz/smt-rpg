@@ -51,6 +51,17 @@ Per-feature done stays governed by clauses 1–6 above; 1.0 adds no shortcut pas
 
 ## §2 Channel map
 
+**Talk import coverage, 2026-11-04.** The CLI and browser parsers now include all 26 talk skills on p.112-113, in addition to the 248 combat/passive rows. This supersedes the earlier implementation note below that Jive Talk has no imported definition; every Magatama skill now resolves. Talk Item payloads preserve approach/support type, modifier, effect text, and paired impress/offend conditions. Magatama learning reads persisted skill packs before the CLI fallback, including after reload. The special effects described by talk skills still use the existing negotiation flow; importing their text does not add automation for every special effect.
+
+| Talk-import rung | Channel and coverage |
+|---|---|
+| `test/talk-import.test.mjs` | Synthetic table geometry, wrapped effects, multi-row/merged conditions, and incomplete-import refusal; malformed or missing talk rows must fail verification. |
+| `test/importer-parity.test.mjs` / `test/importer-extraction.test.mjs` | User-supplied PDF: 274 skill records agree across CLI, JavaScript, and Foundry's bundled pdf.js extraction. Licensed records remain local. |
+| `test/talk-skill-items.test.mjs` | Builder output checked recursively against the production schema declarations; the actual Item-to-negotiation-card path is exercised with document/UI stubs. This is not a Foundry load test. |
+| `test/skill-pack-learning.test.mjs` / `test/skill-learning.test.mjs` | Persisted pack lookup, reload/re-import, CLI fallback, and Magatama learning payloads, including Jive Talk. Pack I/O and actor creation are stubbed. |
+
+**Unobserved in Foundry:** the updated Import PDF dialog writing these talk Items, the talk fields on the skill sheet, learning Jive Talk from a persisted pack after client reload, and clicking it to create a negotiation card. Node checks close the code change, not those live observations (§1 clause 4).
+
 **A test suite is one channel; it is never the artifact's channel.**
 
 The founding gap: every rung that existed before 2026-07-26 ran in `node`, and **`node` never loads Foundry**. 315 assertions were green while the halve-damage defect in §6 sat live for seven weeks, because the code it lived in cannot even be imported without Foundry globals.

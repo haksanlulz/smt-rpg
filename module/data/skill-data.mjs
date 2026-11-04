@@ -1,4 +1,4 @@
-const { SchemaField, NumberField, StringField, BooleanField } = foundry.data.fields;
+const { SchemaField, NumberField, StringField, BooleanField, ArrayField } = foundry.data.fields;
 
 export default class SkillData extends foundry.abstract.TypeDataModel {
 
@@ -30,6 +30,19 @@ export default class SkillData extends foundry.abstract.TypeDataModel {
         choices: Object.keys(CONFIG.SMT.elements)
       }),
       effectDescription: new StringField({ initial: "" }),
+      // Talk tables (p.112-113): preserve paired conditions, including multi-row
+      // and merged cells. Their interpretation remains with the existing talk flow.
+      talk: new SchemaField({
+        modifier: new NumberField({ integer: true, initial: CONFIG.SMT.negotiation.talkBonus }),
+        impress: new ArrayField(new SchemaField({
+          speaker: new StringField({ initial: "" }),
+          subject: new StringField({ initial: "" })
+        })),
+        offend: new ArrayField(new SchemaField({
+          speaker: new StringField({ initial: "" }),
+          subject: new StringField({ initial: "" })
+        }))
+      }),
       ailment: new SchemaField({
         type: new StringField({ initial: "none" }),
         rate: new NumberField({ integer: true, min: 0, max: 100, initial: 0 })
