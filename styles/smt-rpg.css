@@ -160,7 +160,7 @@
 }
 
 /* ---- Tabs ---- */
-.smt-actor-sheet .sheet-tabs {
+.smt-actor-sheet .sheet-tabs.tabs {
   display: flex;
   background: var(--smt-primary);
   border-bottom: 1px solid var(--smt-border);
@@ -409,9 +409,20 @@
 .items-list .item-controls {
   display: flex;
   gap: 4px;
-  width: 50px;
+  min-width: 50px;
+  flex: 0 0 auto;
   justify-content: flex-end;
 }
+
+.tab[data-tab="inventory"] .item-controls { min-width: 100px; }
+.smt-party-dialog { max-width: calc(100vw - 24px); }
+.smt-party-dialog .form-footer {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+}
+.smt-party-dialog .form-footer button { height: auto; min-height: 36px; white-space: normal; }
+.smt-party-members { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
+.smt-party-members label { display: flex; align-items: center; gap: 6px; }
 
 .item-control {
   cursor: pointer;
@@ -1553,3 +1564,8 @@ button.condition-pip.ailment-save:hover {
   color: var(--smt-fate);
   font-weight: bold;
 }
+/* Negotiation inputs stay compact within the combat sheet. */
+.smt-talk-controls { margin: 0.5rem 0; padding: 0.5rem; border: 1px solid var(--smt-border, #777); }
+.smt-talk-controls summary { cursor: pointer; font-weight: bold; }
+.smt-talk-controls label { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.25rem; }
+.smt-talk-controls input { flex: 1; min-width: 0; }

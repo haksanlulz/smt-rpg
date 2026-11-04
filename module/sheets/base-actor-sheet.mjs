@@ -18,13 +18,26 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
     actions: {
       rollCheck: SMTBaseActorSheet.#onRollCheck,
       strike: SMTBaseActorSheet.#onStrike,
+      npcNext: SMTBaseActorSheet.#onNPCNext,
+      npcRandom: SMTBaseActorSheet.#onNPCRandom,
+      doubleMove: SMTBaseActorSheet.#onDoubleMove,
+      finishMove: SMTBaseActorSheet.#onFinishMove,
+      prepareGrid: SMTBaseActorSheet.#onPrepareGrid,
       shoot: SMTBaseActorSheet.#onShoot,
       reload: SMTBaseActorSheet.#onReload,
       concentrate: SMTBaseActorSheet.#onConcentrate,
       aid: SMTBaseActorSheet.#onAid,
       defend: SMTBaseActorSheet.#onDefend,
       flee: SMTBaseActorSheet.#onFlee,
+      basicTalk: SMTBaseActorSheet.#onBasicTalk,
+      gatherInformation: SMTBaseActorSheet.#onGatherInformation,
+      openParty: SMTBaseActorSheet.#onOpenParty,
+      notice: SMTBaseActorSheet.#onNotice,
       levelUp: SMTBaseActorSheet.#onLevelUp,
+      initializeCharacter: SMTBaseActorSheet.#onInitializeCharacter,
+      toggleIngested: SMTBaseActorSheet.#onToggleIngested,
+      activateMagatama: SMTBaseActorSheet.#onActivateMagatama,
+      toggleItemPermission: SMTBaseActorSheet.#onToggleItemPermission,
       removeEffect: SMTBaseActorSheet.#onRemoveEffect,
       editEffect: SMTBaseActorSheet.#onEditEffect,
       toggleEffect: SMTBaseActorSheet.#onToggleEffect,
@@ -34,6 +47,11 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
       clearCurse: SMTBaseActorSheet.#onClearCurse,
       useSkill: SMTBaseActorSheet.#onUseSkill,
       useItem: SMTBaseActorSheet.#onUseItem,
+      useItemMulti: SMTBaseActorSheet.#onUseItem,
+      transferItem: SMTBaseActorSheet.#onTransferItem,
+      pickupItem: SMTBaseActorSheet.#onPickupItem,
+      buyItems: SMTBaseActorSheet.#onBuyItems,
+      sellItems: SMTBaseActorSheet.#onSellItems,
       editItem: SMTBaseActorSheet.#onEditItem,
       deleteItem: SMTBaseActorSheet.#onDeleteItem,
       viewItem: SMTBaseActorSheet.#onViewItem,
@@ -43,6 +61,51 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
       updateQuantity: SMTBaseActorSheet.#onUpdateQuantity
     }
   };
+
+  static async #onNPCNext() {
+    const { takeNPCAction } = await import("../helpers/npc-actions.mjs");
+    return takeNPCAction(this.document);
+  }
+
+  static async #onTransferItem(event, target) {
+    const { showTransferDialog } = await import("../helpers/inventory-transfer.mjs");
+    return showTransferDialog(this.document, target.closest("[data-item-id]").dataset.itemId);
+  }
+
+  static async #onPickupItem() {
+    const { showPickupDialog } = await import("../helpers/inventory-transfer.mjs");
+    return showPickupDialog(this.document);
+  }
+
+  static async #onBuyItems() {
+    const { openItemTrade } = await import("../helpers/item-trade.mjs");
+    return openItemTrade(this.document, { mode: "buy" });
+  }
+
+  static async #onSellItems() {
+    const { openItemTrade } = await import("../helpers/item-trade.mjs");
+    return openItemTrade(this.document, { mode: "sell" });
+  }
+
+  static async #onDoubleMove() {
+    const { beginDoubleMove } = await import("../helpers/tactical-grid.mjs");
+    return beginDoubleMove(this.document);
+  }
+
+  static async #onFinishMove() {
+    const { finishDoubleMove } = await import("../helpers/tactical-grid.mjs");
+    return finishDoubleMove(this.document);
+  }
+
+  static async #onPrepareGrid() {
+    const { configureTacticalScene } = await import("../helpers/tactical-grid.mjs");
+    return configureTacticalScene(canvas.scene);
+  }
+
+  static async #onNPCRandom() {
+    const { takeNPCAction } = await import("../helpers/npc-actions.mjs");
+    return takeNPCAction(this.document, { random: true });
+  }
 
   // `base` binds to the source stat so derived/magatama mutations don't round-trip on submit.
   _prepareStatEntries() {
@@ -247,72 +310,13 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
     await performBasicStrike(actor, { targets: resolveTargets(actor, "1") });
   }
 
-  // Ranged shot: spends one ammo, percentile vs ranged-weapon TN, then power roll + attacks.
-  // Ranged attacks don't benefit from Might, so hasMight stays false.
+  // Firearm checks, ammunition and multi-actions share the combat sequence.
   static async #onShoot() {
-    const actor = this.document;
-    const { postAttacksToTargets, buildCheckData, resolveTargets, applyStunHitCap } = await import("../helpers/combat.mjs");
-    const rw = actor.system.rangedWeapon;
-    if (!rw) return;
-
-    const weapon = actor.items.find(i => i.type === "gear" && i.system.gearType === "weapon-ranged" && i.system.equipped);
-    if (!weapon || weapon.system.ammo.value <= 0) {
-      ui.notifications.warn(game.i18n.localize("SMT.Warnings.NoAmmo"));
-      return;
-    }
-    await weapon.update({ "system.ammo.value": weapon.system.ammo.value - 1 });
-
-    // Shooting is a non-reactive action: a poisoned attacker drains HP (p.66).
-    const { applyPoisonDrain, consumeSetupBonuses, rollCurseMishap } = await import("../helpers/effects.mjs");
-    await applyPoisonDrain(actor);
-    // A Curse rolls its mishap on any action at all (p.67).
-    await rollCurseMishap(actor);
-
-    const skillName = game.i18n.localize("SMT.Shoot");
-    let label = `${skillName} (${game.i18n.localize("SMT.Stat.Agility")})`;
-
-    // Concentrate and Aid (p.64) then the stun cap (p.66) onto the TN.
-    let tn = rw.tn;
-    const setup = await consumeSetupBonuses(actor, skillName);
-    if (setup.total) {
-      tn += setup.total;
-      label += ` +${setup.total}%`;
-    }
-    tn = applyStunHitCap(actor, tn);
-
-    const checkResult = await actor.rollPercentile(tn, label);
-
-    if (actor.system.fatePoints.value > 0) {
-      const msg = game.messages.get(checkResult.messageId);
-      if (msg) {
-        await msg.setFlag("smt-rpg", "checkData", buildCheckData({
-          actor, checkResult, tn,
-          hasPowerRoll: true, basePower: rw.power,
-          skillPower: 0, element: "phys", isPhysical: true, skillName
-        }));
-      }
-    }
-
-    if (checkResult.isSuccess) {
-      const powerResult = await actor.rollPower(
-        rw.power, 0,
-        `${skillName} — ${game.i18n.localize("SMT.Power")}`,
-        checkResult.isCritical
-      );
-      await postAttacksToTargets({
-        attacker: actor,
-        targets: resolveTargets(actor, "1"),
-        rawPower: powerResult.total,
-        element: "phys",
-        isPhysical: true,
-        isCritical: powerResult.isCritical,
-        skillName,
-        checkMessageId: checkResult.messageId
-      });
-    }
+    const { shootWeapon } = await import("../helpers/gear.mjs");
+    await shootWeapon(this.document);
   }
 
-  // Reload the equipped firearm to full (a full action; GM tracks the action cost). p.63.
+  // Reload from carried reserve ammunition, spending an action (p.114).
   static async #onReload() {
     const actor = this.document;
     const weapon = actor.items.find(i => i.type === "gear" && i.system.gearType === "weapon-ranged" && i.system.equipped);
@@ -320,12 +324,8 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
       ui.notifications.warn(game.i18n.localize("SMT.Warnings.NoRangedWeapon"));
       return;
     }
-    const max = Number(weapon.system.ammo?.max) || 0;
-    if ((Number(weapon.system.ammo?.value) || 0) >= max) {
-      ui.notifications.info(game.i18n.localize("SMT.Reload.Full"));
-      return;
-    }
-    await weapon.update({ "system.ammo.value": max });
+    const { reloadWeapon } = await import("../helpers/gear.mjs");
+    if (!await reloadWeapon(actor, weapon)) return;
     await ChatMessage.create({
       speaker: ChatMessage.getSpeaker({ actor }),
       content: `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Reload.Done", { name: actor.name })}</p></div>`
@@ -419,6 +419,34 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
 
   // Flee (p.70). The whole flow lives in the helper because the first question — is
   // anyone blocking — is the opposing side's call and has to be asked, not derived.
+  static async #onNotice() {
+    const result = await foundry.applications.api.DialogV2.prompt({
+      window: { title: game.i18n.localize("SMT.Encounter.Notice") },
+      content: '<label><input type="checkbox" name="ambush">' + game.i18n.localize("SMT.Encounter.Awareness") + "</label>",
+      ok: { label: game.i18n.localize("SMT.Talk.Begin"), callback: (_e, b) => ({ ambush: b.form.elements.ambush.checked }) }
+    }).catch(() => null);
+    if (!result) return;
+    const { noticeCheck } = await import("../helpers/encounter.mjs");
+    return noticeCheck(this.document, result);
+  }
+
+  static async #onBasicTalk() {
+    const { startNegotiation } = await import("../helpers/negotiation.mjs");
+    const target = game.user.targets.first()?.actor;
+    if (!target) return ui.notifications.warn(game.i18n.localize("SMT.Warnings.NoTargets"));
+    return startNegotiation({ talker: this.document, target });
+  }
+
+  static async #onGatherInformation() {
+    const { gatherInformation } = await import("../helpers/negotiation.mjs");
+    return gatherInformation(this.document);
+  }
+
+  static async #onOpenParty() {
+    const { openPartyDialog } = await import("../helpers/party-ui.mjs");
+    return openPartyDialog();
+  }
+
   static async #onFlee() {
     const { attemptFlee } = await import("../helpers/flee.mjs");
     await attemptFlee(this.document);
@@ -547,7 +575,7 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
     if (!item) return;
     target.disabled = true;
     try {
-      await item.useConsumable();
+      await item.useConsumable({ requestMulti: target.dataset.action === "useItemMulti" });
     } finally {
       target.disabled = false;
     }
@@ -591,10 +619,37 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
     if (created.length) created[0].sheet.render(true);
   }
 
-  static #onToggleEquip(event, target) {
+  static async #onToggleEquip(event, target) {
     const itemId = target.closest("[data-item-id]")?.dataset.itemId;
     const item = this.document.items.get(itemId);
-    if (item) item.update({ "system.equipped": !item.system.equipped });
+    if (item) {
+      const { equipGear } = await import("../helpers/gear.mjs");
+      await equipGear(this.document, item);
+    }
+  }
+
+  static async #onInitializeCharacter() {
+    const { initializeCharacter } = await import("../helpers/character-creation.mjs");
+    await initializeCharacter(this.document);
+  }
+
+  static async #onToggleItemPermission(event, target) {
+    if (game.user.isGM) await this.document.setFlag("smt-rpg", "canUseItems", !!target.checked);
+  }
+
+  static async #onToggleIngested(event, target) {
+    const item = this.document.items.get(target.closest("[data-item-id]")?.dataset.itemId);
+    if (!item) return;
+    const { setMagatamaIngested } = await import("../helpers/gear.mjs");
+    await setMagatamaIngested(this.document, item, !(item.system.ingested || item.id === this.document.system.activeMagatama));
+    this.render();
+  }
+
+  static async #onActivateMagatama(event, target) {
+    const item = this.document.items.get(target.closest("[data-item-id]")?.dataset.itemId);
+    if (item?.system.ingested || item?.id === this.document.system.activeMagatama) {
+      await this.document.update({ "system.activeMagatama": item.id });
+    }
   }
 
   static #onUpdateQuantity(event, target) {

@@ -1,6 +1,6 @@
 import SMTBaseActorData from "./base-actor.mjs";
 
-const { StringField, BooleanField, SchemaField, NumberField } = foundry.data.fields;
+const { StringField, BooleanField, SchemaField, NumberField, ArrayField } = foundry.data.fields;
 
 export default class DemonData extends SMTBaseActorData {
 
@@ -8,6 +8,12 @@ export default class DemonData extends SMTBaseActorData {
     return {
       ...super.defineSchema(),
       clan: new StringField({ initial: "fairy" }),
+      // A printed boss statblock may exceed normal advancement limits (p.215).
+      level: new NumberField({ required: true, integer: true, min: 1, initial: 1 }),
+      classSkills: new ArrayField(new SchemaField({
+        name: new StringField({ initial: "" }),
+        level: new NumberField({ integer: true, min: 1, initial: 1 })
+      })),
       // favoredStat / clan are free-form strings for now.
       favoredStat: new StringField({
         required: false,

@@ -38,6 +38,11 @@ function ok(cond, label) { eq(!!cond, true, label); }
 
 // ------------------------------------------------------------------ routing
 
+// Foundry registers the system channel only when the manifest opts in. A local
+// GM run cannot expose this omission; the live player-to-GM test did.
+eq(JSON.parse(readFileSync(join(ROOT, "system.json"), "utf8")).socket, true,
+  "server enables the system socket channel for remote clients");
+
 eq(relayRoute({ isGM: true, hasActiveGM: true }), "local", "a GM always runs locally");
 eq(relayRoute({ isGM: true, hasActiveGM: false }), "local",
   "a GM runs locally even when activeGM is not yet resolved");
@@ -51,7 +56,7 @@ for (const [action, spec] of Object.entries(RELAY_ACTIONS)) {
   for (const key of Object.keys(spec)) {
     ok(!FORBIDDEN_PAYLOAD_KEYS.some(bad => key.toLowerCase().includes(bad.toLowerCase())),
       `${action}.${key} carries no computed number across the wire`);
-    ok(/^(messageId|index|skipDodge|kind|outcome|key|casterTokenUuid|targetTokenUuids)$/.test(key),
+    ok(/^(messageId|index|skipDodge|kind|outcome|key|casterTokenUuid|targetTokenUuids|actorTokenUuid|itemId|talkerTokenUuid|targetTokenUuid|skillId|relation|sudden|met|action|supporterTokenUuid|parts|eligibilityStat|predivisionFate|quantity|sceneId|groundId)$/.test(key),
       `${action}.${key} is an id, an index, or an enum key`);
   }
 }

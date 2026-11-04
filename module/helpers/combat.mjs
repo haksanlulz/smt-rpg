@@ -1,12 +1,15 @@
 import { evaluatePercentile, cascadePlan, multiActionPlan, multiActionTn } from "./checks.mjs";
 import { halveDamageResult, affinityOutcome, killConditionMet } from "./damage.mjs";
 import { canDodge, shatterPctFor } from "./ailments.mjs";
-import { nullifyAttackEffect, attackAllApplies, drainOnStrike } from "./passives.mjs";
+import { nullifyAttackEffect, attackAllApplies, drainOnStrike, drainStrikeFraction } from "./passives.mjs";
 import { pinholeResistance, pinholeDodgeTn } from "./named-skills.mjs";
 import { spendUse, ledgerKey } from "./uses.mjs";
+import { canUseFate, settleFateRoll } from "./fate.mjs";
+import { tacticalGridEnabled } from "./tactical-grid.mjs";
 
 // Resolvers claim a message id here before their first await, guarding double-click/concurrent re-entry on top of the persisted `resolved` flag.
-const _inFlight = new Set();
+export const combatLocks = new Set();
+const _inFlight = combatLocks;
 
 // Stun caps an attacker's hit TN at CONFIG.SMT.stun.hitCapPct (p.66).
 export function applyStunHitCap(actor, tn) {
@@ -24,9 +27,12 @@ export function getTokenUuid(actor) {
 // Resolve token UUID to actor. Falls back to world actor ID.
 export function getActorFromTokenUuid(uuid) {
   if (!uuid) return null;
-  const doc = fromUuidSync(uuid);
-  if (doc?.actor) return doc.actor;
-  return game.actors.get(uuid) ?? null;
+  const worldActor = game.actors.get(uuid);
+  if (worldActor) return worldActor;
+  try {
+    const doc = fromUuidSync(uuid);
+    return doc?.actor ?? (doc?.documentName === "Actor" ? doc : null);
+  } catch { return null; }
 }
 
 // Flag validation: ChatMessage flags are author-forgeable, so coerce before use.
@@ -66,6 +72,10 @@ function _sanitizeRiders(riders) {
     out.fractional = { kind, pct };
   }
   if (riders.fpImmune === true) out.fpImmune = true;
+  if (riders.halvesTargetResist === true) out.halvesTargetResist = true;
+  if (riders.halvesTargetDodge === true) out.halvesTargetDodge = true;
+  if (riders.weakensPhys === true) out.weakensPhys = true;
+  if (riders.bossImmune === true) out.bossImmune = true;
   if (riders.drains && (riders.drains.hp === true || riders.drains.mp === true)) {
     out.drains = { hp: riders.drains.hp === true, mp: riders.drains.mp === true };
   }
@@ -83,21 +93,23 @@ function _sanitizeRiders(riders) {
 export function getAutoTargets(actor, targetString) {
   const ts = (targetString ?? "").toLowerCase().trim();
 
-  if (!ts || ts === "1" || ts === "self") return [];
+  if (!ts || /^\d+$/.test(ts)) return [];
 
   const actorToken = actor.getActiveTokens()[0];
   if (!actorToken) return [];
+  if (ts === "self") return [actorToken];
   const actorDisp = actorToken.document.disposition;
 
   const mode = game.settings.get("smt-rpg", "targetingMode");
   let candidates;
-  if (mode === "combat" && game.combat) {
+  if (mode === "combat" && game.combat && !tacticalGridEnabled()) {
     candidates = game.combat.combatants
       .map(c => c.token?.object)
-      .filter(t => t && t.id !== actorToken.id);
+      .filter(t => t);
   } else {
-    candidates = canvas.tokens.placeables.filter(t => t.id !== actorToken.id);
+    candidates = canvas.tokens.placeables;
   }
+  if (ts === "everyone") return candidates;
 
   // "foe" matched first so "All Foes" never falls through to the ally branch.
   if (ts.includes("foe") || ts.includes("enem")) {
@@ -109,27 +121,28 @@ export function getAutoTargets(actor, targetString) {
     });
   }
 
-  if (ts.includes("ally") || ts.includes("allies") || ts.includes("all")) {
-    return candidates.filter(t => t.document.disposition === actorDisp);
+  if (ts.includes("ally") || ts.includes("allies")) {
+    const allies = candidates.filter(t => t.document.disposition === actorDisp);
+    if (!allies.some(t => t.id === actorToken.id)) allies.unshift(actorToken);
+    return allies;
   }
 
   return [];
 }
 
-// Merge auto-targets with manual targets (hover+T), deduped
+// Scope-defined areas cannot be widened by stale manual selections. Numeric scopes
+// require an unambiguous selection; refusing over-selection avoids applying a
+// single-target effect several times while charging only once.
 export function resolveTargets(actor, targetString) {
-  const auto = getAutoTargets(actor, targetString);
-  const manual = Array.from(game.user.targets);
-
-  const seen = new Set();
-  const merged = [];
-  for (const token of [...auto, ...manual]) {
-    if (!seen.has(token.id)) {
-      seen.add(token.id);
-      merged.push(token);
-    }
+  const scope = String(targetString ?? "1").trim();
+  if (/self|everyone|all (?:allies|foes|enemies)/i.test(scope)) return getAutoTargets(actor, scope);
+  const manual = Array.from(game.user.targets ?? []);
+  const limit = /^\d+$/.test(scope) ? Number(scope) : 1;
+  if (manual.length > limit) {
+    globalThis.ui?.notifications?.warn(game.i18n?.format("SMT.Warnings.TargetLimit", { count: limit }));
+    return [];
   }
-  return merged;
+  return manual;
 }
 
 // Attack / Dodge
@@ -228,102 +241,39 @@ export async function promptMultiAction(tn, plan, label) {
 // no Concentrate bonus. It also cannot itself provoke a counterattack, or two demons
 // with Counter would trade blows forever.
 export async function performBasicStrike(actor, {
-  targets, damageMultiplier = 1, isReaction = false, label: labelOverride = null
+  targets, damageMultiplier = 1, isReaction = false, label: labelOverride = null, parentCheckId = null
 } = {}) {
-  const { applyPoisonDrain, consumeSetupBonuses, rollCurseMishap } = await import("./effects.mjs");
+  const { consumeSetupBonuses, peekSetupBonuses } = await import("./effects.mjs");
+  const { startAttackSequence, prepareAttackPlan } = await import("./combat-sequence.mjs");
   const skillName = labelOverride ?? game.i18n.localize("SMT.BasicAttack");
-  const hasMight = actor.system.hasMightPassive;
-  let label = `${skillName} (${game.i18n.localize("SMT.Stat.Strength")})`;
-  let tn = actor.system.strengthTN;
-
-  if (!isReaction) {
-    await applyPoisonDrain(actor);
-    await rollCurseMishap(actor);
-    const setup = await consumeSetupBonuses(actor, game.i18n.localize("SMT.BasicAttack"));
-    if (setup.total) {
-      tn += setup.total;
-      label += ` +${setup.total}%`;
-    }
-  }
-  tn = applyStunHitCap(actor, tn);
-
-  // Multi-action (p.59-60). A counterattack is exempt: p.96 grants "one free
-  // opportunity" to make "a basic strike", singular.
-  const parts = isReaction ? 1 : await promptMultiAction(tn, multiActionPlan(tn), skillName);
-  const tnEach = multiActionTn(tn, parts);
-
-  // Attack All (p.110): basic strikes hit every enemy. Always, so it
-  // WIDENS a caller's single target rather than filling in a missing one, which is the
-  // difference between the passive working and the passive only working when nothing
-  // was selected. The counterattack carve-out is p.96's and is checked as `isReaction`:
-  // p.96 carves this out explicitly: Attack All does not extend a counterattack.
   const widens = attackAllApplies(actor.items.filter(i => i.type === "skill"),
     CONFIG.SMT.passiveEffects, { isBasicStrike: true, isCounter: isReaction });
-  const finalTargets = widens
-    ? resolveTargets(actor, "All Foes")
-    : (targets ?? resolveTargets(actor, "1"));
-
-  let last = null;
-  for (let part = 0; part < parts; part++) {
-    // p.59: the target cannot be changed between uses, so finalTargets is resolved once.
-    const partLabel = parts > 1 ? `${label} — ${part + 1}/${parts}` : label;
-    const checkResult = await actor.rollPercentile(tnEach, partLabel, { hasMight });
-    last = checkResult;
-
-    if (actor.system.fatePoints.value > 0) {
-      const msg = game.messages.get(checkResult.messageId);
-      if (msg) {
-        await msg.setFlag("smt-rpg", "checkData", buildCheckData({
-          actor, checkResult, tn: tnEach,
-          hasPowerRoll: true, basePower: actor.system.basePhysicalPower,
-          skillPower: 0, element: "phys", isPhysical: true, skillName,
-          targetTokenUuids: finalTargets.map(t => t.document?.uuid).filter(Boolean),
-          hasMight
-        }));
-      }
-    }
-
-    if (!checkResult.isSuccess) continue;
-
-    // Focus (p.105) names the basic strike first — this is its primary consumer. It
-    // is read and cleared per PART, so a two-part multi-action doubles once, not twice.
-    const focus = actor.focusFor(true);
-    const powerResult = await actor.rollPower(
-      actor.system.basePhysicalPower, 0,
-      `${skillName} — ${game.i18n.localize("SMT.Power")}`,
-      checkResult.isCritical,
-      actor.system.physicalPowerBonusDice,
-      1,
-      focus.multiplier
-    );
-    if (focus.consumed) await actor.clearFocus();
-    await postAttacksToTargets({
-      attacker: actor,
-      targets: finalTargets,
-      rawPower: powerResult.total,
-      element: "phys",
-      isPhysical: true,
-      isCritical: powerResult.isCritical,
-      skillName,
-      checkMessageId: checkResult.messageId,
-      damageMultiplier,
-      noCounter: isReaction,
-      // Drain Attack (p.110) rides the attack card rather than firing here: the drain
-      // is a fraction of the damage DEALT, which is not known until the target's HP is
-      // written. Marking the card is what lets resolveAttack pay it from the real loss.
-      drainsStrike: drainOnStrike(actor.items.filter(i => i.type === "skill"),
-        CONFIG.SMT.passiveEffects, { hpDealt: 1, isBasicStrike: true }) > 0
-    });
-  }
-  return last;
+  const { validateAttackTargets } = await import("./tactical-grid.mjs");
+  const finalTargets = validateAttackTargets(actor, widens ? resolveTargets(actor, "All Foes") : (targets ?? resolveTargets(actor, "1")), { kind: "basic" });
+  if (!finalTargets.length) { ui.notifications.warn(game.i18n.localize("SMT.Warnings.NoTargets")); return; }
+  if (!(await actor.spendAction({ label: skillName, reaction: isReaction, dryRun: true }))) return;
+  const tn = applyStunHitCap(actor, actor.system.strengthTN + (isReaction ? 0 : peekSetupBonuses(actor, skillName)));
+  const plan = isReaction ? { tn, parts: 1 } : await prepareAttackPlan(actor, tn, { label: skillName });
+  if (!plan) return;
+  if (!(await actor.spendAction({ label: skillName, reaction: isReaction }))) return;
+  if (!isReaction) await consumeSetupBonuses(actor, skillName);
+  const parts = plan.parts;
+  return startAttackSequence({
+    actor, targets: finalTargets, label: skillName, tn: plan.tn, parts,
+    hasPowerRoll: true, basePower: actor.system.basePhysicalPower, element: "phys", isPhysical: true,
+    hasMight: actor.system.hasMightPassive, damageMultiplier, noCounter: isReaction, parentCheckId,
+    targetsString: widens ? "All Foes" : "1",
+    drainsStrike: drainStrikeFraction(actor.items.filter(i => i.type === "skill"), CONFIG.SMT.passiveEffects) > 0
+  });
 }
 
 // Counter / Retaliate / Avenge (p.96, p.110). Rolls the chance and, on a hit, posts
 // an OFFER rather than resolving it — the book is explicit that counterattacking is
 // not mandatory: p.97 lets the attacker decline, e.g. against a target holding Tetrakarn.
-async function _offerCounter({ defender, attacker, element, dodged, suppressed }) {
+export async function offerCounter({ defender, attacker, element, dodged, suppressed, parentCheckId = null }) {
   const { counterEffect, counterTriggers } = await import("./passives.mjs");
   if (!attacker || !defender) return false;
+  if (defender.canAct && !defender.canAct({ reaction: true })) return false;
   if (!counterTriggers({ element, dodged, suppressed })) return false;
 
   const effect = counterEffect(
@@ -332,8 +282,8 @@ async function _offerCounter({ defender, attacker, element, dodged, suppressed }
   );
   if (!effect) return false;
 
-  const roll = new Roll("1d100");
-  await roll.evaluate();
+  let roll = await new Roll("1d100").evaluate();
+  ({ roll } = await settleFateRoll(defender, roll, { formula: "1d100", label: game.i18n.localize("SMT.Counter.Strike") }));
   const fires = roll.total <= CONFIG.SMT.counter.chancePct;
 
   if (CONFIG.SMT.debug) console.log("smt-rpg | Counter Chance", {
@@ -347,6 +297,7 @@ async function _offerCounter({ defender, attacker, element, dodged, suppressed }
     attackerTokenUuid: getTokenUuid(attacker) ?? attacker.id,
     effectId: effect.id,
     damageMultiplier: effect.multiplier,
+    parentCheckId,
     resolved: false
   };
   const label = game.i18n.localize(CONFIG.SMT.passiveEffects[effect.id]?.label ?? effect.id);
@@ -384,7 +335,8 @@ export async function resolveCounterAttack(message, counterData) {
     targets,
     damageMultiplier: _sanitizeAmount(live.damageMultiplier) || 1,
     isReaction: true,
-    label
+    label,
+    parentCheckId: live.parentCheckId
   });
 }
 
@@ -398,7 +350,7 @@ export async function resolveCounterAttack(message, counterData) {
 export async function resolveLuckSmiles(message, index) {
   const live = message.getFlag("smt-rpg", "attackData");
   const row = live?.targets?.[index];
-  if (!row || row.resolved) return;
+  if (!row || row.resolved || live.resolved) return;
 
   const target = getActorFromTokenUuid(row.targetTokenUuid);
   if (!target) return;
@@ -461,7 +413,7 @@ export async function resolveAttack(message, index, skipDodge = false) {
   // rule, and the button it belongs to is not rendered in the first place.
   if (live.noDodge) skipDodge = true;
   const row = live.targets[index];
-  if (!row || row.resolved) return;
+  if (!row || row.resolved || live.resolved) return;
 
   const lockKey = `${message.id}:${index}`;
   if (_inFlight.has(lockKey)) return;
@@ -476,6 +428,9 @@ export async function resolveAttack(message, index, skipDodge = false) {
     const ailmentType = _sanitizeAilmentType(live.ailmentType);
     const ailmentRate = _sanitizeAilmentRate(live.ailmentRate);
     const riders = _sanitizeRiders(live.riders);
+    if (riders?.bossImmune && target.system.isBoss) {
+      await _markTargetResolved(message, index, game.i18n.localize("SMT.Combat.BossImmune")); return;
+    }
     const isPhysical = !!live.isPhysical;
     let isCritical = !!live.isCritical;
     let dodgeFumble = false;
@@ -502,6 +457,8 @@ export async function resolveAttack(message, index, skipDodge = false) {
     if (!skipDodge && dodgeDenied) {
       await _postDodgeResult(attacker, target, live.skillName, "cannot");
     } else if (!skipDodge) {
+      const { rollCurseMishap } = await import("./effects.mjs");
+      await rollCurseMishap(target);
       const dodgeResult = await target.rollPercentile(
         dodgeTN,
         `${target.name} — ${game.i18n.localize("SMT.DodgeLabel")}`
@@ -539,7 +496,8 @@ export async function resolveAttack(message, index, skipDodge = false) {
     }
 
     // Phys hit on a Restrain/Freeze/Shock/Stone target is forced crit (p.66).
-    if (isPhysical && _forcesCritOnPhys(target)) {
+    if (element === "phys" && _forcesCritOnPhys(target)) {
+      if (!isCritical) rawPower *= 2;
       isCritical = true;
       if (CONFIG.SMT.debug) console.log("smt-rpg | Crit-on-Phys forced", {
         target: target.name, ailment: target.system.ailment
@@ -607,11 +565,11 @@ export async function resolveAttack(message, index, skipDodge = false) {
     if (dmgResult && !dmgResult.isNull && !dmgResult.isDrain && !dmgResult.isRepel
         && killConditionMet(riders?.killCondition, ailmentBefore)
         && target.system.hp.value > 0) {
-      const roll = new Roll("1d100");
-      await roll.evaluate();
+      let roll = await new Roll("1d100").evaluate();
+      ({ roll } = await settleFateRoll(target, roll, { formula: "1d100", label: game.i18n.localize("SMT.Ailment.Death") }));
       const killed = roll.total <= riders.killCondition.rate;
       await roll.toMessage({
-        speaker: ChatMessage.getSpeaker({ actor: attacker }),
+        speaker: ChatMessage.getSpeaker({ actor: target }),
         flavor: game.i18n.format(killed ? "SMT.KillCondition.Killed" : "SMT.KillCondition.Resisted", {
           target: target.name,
           ailment: game.i18n.localize(CONFIG.SMT.ailments[riders.killCondition.ailment]),
@@ -638,12 +596,20 @@ export async function resolveAttack(message, index, skipDodge = false) {
         targetTokenUuid: row.targetTokenUuid
       });
     }
+    if (riders?.weakensPhys && dmgResult && !dmgResult.isNull && !dmgResult.isDrain && !dmgResult.isRepel) {
+      await target.createEmbeddedDocuments("ActiveEffect", [{
+        name: game.i18n.localize("SMT.Combat.WeakPhys"),
+        changes: [],
+        flags: { "smt-rpg": { combatTemporary: true, combatModifier: { weakPhys: true } } }
+      }]);
+    }
 
     // Counter / Retaliate / Avenge (p.96). A dodged attack never reaches here, which
     // is correct — the passives read "when hit".
-    await _offerCounter({
+    await offerCounter({
       defender: target, attacker, element,
       dodged: false, suppressed: !!live.noCounter
+      , parentCheckId: live.checkMessageId
     });
 
     await _markTargetResolved(message, index, _damageOutcomeLabel(dmgResult, isCritical));
@@ -664,8 +630,8 @@ function _damageOutcomeLabel(dmgResult, isCritical) {
 // p.66 Stone's shatter roll. Separate from damage on purpose: it kills outright and
 // is not reduced by resistance, affinity or a Fate Point.
 async function _resolveStoneShatter(target, pct) {
-  const roll = new Roll("1d100");
-  await roll.evaluate();
+  let roll = await new Roll("1d100").evaluate();
+  ({ roll } = await settleFateRoll(target, roll, { formula: "1d100", label: game.i18n.localize("SMT.Ailment.Stone") }));
   const shattered = roll.total <= pct;
 
   if (CONFIG.SMT.debug) console.log("smt-rpg | Stone Shatter", {
@@ -725,6 +691,19 @@ async function _postDodgeResult(attacker, target, skillName, outcome) {
 
 // Ailment Resolution
 
+// Forced table effects do not roll an effect rate (p.67 Panic, p.117 drinks).
+export async function inflictAilment(target, ailmentType) {
+  if (!target || !(ailmentType in CONFIG.SMT.ailments) || ailmentType === "none") return false;
+  if (CONFIG.SMT.specialAilments.includes(ailmentType)) {
+    await target.update({ [`system.${ailmentType}Ailment`]: true, ...(ailmentType === "death" ? { "system.hp.value": 0 } : {}) });
+    return true;
+  }
+  const current = target.system.ailment ?? "none", priority = CONFIG.SMT.ailmentPriority;
+  if (current !== "none" && (priority[ailmentType] ?? 99) >= (priority[current] ?? 99)) return false;
+  await target.update({ "system.ailment": ailmentType, "system.ailmentSaveFailed": false });
+  return true;
+}
+
 // Ailment infliction roll (p.67). Death/Curse set their own flags; others contend for the single system.ailment slot.
 export async function resolveAilment({ target, attacker, ailmentType, baseRate, element, isPhysical = false, isCritical, dodgeFumble, targetTokenUuid }) {
   ailmentType = _sanitizeAilmentType(ailmentType);
@@ -747,7 +726,14 @@ export async function resolveAilment({ target, attacker, ailmentType, baseRate, 
     isPhysical ? "normal" : (cat.magic ?? "normal"),
     cat.ailment ?? "normal"
   ]);
-  if (outcome.absolute) return;
+  if (outcome.absolute) {
+    if (outcome.absolute === "null" && ["light", "dark"].includes(element) && affinity === "null"
+        && ![cat.ailment, isPhysical ? "normal" : cat.magic].some(a => ["null", "drain", "repel"].includes(a))) {
+      const { consumeBarrierCharge } = await import("./effects.mjs");
+      await consumeBarrierCharge(target, { baseRating: target.system.baseAffinities?.[element] ?? "normal", effectiveRating: "null" });
+    }
+    return;
+  }
 
   let rate = baseRate * outcome.multiplier;
   if (isCritical) rate *= 2;
@@ -756,8 +742,8 @@ export async function resolveAilment({ target, attacker, ailmentType, baseRate, 
   rate = _sanitizeAilmentRate(rate);
   if (rate <= 0) return;
 
-  const roll = new Roll("1d100");
-  await roll.evaluate();
+  let roll = await new Roll("1d100").evaluate();
+  ({roll} = await settleFateRoll(target, roll, { label: game.i18n.format("SMT.Combat.AilmentFate", { rate }) }));
   const success = roll.total <= rate;
 
   if (CONFIG.SMT.debug) console.log("smt-rpg | Ailment Check", {
@@ -771,7 +757,7 @@ export async function resolveAilment({ target, attacker, ailmentType, baseRate, 
 
     if (CONFIG.SMT.specialAilments.includes(ailmentType)) {
       // Death / Curse: dedicated flag, stacks alongside the common slot (p.67).
-      await targetActor.update({ [`system.${ailmentType}Ailment`]: true });
+      await targetActor.update({ [`system.${ailmentType}Ailment`]: true, ...(ailmentType === "death" ? { "system.hp.value": 0 } : {}) });
     } else {
       // Lower priority number wins the single slot (p.68).
       const currentAilment = target.system.ailment ?? "none";
@@ -822,7 +808,7 @@ export function buildCheckData({ actor, checkResult, tn, hasPowerRoll, basePower
     element,
     isPhysical,
     skillName,
-    targetTokenUuids: targetTokenUuids ?? Array.from(game.user.targets).map(t => t.document?.uuid).filter(Boolean),
+    targetTokenUuids: targetTokenUuids ?? resolveTargets(actor, targetsString).map(t => t.document?.uuid).filter(Boolean),
     targetsString,
     ailmentType,
     ailmentRate,
@@ -842,7 +828,7 @@ export async function resolveCheckReroll(message, checkData) {
   _inFlight.add(message.id);
   try {
     const actor = getActorFromTokenUuid(checkData.actorTokenUuid);
-    if (!actor || actor.system.fatePoints.value <= 0) return;
+    if (!canUseFate(actor) || actor.system.fatePoints.value < CONFIG.SMT.fate.cost) return;
 
     await actor.update({ "system.fatePoints.value": actor.system.fatePoints.value - CONFIG.SMT.fate.cost });
 
@@ -851,7 +837,8 @@ export async function resolveCheckReroll(message, checkData) {
     const roll = new Roll("1d100");
     await roll.evaluate();
     const newResult = roll.total;
-    const evaluated = evaluatePercentile(newResult, currentTN, { hasMight: !!checkData.hasMight });
+    const evaluated = evaluatePercentile(newResult, currentTN, { hasMight: !!checkData.hasMight, cursed: !!actor.system.curseAilment });
+    if (evaluated.isFumble && !checkData.deferred && !actor.system.curseAilment) await actor.update({ "system.curseAilment": true });
     const outcome = game.i18n.localize(evaluated.outcomeKey);
 
     const content = await foundry.applications.handlebars.renderTemplate(
@@ -864,7 +851,7 @@ export async function resolveCheckReroll(message, checkData) {
     });
 
     const oldSuccess = checkData.isSuccess;
-    const newCheckData = { ...checkData, currentTN, rollResult: newResult, isSuccess: evaluated.isSuccess, isCritical: evaluated.isCritical };
+    const newCheckData = { ...checkData, currentTN, rollResult: newResult, isSuccess: evaluated.isSuccess, isCritical: evaluated.isCritical, isFumble: evaluated.isFumble };
 
     if (CONFIG.SMT.debug) console.log("smt-rpg | Fate Reroll", {
       actor: actor.name, skill: checkData.skillName,
@@ -889,14 +876,14 @@ export async function resolveCheckBoost(message, checkData) {
   _inFlight.add(message.id);
   try {
     const actor = getActorFromTokenUuid(checkData.actorTokenUuid);
-    if (!actor || actor.system.fatePoints.value <= 0) return;
+    if (!canUseFate(actor) || actor.system.fatePoints.value < CONFIG.SMT.fate.cost) return;
 
     await actor.update({ "system.fatePoints.value": actor.system.fatePoints.value - CONFIG.SMT.fate.cost });
 
     const rollResult = _sanitizeAmount(checkData.rollResult);
     // Stun cap clamps the boosted TN (p.66).
     const newTN = applyStunHitCap(actor, _sanitizeAmount(checkData.currentTN) + CONFIG.SMT.fate.boostTN);
-    const evaluated = evaluatePercentile(rollResult, newTN, { hasMight: !!checkData.hasMight });
+    const evaluated = evaluatePercentile(rollResult, newTN, { hasMight: !!checkData.hasMight, cursed: !!actor.system.curseAilment });
     const outcome = game.i18n.localize(evaluated.outcomeKey);
 
     const content = await foundry.applications.handlebars.renderTemplate(
@@ -909,7 +896,7 @@ export async function resolveCheckBoost(message, checkData) {
     });
 
     const oldSuccess = checkData.isSuccess;
-    const newCheckData = { ...checkData, currentTN: newTN, isSuccess: evaluated.isSuccess, isCritical: evaluated.isCritical };
+    const newCheckData = { ...checkData, currentTN: newTN, isSuccess: evaluated.isSuccess, isCritical: evaluated.isCritical, isFumble: evaluated.isFumble };
 
     if (CONFIG.SMT.debug) console.log("smt-rpg | Fate Boost TN", {
       actor: actor.name, skill: checkData.skillName,
@@ -929,6 +916,7 @@ export async function resolveCheckBoost(message, checkData) {
 // the per-spend FP-balance check caps it, and _inFlight still guards double-click races. currentTN carries across rerolls.
 async function _cascadeCheckChange(message, oldCheckData, newCheckData, oldSuccess, newSuccess, actor) {
   await message.setFlag("smt-rpg", "checkData", { ...newCheckData, resolved: false });
+  if (newCheckData.deferred) return;
 
   const plan = cascadePlan(newCheckData, { oldSuccess, newSuccess });
   if (CONFIG.SMT.debug) console.log("smt-rpg | Fate Cascade", {
@@ -1026,86 +1014,18 @@ async function _cancelPendingAttacks(checkMessageId) {
   for (const msg of game.messages) {
     const attackData = msg.getFlag("smt-rpg", "attackData");
     if (attackData && attackData.checkMessageId === checkMessageId && !attackData.resolved) {
-      await msg.setFlag("smt-rpg", "attackData", { ...attackData, resolved: true });
+      const closed = { ...attackData, resolved: true, targets: attackData.targets.map(t => ({ ...t, resolved: true })) };
+      await msg.setFlag("smt-rpg", "attackData", closed);
+      await msg.update({ content: await _renderPendingCard(closed) });
     }
   }
 }
 
-// FP halve damage: spend cost, halve current damage, restore the HP difference.
-export async function resolveHalveDamage(message, damageData) {
-  const live = message.getFlag("smt-rpg", "damageData");
-  if (!live || live.resolved) return;
-  // "Fate points cannot reduce this amount" (p.102-103). The button is never
-  // offered on such a card; this guard is the second lock on the same door, so a
-  // macro or a relayed click cannot reach past the render gate.
-  if (live.fpImmune) {
-    ui.notifications.warn(game.i18n.localize("SMT.Warnings.FateImmune"));
-    return;
-  }
-  damageData = live;
-
-  if (_inFlight.has(message.id)) return;
-  _inFlight.add(message.id);
-  try {
-    const target = getActorFromTokenUuid(damageData.targetTokenUuid);
-    if (!target || target.system.fatePoints.value <= 0) return;
-
-    const oldDamage = _sanitizeAmount(damageData.currentDamage);
-    if (oldDamage <= 0) return;
-
-    // Resolve from the HP the hit found, not the post-hit HP: an overkilled hit floored
-    // at 0, so restoring the difference over-restores by exactly the overkill (GAUNTLET.md §6).
-    // `hpBefore` is absent on cards written before 0.1.12 — those take the legacy path.
-    const { newDamage, hpAfter: newHp } = halveDamageResult({
-      hpBefore: damageData.hpBefore,
-      hpNow: target.system.hp.value,
-      hpMax: target.system.hp.max,
-      currentDamage: oldDamage,
-      divisor: CONFIG.SMT.fate.halveDivisor
-    });
-
-    // One write: FP and HP together, per the batch-update convention.
-    await target.update({
-      "system.fatePoints.value": target.system.fatePoints.value - CONFIG.SMT.fate.cost,
-      "system.hp.value": newHp
-    });
-
-    if (CONFIG.SMT.debug) console.log("smt-rpg | Fate Halve Damage", {
-      target: target.name, originalDamage: damageData.originalDamage,
-      oldDamage, newDamage, hpBefore: damageData.hpBefore ?? "(legacy card)", newHp,
-      fpRemaining: target.system.fatePoints.value
-    });
-
-    // Left UNRESOLVED so the same hit can be halved again (1/4, 1/8, ...) per p.59; capped by FP balance and the oldDamage<=0 guard.
-    await message.setFlag("smt-rpg", "damageData", {
-      ...damageData,
-      currentDamage: newDamage,
-      resolved: false
-    });
-
-    const content = await foundry.applications.handlebars.renderTemplate(
-      "systems/smt-rpg/templates/chat/damage-result.hbs",
-      {
-        targetName: target.name,
-        skillName: game.i18n.localize("SMT.FateHalveDamage"),
-        affinity: "normal",
-        rawPower: damageData.originalDamage,
-        afterAffinity: 0,
-        resistanceApplied: 0,
-        finalDamage: newDamage,
-        isCritical: false, isPhysical: false,
-        isNull: false, isDrain: false, isRepel: false,
-        dodgeFumble: false,
-        targetHp: newHp,
-        targetHpMax: target.system.hp.max,
-        targetDefeated: newHp <= 0
-      }
-    );
-    await ChatMessage.create({
-      speaker: ChatMessage.getSpeaker({ actor: target }),
-      content
-    });
-  } finally {
-    _inFlight.delete(message.id);
-  }
+// Damage mitigation is committed before HP, Endure and drains. Old retrospective
+// cards are closed instead of rewinding changes made after their hit (p.59).
+export async function resolveHalveDamage(message) {
+  const data = message?.getFlag("smt-rpg", "damageData");
+  if (!data || data.resolved) return;
+  await message.setFlag("smt-rpg", "damageData", { ...data, resolved: true });
+  ui.notifications.info(game.i18n.localize("SMT.Combat.DamageCommitted"));
 }

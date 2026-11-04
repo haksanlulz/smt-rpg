@@ -1,4 +1,5 @@
 import SMTBaseActorData from "./base-actor.mjs";
+import { effectiveEquipment } from "../helpers/gear.mjs";
 
 const { StringField } = foundry.data.fields;
 
@@ -30,13 +31,14 @@ export default class HumanData extends SMTBaseActorData {
   }
 
   _applyEquippedGear() {
-    const equipped = this.parent.items.filter(i => i.type === "gear" && i.system.equipped);
+    const equipped = effectiveEquipment(this.parent);
 
     let meleeWeapon = null;
     let rangedWeapon = null;
 
     for (const gear of equipped) {
       const sys = gear.system;
+      if (sys.nullLightDark) { this.affinities.light = "null"; this.affinities.dark = "null"; }
 
       switch (sys.gearType) {
         case "weapon-melee":

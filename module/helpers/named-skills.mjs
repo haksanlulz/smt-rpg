@@ -24,9 +24,7 @@ export function critDivisorFor({ hasMight = false, skillWidensCrit = false } = {
 // dodge rate as being halved for this attack."
 //
 // Both halvings are FOR THIS ATTACK, so neither is a stored effect — they are arguments
-// to one resolution. Rounding is down on the resistance (the attacker's benefit is the
-// printed intent) and down on the dodge TN (same reason). [inferred — the book prints
-// no rounding rule for either]
+// to one resolution. Both results round down under the general p.53 rounding rule.
 export function pinholeResistance(resistance, { halves = false } = {}) {
   const value = Number.isFinite(resistance) ? Math.max(0, Math.floor(resistance)) : 0;
   return halves ? Math.floor(value / 2) : value;

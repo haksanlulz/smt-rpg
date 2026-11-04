@@ -139,9 +139,9 @@ eq(fumbledSaveResources({ hp: 41, mp: 21 }), { hp: 20, mp: 10 },
 
 // -------------------------------------------------- wiring (source, always runs)
 
-const item = readFileSync(join(ROOT, "module/documents/item.mjs"), "utf8");
-ok(/checkResult\??\.isFumble/.test(item),
-  "ESCAPE: SMTItem#use reads isFumble at all — it branched on isSuccess three times "
+const item = readFileSync(join(ROOT, "module/helpers/combat-sequence.mjs"), "utf8");
+ok(/data\.isFumble/.test(item),
+  "ESCAPE: the attack sequence reads isFumble — it branched on isSuccess three times "
   + "and on the fumble never, which is how the chart's top row did nothing");
 ok(item.includes("fumbleVictims("),
   "…and routes the fumbled attack through the chart rather than inventing a victim");

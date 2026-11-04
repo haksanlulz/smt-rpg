@@ -137,19 +137,13 @@ ok(/useLedger:\s*new ObjectField/.test(actorSchema), "the actor schema declares 
 ok(/focusReady:\s*new BooleanField/.test(actorSchema), "…and the stored Focus");
 
 const item = readFileSync(join(ROOT, "module/documents/item.mjs"), "utf8");
-// Anchored on the DEDUCTION, not on a `const cost` declaration — the first of those
-// in the file is a getter, and anchoring there made this assertion read the wrong two
-// positions and fail against correct code.
-const idxLimit = item.indexOf("spendSkillUse(this)");
-const idxPay = item.indexOf("current - cost.value");
-ok(idxLimit > 0 && idxPay > 0 && idxLimit < idxPay,
-  "ESCAPE: the use limit is checked BEFORE the cost is spent — a refused skill must not burn MP");
-
 const actor = readFileSync(join(ROOT, "module/documents/actor.mjs"), "utf8");
+ok(actor.includes("spendSkillUse(skill, { dryRun: true })") && item.includes("skill: this"),
+  "skill use preflights the limit inside the action transaction before committing the resource");
 ok(actor.includes("focusFor(") && actor.includes("clearFocus("),
   "the actor exposes the Focus read and its clear");
-const combat = readFileSync(join(ROOT, "module/helpers/combat.mjs"), "utf8");
-ok(combat.includes("actor.focusFor(true)"),
+const combat = readFileSync(join(ROOT, "module/helpers/combat-sequence.mjs"), "utf8");
+ok(combat.includes("actor.focusFor?.(data.isPhysical)"),
   "the basic strike — the skill's own named consumer — applies it");
 ok(/focus\.consumed.*clearFocus/s.test(combat),
   "…and clears it, so a two-part multi-action doubles once rather than twice");

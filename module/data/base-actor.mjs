@@ -2,13 +2,14 @@ import { makeAffinitySchema, makeAilmentAffinitySchema, makeCategoryAffinitySche
 import {
   passiveMultiplierBonuses, hasMightEffect, shootTnBonus, powerDiceFor,
   dodgeTnBonus, elementBoosts, hasEndureEffect, combatEndRecovery, counterEffect,
-  affinityOverrides, betterAffinity
+  affinityOverrides, categoryAffinityOverrides, betterAffinity
 } from "../helpers/passives.mjs";
 import { expThresholdForLevel, canLevelUp } from "../helpers/advancement.mjs";
-import { resolveResourceMax } from "../helpers/resources.mjs";
+import { resolveResourceMax, printedGrowthOverride } from "../helpers/resources.mjs";
 import { flyStatTotals } from "../helpers/ailments.mjs";
 import { statTn, dodgeTn, negotiationTn, resistance, basePower, fatePoints } from "../helpers/derived.mjs";
 import { barrierRatings } from "../helpers/barriers.mjs";
+import { applyCombatModifiers } from "../helpers/boss-skills.mjs";
 
 const { SchemaField, NumberField, StringField, BooleanField, HTMLField, ObjectField } = foundry.data.fields;
 
@@ -43,12 +44,19 @@ export default class SMTBaseActorData extends foundry.abstract.TypeDataModel {
       // hand-authored in the book (p.123-125). 0 means "derive normally".
       hpMaxOverride: new NumberField({ integer: true, min: 0, initial: 0 }),
       mpMaxOverride: new NumberField({ integer: true, min: 0, initial: 0 }),
+      fateMaxOverride: new NumberField({ integer: true, min: 0, initial: 0 }),
+      fateMaxPenalty: new NumberField({ integer: true, min: 0, initial: 0 }),
 
       fatePoints: new SchemaField({
         value: new NumberField({ required: true, integer: true, min: 0, initial: 5 })
       }),
 
       macca: new NumberField({ required: true, integer: true, min: 0, initial: 0 }),
+      reason: new StringField({ initial: "" }),
+      gender: new StringField({ initial: "" }),
+      age: new StringField({ initial: "Youth" }),
+      endorsements: new ObjectField(),
+      species: new StringField({ initial: "" }),
       affinities: makeAffinitySchema(),
       ailmentAffinities: makeAilmentAffinitySchema(),
       // Category ratings, printed on stat blocks as "Strong Magic" / "Null Ailment
@@ -60,6 +68,7 @@ export default class SMTBaseActorData extends foundry.abstract.TypeDataModel {
       ailment: new StringField({ initial: "none" }),
       deathAilment: new BooleanField({ initial: false }),
       curseAilment: new BooleanField({ initial: false }),
+      bossProfile: new StringField({ initial: "none", choices: ["none", "noah-first", "noah-second"] }),
       // Set when a save against the current ailment has already been failed. Only
       // Freeze and Shock read it: p.68 gives them one failure, then a free recovery
       // at the following turn start. Reset whenever the ailment slot changes.
@@ -79,6 +88,9 @@ export default class SMTBaseActorData extends foundry.abstract.TypeDataModel {
       // reads as a full budget, so a dropped combat hook fails open rather than
       // forbidding a legal action. See helpers/actions.mjs.
       actionLedger: new ObjectField(),
+      // Failed optional item catch (p.115) blocks the remainder of this round,
+      // including reactions; a later turn must not clear this marker.
+      catchFailedRound: new StringField({ initial: "" }),
 
       // Buff/debuff accumulators (p.96); stored so effects have a key to target, re-zeroed each prepare.
       buffs: new SchemaField({
@@ -126,6 +138,12 @@ export default class SMTBaseActorData extends foundry.abstract.TypeDataModel {
 
   get _skillItems() {
     return this.parent?.items?.filter(i => i.type === "skill") ?? [];
+  }
+
+  // p.61: EP measures influence within a faction. Gear gates use the highest
+  // endorsement, rather than a second independently editable influence total.
+  get influence() {
+    return Math.max(0, ...Object.values(this.endorsements ?? {}).map(value => Math.max(0, Number(value) || 0)));
   }
 
   // Barrier payloads riding the actor's Active Effects (p.101). Read as flags rather
@@ -241,13 +259,21 @@ export default class SMTBaseActorData extends foundry.abstract.TypeDataModel {
 
     // HP/MP = (vitality|magic + level) x (multiplier + passive bonus) (p.36, p.109)
     const { hpBonus, mpBonus } = this._getPassiveMultiplierBonuses();
+    const source = this.parent?.getFlag?.("smt-rpg", "sourceStatblock");
+    const growingPrinted = !!source && !source.boss && !this.isBoss;
+    const hpOverride = printedGrowthOverride({ override: this.hpMaxOverride, printed: source?.hp,
+      printedBase: source?.stats ? (source.stats.vitality + source.level) * CONFIG.SMT.hpMultipliers.demon : NaN,
+      currentBase: (poolStats.vitality + lvl) * (this.hpMultiplier + hpBonus), enabled: growingPrinted });
+    const mpOverride = printedGrowthOverride({ override: this.mpMaxOverride, printed: source?.mp,
+      printedBase: source?.stats ? (source.stats.magic + source.level) * CONFIG.SMT.mpMultipliers.demon : NaN,
+      currentBase: (poolStats.magic + lvl) * (this.mpMultiplier + mpBonus), enabled: growingPrinted });
     this.hp.max = resolveResourceMax({
       stat: poolStats.vitality, level: lvl,
-      multiplier: this.hpMultiplier + hpBonus, override: this.hpMaxOverride
+      multiplier: this.hpMultiplier + hpBonus, override: hpOverride
     });
     this.mp.max = resolveResourceMax({
       stat: poolStats.magic, level: lvl,
-      multiplier: this.mpMultiplier + mpBonus, override: this.mpMaxOverride
+      multiplier: this.mpMultiplier + mpBonus, override: mpOverride
     });
 
     // Resistances: (vitality|magic + level) / 2 (p.36)
@@ -271,6 +297,9 @@ export default class SMTBaseActorData extends foundry.abstract.TypeDataModel {
       if (element in this.affinities) {
         this.affinities[element] = betterAffinity(this.affinities[element], rating);
       }
+    }
+    for (const [category, rating] of Object.entries(categoryAffinityOverrides(this._passiveSkills, CONFIG.SMT.passiveEffects))) {
+      if (category in this.categoryAffinities) this.categoryAffinities[category] = betterAffinity(this.categoryAffinities[category], rating);
     }
 
     // Barrier skills (p.101), last of the three affinity layers — magatama override,
@@ -296,9 +325,13 @@ export default class SMTBaseActorData extends foundry.abstract.TypeDataModel {
     }
 
     this._applyBuffModifiers();
+    applyCombatModifiers(this, this.parent?.effects ?? []);
 
     // Fate = (luck / 5) + 5 (p.36)
-    this.fatePoints.max = fatePoints(this.luckTotal);
+    const fateOverride = printedGrowthOverride({ override: this.fateMaxOverride, printed: source?.fatePoints,
+      printedBase: source?.stats ? fatePoints(source.stats.luck) : NaN,
+      currentBase: fatePoints(this.luckTotal), enabled: !!source });
+    this.fatePoints.max = Math.max(0, (fateOverride || fatePoints(this.luckTotal)) - this.fateMaxPenalty);
     // EXP for next level = (level+1)^3 x expMultiplier (p.48), via the shared curve.
     this.expNext = expThresholdForLevel(lvl + 1, this.expMultiplier);
   }

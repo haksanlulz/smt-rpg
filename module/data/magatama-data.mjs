@@ -24,6 +24,10 @@ export default class MagatamaData extends foundry.abstract.TypeDataModel {
       ),
       acquisition: new StringField({ initial: "Starter" }),
       isStarter: new BooleanField({ initial: false }),
+      ingested: new BooleanField({ initial: false }),
+      price: new NumberField({ integer: true, min: 0, nullable: true, initial: null }),
+      sellPrice: new NumberField({ integer: true, min: 0, nullable: true, initial: null }),
+      priceQuantity: new NumberField({ integer: true, min: 1, initial: 1 }),
       description: new StringField({ initial: "" })
     };
   }

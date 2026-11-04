@@ -151,18 +151,15 @@ export function halveDamageResult({ hpBefore, hpNow, hpMax, currentDamage, divis
 }
 
 // Fractional-HP attacks (p.102-103): the target's CURRENT HP decides the outcome.
-// Returns the HP the target ends on. Rounding is the book's silence, resolved UP —
-// "reduced to half" of 1 HP stays 1 rather than becoming a kill, because the skills
-// that kill say "reduced to 1 HP" in as many words and nothing else should do it by
-// rounding. [inferred — the book prints no rounding rule]
+// Returns the HP the target ends on, rounded down by the general p.53 rule.
 export function fractionalEnd(hpBefore, kind, pct = 20) {
   const hp = _sanitize(hpBefore);
   if (hp <= 0) return 0;
   switch (kind) {
-    case "half": return Math.ceil(hp / 2);
+    case "half": return Math.floor(hp / 2);
     case "toPercent": {
       const p = Number.isFinite(pct) ? Math.min(Math.max(Math.floor(pct), 1), 99) : 20;
-      return Math.min(Math.ceil((hp * p) / 100), hp);
+      return Math.min(Math.floor((hp * p) / 100), hp);
     }
     case "toOne": return 1;
     default: return hp;

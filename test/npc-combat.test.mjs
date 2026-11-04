@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import {SMT} from '../module/config.mjs';
+globalThis.CONFIG={SMT};
+globalThis.game={i18n:{localize:k=>k,format:k=>k}};
+globalThis.foundry={utils:{mergeObject:(a,b)=>({...a,...b}),escapeHTML:s=>s}};
+globalThis.ChatMessage={getSpeaker:()=>({}),create:async()=>{}};
+globalThis.Combat=class{async rollInitiative(){return this;}_sortCombatants(a,b){return a.name.localeCompare(b.name);}};
+let rolls=[5,5,3,8];globalThis.Roll=class{async evaluate(){this.total=rolls.shift();if(this.total===undefined)throw Error('Unexpected die');return this;}};
+const {default:SMTCombat}=await import('../module/documents/combat.mjs');
+const {npcActionPlan,takeNPCAction}=await import('../module/helpers/npc-actions.mjs');
+let passed=0,failed=0;async function check(name,f){try{await f();passed++;}catch(e){failed++;console.error(name,e.message);}}
+await check('p63 repeated initiative ties reroll rather than alphabetical order',async()=>{
+  const fixedInitiative=()=>({total:12,formula:'1d10x10',dice:[{}],async evaluate(){return this;},async toMessage(){return{};}});
+  const a={id:'a',name:'A',isOwner:true,getInitiativeRoll:fixedInitiative,initiative:12,flags:{},getFlag:(s,k)=>a.flags[k]},b={id:'b',name:'Z',isOwner:true,getInitiativeRoll:fixedInitiative,initiative:12,flags:{},getFlag:(s,k)=>b.flags[k]};
+  const c=new SMTCombat();c.combatants=new Map([['a',a],['b',b]]);c.combatants[Symbol.iterator]=function*(){yield* this.values();};
+  c.updateEmbeddedDocuments=async(type,updates)=>{for(const u of updates){const v=c.combatants.get(u._id);if('initiative'in u)v.initiative=u.initiative;else v.flags.initiativeTieBreak=u['flags.smt-rpg.initiativeTieBreak'];}};
+  await c.rollInitiative(['a','b']);assert.equal(c._sortCombatants(a,b)>0,true);assert.equal(rolls.length,0);
+});
+const skill=(id,type,cost=0)=>({id,name:id,type:'skill',system:{skillType:type,power:10,cost:{resource:'mp',value:cost}}});
+await check('p69 sequential skips passive and resumes printed active order',()=>{
+  const actor={system:{hp:{value:100,max:100},mp:{value:50}},items:[skill('passive','passive'),skill('first','spell'),skill('second','physical-attack')]};
+  assert.equal(npcActionPlan(actor,{index:0}).skillId,'first');assert.equal(npcActionPlan(actor,{index:1}).skillId,'second');
+});
+await check('p69 healing at halfHP and unaffordable fallback',()=>{
+  const actor={system:{hp:{value:50,max:100},mp:{value:4}},items:[skill('first','spell'),skill('heal','recovery',3)]};
+  assert.equal(npcActionPlan(actor,{index:0}).skillId,'heal');actor.system.mp.value=0;assert.equal(npcActionPlan(actor,{index:0}).basicStrike,true);
+});
+await check('p69 random9/10, passive and empty rows mean basic strike',()=>{
+  const actor={system:{hp:{value:100,max:100},mp:{value:50}},items:[skill('passive','passive'),skill('attack','spell')]};
+  for(const roll of [1,3,9,10])assert.equal(npcActionPlan(actor,{randomRoll:roll}).basicStrike,true);assert.equal(npcActionPlan(actor,{randomRoll:2}).skillId,'attack');
+});
+await check('v14 NPC action uses TokenLayer targeting and restores selection',async()=>{
+  const prior={id:'prior'},own={id:'own'};const targetCalls=[];
+  globalThis.game={user:{isGM:true,targets:new Set([prior])}};
+  globalThis.canvas={tokens:{setTargets:ids=>targetCalls.push(ids)}};
+  const heal=skill('heal','recovery');heal.use=async()=>true;
+  const items=[heal];items.get=id=>items.find(i=>i.id===id);
+  const actor={type:'demon',system:{hp:{value:1,max:100},mp:{value:10}},items,
+    getFlag:()=>0,getActiveTokens:()=>[own],setFlag:async()=>{}};
+  await takeNPCAction(actor);
+  assert.deepEqual(targetCalls,[['own'],['prior']]);
+});
+console.log(`${passed} passed, ${failed} failed`);process.exitCode=failed?1:0;

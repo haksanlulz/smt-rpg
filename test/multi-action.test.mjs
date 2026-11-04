@@ -48,7 +48,8 @@ function ok(cond, label) { eq(!!cond, true, label); }
     eq(p.tnEach, Math.floor(tn / 2), `each at ${Math.floor(tn / 2)}%`);
     ok(p.eligible, `and ${tn} reports as eligible`);
   }
-  for (const tn of [200, 210, 275, 400]) {
+  eq(multiActionPlan(200).actions, 2, "p.60 requires OVER 200 for three; do not silently widen it");
+  for (const tn of [201, 210, 275, 400]) {
     const p = multiActionPlan(tn);
     eq(p.actions, 3, `a TN of ${tn} buys three actions`);
     eq(p.tnEach, Math.floor(tn / 3), `each at ${Math.floor(tn / 3)}%`);

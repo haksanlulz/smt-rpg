@@ -74,12 +74,12 @@ const keyed = key => ({ name: "(renamed by a player)", system: { passiveEffect: 
   // rather than merely absent: an unimplemented passive must resolve to NOTHING, never
   // to an adjacent entry. Two are blocked on lane 4 (no ambush check, no Item
   // Acquisition table) and two have no mechanical surface to bonus at all.
-  eq(resolvePassiveEffect(named("Mind's Eye"), R), null,
-    "Mind's Eye is honestly unresolved — no awareness check exists to bonus (lane 4)");
+  eq(resolvePassiveEffect(named("Mind's Eye"), R)?.entry.value, 20,
+    "Mind's Eye supplies the awareness-vs-ambush bonus (p.110)");
   eq(resolvePassiveEffect(named("Lucky Find"), R), null,
     "Lucky Find is honestly unresolved — the Item Acquisition table is not imported (lane 4)");
-  eq(resolvePassiveEffect(named("Good Instincts"), R), null,
-    "Good Instincts is honestly unresolved — the system has no 'notice' action");
+  eq(resolvePassiveEffect(named("Good Instincts"), R)?.entry.value, 10,
+    "Good Instincts supplies the notice-check bonus (p.110)");
   eq(resolvePassiveEffect(named("Once A Snake"), R), null,
     "ESCAPE: Once A Snake is honestly unresolved — 'learn something useful' is GM fiat, "
     + "and resolving it to the neighbouring Luck Smiles (same page, same 1/scenario "

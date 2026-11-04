@@ -1,3 +1,17 @@
+{{#if showNPCActions}}
+<div class="effect-actions">
+  <button type="button" class="effect-action-btn" data-action="npcNext">{{localize "SMT.Combat.NextNPC"}}</button>
+  <button type="button" class="effect-action-btn" data-action="npcRandom">{{localize "SMT.Combat.RandomNPC"}}</button>
+</div>
+{{/if}}
+{{#if tacticalGrid}}
+<div class="effect-actions">
+  <button type="button" class="effect-action-btn" data-action="doubleMove">{{localize "SMT.Grid.DoubleMove"}}</button>
+  <button type="button" class="effect-action-btn" data-action="finishMove">{{localize "SMT.Grid.FinishMove"}}</button>
+  {{#if isGM}}<button type="button" class="effect-action-btn" data-action="prepareGrid">{{localize "SMT.Grid.Prepare"}}</button>{{/if}}
+</div>
+<p>{{localize "SMT.Grid.Instructions"}}</p>
+{{/if}}
 {{!-- HP / MP / Fate Bars --}}
 <div class="combat-resources">
   <div class="resource-bar hp-bar">
@@ -113,6 +127,17 @@
     {{/each}}
   </select>
 </div>
+
+<details class="smt-talk-controls">
+  <summary>{{localize "SMT.Talk.Controls"}}</summary>
+  <button type="button" data-action="basicTalk">{{localize "SMT.Talk.Basic"}}</button>
+  <button type="button" data-action="gatherInformation">{{localize "SMT.Talk.GatherInfo"}}</button>
+  <button type="button" data-action="openParty">{{localize "SMT.Party.Title"}}</button>
+  <button type="button" data-action="notice">{{localize "SMT.Encounter.Notice"}}</button>
+  <label>{{localize "SMT.Talk.Reason"}}<input type="text" name="system.reason" value="{{system.reason}}"></label>
+  <label>{{localize "SMT.Talk.Gender"}}<input type="text" name="system.gender" value="{{system.gender}}"></label>
+  <label>{{localize "SMT.Talk.Age"}}<input type="text" name="system.age" value="{{system.age}}"></label>
+</details>
 
 {{!-- Basic Attack (Strike) --}}
 <div class="basic-strike">

@@ -1,0 +1,65 @@
+import { partyState, setPartyMembers, recordDemonCard, reconstructCard, consumeDemonCards, reconstructionPrice } from "./party.mjs";
+const loc = key => game.i18n.localize(key);
+const esc = value => foundry.utils.escapeHTML(String(value ?? ""));
+const select = (name, entries) => '<select name="' + name + '">' + entries.map(([id, label]) => '<option value="' + esc(id) + '">' + esc(label) + "</option>").join("") + "</select>";
+
+export async function openPartyDialog() {
+  const state = partyState();
+  const actors = game.actors.filter(a => ["fiend", "human", "demon"].includes(a.type));
+  const members = actors.map(a => '<label><input type="checkbox" name="member" value="' + esc(a.id) + '" ' + (state.memberIds.includes(a.id) ? "checked" : "") + (game.user.isGM ? "" : " disabled") + ">" + esc(a.name) + "</label>").join("");
+  const cards = state.cards.map(c => [c.id, c.name + " (" + c.actorData.system.level + ")"]);
+  const records = Object.entries(state.records).map(([key, c]) => [key, c.name + " — " + reconstructionPrice(c.actorData.system.level)]);
+  const content = "<h3>" + loc("SMT.Party.Members") + '</h3><div class="smt-party-members">' + members + "</div>"
+    + "<h3>" + loc("SMT.Party.Cards") + " (" + state.cards.length + ")</h3>" + select("card", cards)
+    + "<h3>" + loc("SMT.Party.Records") + "</h3>" + select("record", records)
+    + "<label>" + loc("SMT.Party.Payer") + select("payer", actors.map(a => [a.id, a.name])) + "</label>"
+    + "<p>" + loc("SMT.Party.Cycle") + ": " + state.cycle + "</p>"
+    + "<p>" + loc("SMT.Kagutsuchi.Phase") + ": " + game.settings.get("smt-rpg", "kagutsuchiPhase") + "</p>";
+  const actions = game.user.isGM ? ["save", "record", "reconstruct", "view", "discard", "fuse", "manifest", "evolve", "nextScene", "randomPhase", "sudden", "buildEncounter", "reason", "close"] : ["view", "reason", "close"];
+  const result = await foundry.applications.api.DialogV2.wait({
+    classes: ["smt-party-dialog"], position: { width: 760 },
+    window: { title: loc("SMT.Party.Title") }, content,
+    buttons: actions.map(action => ({ action, label: loc("SMT.Party.Action." + action), callback: (_e, b) => ({
+      action, card: b.form.elements.card?.value, record: b.form.elements.record?.value, payer: b.form.elements.payer?.value,
+      members: [...b.form.querySelectorAll('input[name="member"]:checked')].map(i => i.value)
+    }) })), rejectClose: false
+  }).catch(() => null);
+  if (!result || result.action === "close") return null;
+  try {
+    if (["fuse", "manifest", "evolve"].includes(result.action)) {
+      const { showFusionDialog, showManifestationDialog, showEvolutionDialog } = await import("./transformation-ui.mjs");
+      await ({ fuse: showFusionDialog, manifest: showManifestationDialog, evolve: showEvolutionDialog })[result.action]();
+    }
+    if (result.action === "reason") {
+      const { openReasonDialog } = await import("./reason-ui.mjs");
+      await openReasonDialog();
+    }
+    if (result.action === "save") await setPartyMembers(result.members);
+    if (result.action === "record") await recordDemonCard(result.card);
+    if (result.action === "reconstruct") await reconstructCard(result.record, game.actors.get(result.payer));
+    if (result.action === "discard") await consumeDemonCards([result.card]);
+    if (result.action === "view") {
+      const card = state.cards.find(c => c.id === result.card);
+      if (card) new CONFIG.Actor.documentClass(card.actorData).sheet.render(true);
+    }
+    if (result.action === "nextScene") {
+      const { advanceKagutsuchi } = await import("./kagutsuchi.mjs");
+      await advanceKagutsuchi(1);
+    }
+    if (result.action === "randomPhase") {
+      const { randomizeKagutsuchi } = await import("./kagutsuchi.mjs");
+      await randomizeKagutsuchi();
+    }
+    if (result.action === "sudden") {
+      const { startNegotiation } = await import("./negotiation.mjs");
+      const target = game.user.targets.first()?.actor, talker = game.actors.get(result.payer);
+      if (target && talker) await startNegotiation({ talker, target, sudden: true });
+      else ui.notifications.warn(loc("SMT.Warnings.NoTargets"));
+    }
+    if (result.action === "buildEncounter") {
+      const { showEncounterBuilder } = await import("./exploration-ui.mjs");
+      await showEncounterBuilder();
+    }
+  } catch (error) { ui.notifications.warn(loc(error.message)); }
+  return openPartyDialog();
+}

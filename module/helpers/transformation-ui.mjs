@@ -1,0 +1,82 @@
+import { partyState, activePartyActors } from "./party.mjs";
+import { prepareFusion, fusePartyDemons, inheritanceOptions, manifestDemon, evolveDemon } from "./transformations.mjs";
+const loc = key => game.i18n.localize(key);
+const esc = value => foundry.utils.escapeHTML(String(value ?? ""));
+const select = (name, options) => `<select name="${name}">${options.map(([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`).join("")}</select>`;
+
+export async function chooseInheritance({ payload, initial, candidates, allowed, recipe }) {
+  const options = inheritanceOptions(candidates, payload.system, initial, { count: allowed, hasWings: true, mitama: recipe?.kind === "mitama" });
+  const cap = Math.max(0, Math.min(allowed, CONFIG.SMT.fusion.skillCap - initial.length));
+  const content = `<p>${esc(payload.name)} — ${loc("SMT.Level")} ${payload.system.level}</p>`
+    + `<p>${Object.keys(CONFIG.SMT.stats).map(stat => `${loc(CONFIG.SMT.stats[stat])}: ${payload.system[stat]}`).join(" · ")}</p>`
+    + (payload.system.fateMaxPenalty ? `<p>${game.i18n.format("SMT.Transform.FatePenalty", { penalty: payload.system.fateMaxPenalty })}</p>` : "")
+    + `<p>${loc("SMT.Transform.InitialSkills")}: ${initial.map(i => esc(i.name)).join(", ")}</p>`
+    + `<p>${game.i18n.format("SMT.Transform.ChooseSkills", { count: cap })}</p>`
+    + options.map(item => `<label><input type="checkbox" name="skill" value="${esc(item.name)}">${esc(item.name)}</label>`).join("<br>")
+    + (options.some(item => /^wing buffet$/i.test(item.name)) ? `<p><label><input type="checkbox" name="hasWings">${loc("SMT.Transform.HasWings")}</label></p>` : "");
+  return foundry.applications.api.DialogV2.prompt({
+    window: { title: loc("SMT.Transform.Inheritance") }, content,
+    ok: { label: loc("SMT.Transform.Confirm"), callback: (_e, button) => ({
+      names: [...button.form.querySelectorAll('[name="skill"]:checked')].map(input => input.value),
+      hasWings: !!button.form.elements.hasWings?.checked
+    }) }, rejectClose: false
+  }).catch(() => null);
+}
+
+export async function showFusionDialog() {
+  if (!game.user.isGM) { ui.notifications.warn(loc("SMT.Warnings.FusionGM")); return null; }
+  const state = partyState();
+  const cards = state.cards.map(card => [`card:${card.id}`, `${card.name} (${card.actorData.system.level})`]);
+  const pcs = activePartyActors().filter(actor => actor.type === "demon").map(actor => [`pc:${actor.id}`, `${actor.name} (${actor.system.level})`]);
+  if (cards.length < 1 || cards.length + pcs.length < 2) { ui.notifications.warn(loc("SMT.Transform.NeedCards")); return null; }
+  const choice = await foundry.applications.api.DialogV2.prompt({
+    window: { title: loc("SMT.Fusion.Title") },
+    content: `<p>${loc("SMT.Transform.FusionHint")}</p>`
+      + `<label>${loc("SMT.Fusion.IngredientA")}${select("first", cards.length === 1 ? [...pcs, ...cards] : [...cards, ...pcs])}</label>`
+      + `<label>${loc("SMT.Fusion.IngredientB")}${select("second", cards.length > 1 ? [...cards.slice(1), cards[0]] : cards)}</label>`
+      + `<label>${loc("SMT.Transform.Sacrifice")}${select("third", [["", loc("SMT.None")], ...cards])}</label>`,
+    ok: { label: loc("SMT.Transform.Preview"), callback: (_e, b) => [b.form.elements.first.value, b.form.elements.second.value, b.form.elements.third.value].filter(Boolean) },
+    rejectClose: false
+  }).catch(() => null);
+  if (!choice) return null;
+  const options = { cardIds: choice.filter(value => value.startsWith("card:")).map(value => value.slice(5)),
+    pcId: choice.find(value => value.startsWith("pc:"))?.slice(3) ?? "" };
+  try {
+    const prepared = await prepareFusion(options);
+    prepared.payload.system.level = prepared.recipe.level; // preview only; execute builds its own payload
+    const selected = await chooseInheritance(prepared);
+    if (!selected) return null;
+    const result = await fusePartyDemons({ ...options, inheritNames: selected.names, hasWings: selected.hasWings });
+    if (result) ui.notifications.info(game.i18n.format("SMT.Transform.Completed", { name: result.name }));
+    return result;
+  } catch (error) { ui.notifications.warn(loc(error.message)); return null; }
+}
+
+export async function showManifestationDialog() {
+  if (!game.user.isGM) return null;
+  const cards = partyState().cards.map(card => [card.id, `${card.name} (${card.actorData.system.level})`]);
+  const pcs = activePartyActors().filter(actor => ["human", "demon"].includes(actor.type)).map(actor => [actor.id, actor.name]);
+  if (!cards.length || !pcs.length) { ui.notifications.warn(loc("SMT.Transform.NeedCards")); return null; }
+  const choice = await foundry.applications.api.DialogV2.prompt({
+    window: { title: loc("SMT.Transform.Manifest") },
+    content: `<p>${loc("SMT.Transform.ManifestHint")}</p>${select("actor", pcs)}${select("card", cards)}`,
+    ok: { label: loc("SMT.Transform.Preview"), callback: (_e, b) => ({ actor: game.actors.get(b.form.elements.actor.value), cardId: b.form.elements.card.value }) }, rejectClose: false
+  }).catch(() => null);
+  if (!choice) return null;
+  try { return await manifestDemon(choice); } catch (error) { ui.notifications.warn(loc(error.message)); return null; }
+}
+
+export async function showEvolutionDialog(actor = null) {
+  if (!game.user.isGM) return null;
+  const pcs = activePartyActors().filter(pc => pc.type === "demon" && pc.system.evolvePath?.demonName);
+  if (actor) pcs.splice(0, pcs.length, actor);
+  if (!pcs.length) { ui.notifications.warn(loc("SMT.Transform.CannotEvolve")); return null; }
+  const choice = await foundry.applications.api.DialogV2.prompt({
+    window: { title: loc("SMT.Transform.Evolve") },
+    content: select("actor", pcs.map(pc => [pc.id, `${pc.name} → ${pc.system.evolvePath.demonName}`]))
+      + `<label><input type="checkbox" name="starterException">${loc("SMT.Transform.StarterException")}</label>`,
+    ok: { label: loc("SMT.Transform.Preview"), callback: (_e, b) => ({ actor: game.actors.get(b.form.elements.actor.value), starterException: b.form.elements.starterException.checked }) }, rejectClose: false
+  }).catch(() => null);
+  if (!choice) return null;
+  try { return await evolveDemon(choice); } catch (error) { ui.notifications.warn(loc(error.message)); return null; }
+}

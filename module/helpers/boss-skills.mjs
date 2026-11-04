@@ -1,0 +1,139 @@
+import { createDemonActor, demonStatsFor, loadDemonStats } from "./compendium.mjs";
+import { freeSummonSquares, tacticalGridEnabled } from "./tactical-grid.mjs";
+
+export async function bossSkillPlan(actor, name) {
+  const key = String(name).trim().toLowerCase();
+  if (!(key in CONFIG.SMT.bossSkills)) return null;
+  const scene = actor.token?.parent ?? canvas.scene;
+  if (!game.user.isGM || !scene) return { blocked: true };
+  const tokens = [...scene.tokens].filter(t => t.actor?.system.hp.value > 0 && !t.actor.system.deathAilment);
+  const source = actor.token ?? actor.getActiveTokens()[0]?.document;
+  if (!source) return { blocked: true };
+  const plan = { key, scene, source, actor };
+  if (key === "foul union") {
+    plan.parts = tokens.filter(t => /^specter(?:\s|$)/i.test(t.actor.name) && t.disposition === source.disposition);
+    if (plan.parts.length < 2) plan.blocked = true;
+  } else if (key === "aurora" || key === "phase shift") return plan;
+  else {
+    if (key === "conjuration" && tokens.some(t => t.actor.system.clan === "zoa")) return { blocked: true };
+    const copies = tokens.filter(t => t.getFlag("smt-rpg", "summoner") === source.uuid && t.getFlag("smt-rpg", "summonSkill") === key).length;
+    const names = CONFIG.SMT.bossSkills[key].summons;
+    if (names) {
+      await loadDemonStats();
+      if (names.some(n => !demonStatsFor(n))) return { blocked: true };
+      plan.names = names;
+    } else {
+      plan.copies = key === "replicate" ? Math.max(0, CONFIG.SMT.bossSkills[key].maxCopies - copies) : 1;
+      if (!plan.copies) return { blocked: true };
+    }
+    if (tacticalGridEnabled(scene)) {
+      const count = plan.names?.length ?? plan.copies;
+      plan.positions = freeSummonSquares(scene, source, count);
+      if (plan.positions.length < count) plan.blocked = true;
+    }
+  }
+  return plan;
+}
+
+export async function executeBossSkill(plan) {
+  const { key, actor, scene, source } = plan;
+  if (plan.blocked) return false;
+  if (key === "phase shift") {
+    const { advanceKagutsuchi } = await import("./kagutsuchi.mjs");
+    await advanceKagutsuchi(1, { reason: "skill" }); return true;
+  }
+  if (key === "aurora") {
+    const current = actor.effects.find(e => e.getFlag("smt-rpg", "combatModifier")?.aurora !== undefined);
+    const old = current?.getFlag("smt-rpg", "combatModifier");
+    const index = old ? (old.aurora + 1) % CONFIG.SMT.auroraElements.length : 0;
+    const payload = { name: game.i18n.localize("SMT.Combat.Aurora"), changes: [],
+      flags: { "smt-rpg": { combatModifier: { aurora: index }, combatTemporary: true } } };
+    if (current) await current.update(payload); else await actor.createEmbeddedDocuments("ActiveEffect", [payload]);
+    return true;
+  }
+  if (key === "foul union") {
+    const hp = plan.parts.reduce((n,t) => n + t.actor.system.hp.value, 0);
+    const mp = plan.parts.reduce((n,t) => n + t.actor.system.mp.value, 0);
+    // Prepare the expanded maxima before the document's HP/MP write guard runs.
+    await actor.update({ "system.hpMaxOverride": hp, "system.mpMaxOverride": mp });
+    await actor.update({ "system.hp.value": hp, "system.mp.value": mp });
+    await actor.createEmbeddedDocuments("ActiveEffect", [{ name: game.i18n.localize("SMT.Combat.FoulUnion"), changes: [],
+      flags: { "smt-rpg": { combatTemporary: true, combatModifier: { allTN: plan.parts.length * CONFIG.SMT.bossSkills[key].bonusPerMember, power: plan.parts.length * CONFIG.SMT.bossSkills[key].bonusPerMember } } } }]);
+    const removed = plan.parts.filter(t => t.id !== source.id);
+    const combatants = game.combat?.combatants.filter(c => removed.some(t => t.id === c.tokenId)).map(c => c.id) ?? [];
+    if (combatants.length) await game.combat.deleteEmbeddedDocuments("Combatant", combatants);
+    if (removed.length) await scene.deleteEmbeddedDocuments("Token", removed.map(t => t.id));
+    return true;
+  }
+  const summoned = [], createdActors = [];
+  const count = plan.names?.length ?? plan.copies;
+  const positions = tacticalGridEnabled(scene) ? freeSummonSquares(scene, source, count) : null;
+  if (positions && positions.length < count) return false;
+  try {
+  for (const name of plan.names ?? Array(plan.copies).fill(null)) {
+    let created;
+    if (name) created = await createDemonActor(name, { notify: false });
+    else {
+      const copy = actor.toObject(); delete copy._id; delete copy.pack; delete copy.folder;
+      copy.system.hp.value = actor.system.hp.max; copy.system.mp.value = actor.system.mp.max;
+      copy.system.deathAilment = false; copy.system.ailment = "none"; copy.system.useLedger = {}; copy.system.actionLedger = {};
+      created = await Actor.create(copy);
+    }
+    if (!created) throw new Error("Summon source disappeared");
+    createdActors.push(created);
+    const size = scene.grid.size, offset = summoned.length + 1;
+    const summonFlags = {};
+    foundry.utils.setProperty(summonFlags, "flags.smt-rpg.summoner", source.uuid);
+    foundry.utils.setProperty(summonFlags, "flags.smt-rpg.summonSkill", key);
+    const token = await created.getTokenDocument({ actorLink: false,
+      ...(positions?.[summoned.length] ?? { x: Math.min(source.x + size * offset, scene.width - size), y: source.y }),
+      disposition: source.disposition,
+      ...summonFlags });
+    const [placed] = await scene.createEmbeddedDocuments("Token", [token.toObject()]);
+    if (!placed) throw new Error("Summon token creation was refused");
+    summoned.push(placed);
+  }
+  if (game.combat?.started) {
+    const combatants = await game.combat.createEmbeddedDocuments("Combatant", summoned.map(t => ({ actorId: t.actorId, tokenId: t.id, sceneId: scene.id })));
+    if (combatants.length) await game.combat.rollInitiative(combatants.map(c => c.id));
+  }
+  return true;
+  } catch (error) {
+    if (summoned.length) await scene.deleteEmbeddedDocuments("Token", summoned.map(t => t.id));
+    for (const created of createdActors) await created.delete();
+    ui.notifications.warn(game.i18n.localize("SMT.Combat.SummonFailed"));
+    if (CONFIG.SMT.debug) console.error("smt-rpg | Summon rolled back", error);
+    return false;
+  }
+}
+
+// Temporary rule effects are explicit derived modifiers, not changes to a derived
+// field which prepareDerivedData would immediately overwrite.
+export function applyCombatModifiers(system, effects = []) {
+  for (const effect of effects) {
+    if (effect.disabled) continue;
+    const data = effect.getFlag?.("smt-rpg", "combatModifier");
+    if (!data) continue;
+    if (data.weakPhys) system.affinities.phys = "weak";
+    if (Number.isInteger(data.aurora)) {
+      for (const k of CONFIG.SMT.affinityChangeElements) if (!["light", "dark"].includes(k)) system.affinities[k] = "repel";
+      system.affinities.light = "null";
+      system.affinities.dark = "null";
+      system.affinities[CONFIG.SMT.auroraElements[data.aurora % CONFIG.SMT.auroraElements.length]] = "weak";
+    }
+    const bonus = Math.max(0, Number(data.allTN) || 0);
+    for (const k of ["strengthTN", "magicTN", "vitalityTN", "agilityTN", "luckTN", "saveTN", "dodgeTN", "negotiationTN"]) system[k] += bonus;
+    system.basePhysicalPower += Math.max(0, Number(data.power) || 0);
+    system.baseMagicalPower += Math.max(0, Number(data.power) || 0);
+  }
+}
+
+export function bossSkillAllowed(actor, skill) {
+  const profile = actor.system.bossProfile;
+  if (!profile?.startsWith("noah-")) return true;
+  const element = skill.system.element;
+  if (!CONFIG.SMT.auroraElements.includes(element)) return true;
+  const weakness = CONFIG.SMT.auroraElements.find(e => actor.system.affinities[e] === "weak") ?? "ice";
+  const firstAttacks = { ice: "fire", fire: "ice", force: "elec", elec: "force" };
+  return element === (profile === "noah-first" ? firstAttacks[weakness] : weakness);
+}

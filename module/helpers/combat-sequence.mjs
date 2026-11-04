@@ -1,0 +1,230 @@
+// A check remains editable with Fate until the player commits it (p.59). Each
+// multi-action part then waits for its attacks and counter offers before advancing
+// (p.60). All continuation data lives on chat documents, so a reload loses nothing.
+import { applyStunHitCap, buildCheckData, combatLocks, getActorFromTokenUuid, getAutoTargets, getTokenUuid, postAttacksToTargets } from "./combat.mjs";
+import { fumbleVictims, fumbleVictimPool } from "./fumble.mjs";
+import { godsCurseAilment } from "./named-skills.mjs";
+import { multiActionPlan, multiActionTn } from "./checks.mjs";
+import { canUseFate, settleFateRoll } from "./fate.mjs";
+
+const locks = combatLocks;
+const tokenFor = uuid => fromUuidSync(uuid)?.object ?? (() => {
+  const actor = getActorFromTokenUuid(uuid);
+  return actor ? { actor, document: { uuid } } : null;
+})();
+
+export async function prepareAttackPlan(actor, tn, { label, autoSuccess = false, noMultiAction = false } = {}) {
+  if (autoSuccess) return { tn, parts: 1 };
+  const available = canUseFate(actor) ? Math.floor((actor.system.fatePoints?.value ?? 0) / CONFIG.SMT.fate.cost) : 0;
+  const natural = multiActionPlan(tn);
+  if ((!available && (!natural.eligible || noMultiAction)) || !foundry.applications.api?.DialogV2) return { tn, parts: 1 };
+  const esc = foundry.utils.escapeHTML ?? (s => s);
+  const selected = await foundry.applications.api.DialogV2.prompt({
+    window: { title: game.i18n.localize("SMT.MultiAction.Title") },
+    content: `<p>${esc(game.i18n.format("SMT.Combat.PlanAttack", { name: label, tn }))}</p>`
+      + `<label>${esc(game.i18n.localize("SMT.Combat.FateCount"))}<input type="number" name="points" min="0" max="${available}" value="0" step="1"></label>`
+      + `<label>${esc(game.i18n.localize("SMT.Combat.Parts"))}<select name="parts"><option value="1">1</option>${noMultiAction ? "" : '<option value="2">2</option><option value="3">3</option>'}</select></label>`,
+    ok: { label: game.i18n.localize("SMT.MultiAction.Confirm"), callback: (event,button) => ({ points: Number(button.form.elements.points.value), parts: Number(button.form.elements.parts.value) }) }
+  }).catch(() => null);
+  if (!selected) return null;
+  const points = Math.min(Math.max(0, Math.floor(Number(selected?.points) || 0)), available);
+  const boosted = applyStunHitCap(actor, tn + points * CONFIG.SMT.fate.boostTN);
+  const plan = multiActionPlan(boosted);
+  const parts = noMultiAction ? 1 : Math.min(Math.max(1, Math.floor(Number(selected?.parts) || 1)), plan.actions);
+  if (points) await actor.update({ "system.fatePoints.value": actor.system.fatePoints.value - points * CONFIG.SMT.fate.cost });
+  return { tn: multiActionTn(boosted, parts), parts };
+}
+
+export async function startAttackSequence({ actor, targets = [], label, tn, parts = 1, part = 0,
+  skillId = null, consumableId = null, weaponId = null, ammoCost = 1, shots = 1, shot = 0, parentCheckId = null,
+  hasPowerRoll = true, basePower = 0, skillPower = 0, element = "phys", isPhysical = true,
+  ailmentType = "none", ailmentRate = 0, hasMight = false, riders = null,
+  targetsString = "1", randomAilment = false, selfKO = false, damageMultiplier = 1,
+  noCounter = false, drainsStrike = false, autoSuccess = false, itemMode = false, extraDice = null } = {}) {
+  if (!actor || !targets.length) { ui.notifications.warn(game.i18n.localize("SMT.Warnings.NoTargets")); return null; }
+  if (weaponId) {
+    const weapon = actor.items.get?.(weaponId) ?? actor.items.find(i => i.id === weaponId);
+    if (!weapon || weapon.system.ammo.value < ammoCost) { ui.notifications.warn(game.i18n.localize("SMT.Warnings.NoAmmo")); return null; }
+    await weapon.update({ "system.ammo.value": weapon.system.ammo.value - ammoCost });
+  }
+  const suffix = parts > 1 || shots > 1 ? ` — ${part + 1}/${parts}, ${shot + 1}/${shots}` : "";
+  const check = autoSuccess
+    ? { result: 1, isSuccess: true, isCritical: false, isFumble: false,
+        messageId: (await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor }), content: `<p>${foundry.utils.escapeHTML?.(label) ?? label}</p>` })).id }
+    : await actor.rollPercentile(tn, label + suffix, { hasMight, deferEffects: true });
+  const message = game.messages.get(check.messageId);
+  const data = buildCheckData({ actor, checkResult: check, tn, hasPowerRoll, basePower, skillPower,
+    element, isPhysical, skillName: label, targetTokenUuids: targets.map(t => t.document.uuid),
+    targetsString, ailmentType, ailmentRate, hasMight, riders });
+  await message.setFlag("smt-rpg", "checkData", {
+    ...data, deferred: true, isFumble: check.isFumble, randomAilment, selfKO,
+    damageMultiplier, noCounter, drainsStrike, autoSuccess, itemMode, extraDice,
+    sequence: { skillId, consumableId, weaponId, ammoCost, shots, shot, parts, part, parentCheckId, done: false }
+  });
+  if (autoSuccess) await finalizeAttackCheck(message);
+  return message;
+}
+
+export async function finalizeAttackCheck(message) {
+  const data = message?.getFlag("smt-rpg", "checkData");
+  if (!data?.deferred || data.resolved || locks.has(message.id)) return;
+  locks.add(message.id);
+  try {
+    const actor = getActorFromTokenUuid(data.actorTokenUuid);
+    if (!actor) return;
+    // Lock before rolling power: neither a stale click nor a relayed reroll may
+    // revisit this check once the next stage has begun.
+    await message.setFlag("smt-rpg", "checkData", { ...data, resolved: true });
+    const fumbled = data.isFumble || data.rollResult === CONFIG.SMT.check.fumble;
+    if (fumbled && !actor.system.curseAilment) await actor.update({ "system.curseAilment": true });
+    if (!data.isSuccess && !fumbled) {
+      if (data.selfKO) await actor.update({ "system.hp.value": 0, "system.deathAilment": true });
+      return;
+    }
+    let ailmentType = data.ailmentType;
+    if (data.randomAilment) {
+      let roll = await new Roll("1d10").evaluate();
+      ({ roll } = await settleFateRoll(actor, roll, { formula: "1d10", label: data.skillName }));
+      ailmentType = godsCurseAilment(roll.total);
+    }
+    const fixedEquipment = data.itemMode || data.sequence.weaponId;
+    const focus = fixedEquipment ? { multiplier: 1 } : actor.focusFor?.(data.isPhysical) ?? { multiplier: 1 };
+    const power = data.hasPowerRoll ? await actor.rollPower(
+      data.basePower, data.skillPower, `${data.skillName} — ${game.i18n.localize("SMT.Power")}`,
+      fumbled ? false : data.isCritical,
+      data.extraDice ?? (fixedEquipment ? "" : data.isPhysical ? actor.system.physicalPowerBonusDice : actor.system.magicalPowerBonusDice),
+      fixedEquipment ? 1 : actor.system.boostFor?.(data.element) ?? 1, fumbled ? 1 : focus.multiplier
+    ) : { total: 0, isCritical: !fumbled && data.isCritical };
+    if (data.hasPowerRoll && !fumbled && focus.consumed) await actor.clearFocus();
+    let groups = [{ tokens: data.targetTokenUuids.map(tokenFor).filter(Boolean), noDodge: false }];
+    if (fumbled) {
+      const allies = getAutoTargets(actor, "All Allies").filter(t => t.actor?.id !== actor.id);
+      const targetsAll = /all|everyone/i.test(data.targetsString);
+      const pool = fumbleVictimPool(allies.length);
+      const pick = !targetsAll && pool > 1 ? (await new Roll(`1d${pool}`).evaluate()).total - 1 : 0;
+      const victims = fumbleVictims({ targetsAll, allyCount: allies.length, pick });
+      groups = [
+        { tokens: victims.filter(v => v.target === "ally").map(v => allies[v.index]), noDodge: false },
+        { tokens: victims.some(v => v.target === "self") ? [tokenFor(getTokenUuid(actor) ?? actor.id)] : [], noDodge: true }
+      ];
+    }
+    for (const group of groups) if (group.tokens.length) await postAttacksToTargets({
+      attacker: actor, targets: group.tokens, rawPower: power.total, element: data.element,
+      isPhysical: data.isPhysical, isCritical: power.isCritical, skillName: data.skillName,
+      checkMessageId: message.id, ailmentType, ailmentRate: data.ailmentRate,
+      riders: data.riders, noDodge: group.noDodge, noCounter: fumbled || data.noCounter,
+      damageMultiplier: data.damageMultiplier, drainsStrike: data.drainsStrike
+    });
+    if (data.selfKO) await actor.update({ "system.hp.value": 0, "system.deathAilment": true });
+  } finally { locks.delete(message.id); }
+}
+
+// Counter offers and their resulting check are descendants of the original part.
+// A declined offer closes immediately; an accepted one waits for its own attacks.
+export function sequenceHasPending(checkId, seen = new Set()) {
+  if (seen.has(checkId)) return false;
+  seen.add(checkId);
+  for (const message of game.messages) {
+    const attack = message.getFlag("smt-rpg", "attackData");
+    if (attack?.checkMessageId === checkId && !attack.resolved) return true;
+    const counter = message.getFlag("smt-rpg", "counterData");
+    if (counter?.parentCheckId === checkId && !counter.resolved) return true;
+    const check = message.getFlag("smt-rpg", "checkData");
+    if (check?.sequence?.parentCheckId === checkId
+        && (!check.resolved || sequenceHasPending(message.id, seen))) return true;
+  }
+  return false;
+}
+
+export async function advanceAttackSequence(message) {
+  const data = message?.getFlag("smt-rpg", "checkData");
+  const seq = data?.sequence;
+  if (!data?.resolved || !seq || seq.done || locks.has(message.id)) return;
+  if (sequenceHasPending(message.id)) { ui.notifications.info(game.i18n.localize("SMT.Combat.ResolvePending")); return; }
+  locks.add(message.id);
+  try {
+    const actor = getActorFromTokenUuid(data.actorTokenUuid);
+    await message.setFlag("smt-rpg", "checkData", { ...data, sequence: { ...seq, done: true } });
+    if (!actor || !actor.canAct({ reaction: !!data.noCounter })) return;
+    const shot = seq.shot + 1 < seq.shots ? seq.shot + 1 : 0;
+    const part = shot ? seq.part : seq.part + 1;
+    if (part >= seq.parts) return;
+    const skill = actor.items.get?.(seq.skillId) ?? actor.items.find(i => i.id === seq.skillId);
+    if (!shot && skill && !(await skill._payCostAgain(actor))) return;
+    if (!shot && seq.consumableId) {
+      const item = actor.items.get?.(seq.consumableId) ?? actor.items.find(i => i.id === seq.consumableId);
+      if (!item || item.system.quantity <= 0) return;
+      if (!item.system.reusable) await item.update({ "system.quantity": item.system.quantity - 1 });
+    }
+    return startAttackSequence({
+      actor, targets: data.targetTokenUuids.map(tokenFor).filter(Boolean), label: data.skillName,
+      tn: data.originalTN, ...seq, part, shot,
+      hasPowerRoll: data.hasPowerRoll, basePower: data.basePower, skillPower: data.skillPower,
+      element: data.element, isPhysical: data.isPhysical, ailmentType: data.ailmentType,
+      ailmentRate: data.ailmentRate, hasMight: data.hasMight, riders: data.riders,
+      targetsString: data.targetsString, randomAilment: data.randomAilment, selfKO: data.selfKO,
+      damageMultiplier: data.damageMultiplier, noCounter: data.noCounter, drainsStrike: data.drainsStrike,
+      itemMode: data.itemMode, extraDice: data.extraDice, autoSuccess: data.autoSuccess
+    });
+  } finally { locks.delete(message.id); }
+}
+
+export async function declineCounter(message) {
+  const data = message?.getFlag("smt-rpg", "counterData");
+  if (data && !data.resolved) await message.setFlag("smt-rpg", "counterData", { ...data, resolved: true });
+}
+
+export function canCancelPendingAttack(message) {
+  if (!message || locks.has(message.id)) return false;
+  const attack = message.getFlag("smt-rpg", "attackData");
+  const check = message.getFlag("smt-rpg", "checkData");
+  const checkId = attack?.checkMessageId ?? (check?.deferred ? message.id : null);
+  if (check?.cancelled || (check && !check.deferred)) return false;
+  const cards = attack ? [message] : [...game.messages].filter(m => m.getFlag("smt-rpg", "attackData")?.checkMessageId === checkId);
+  if (!cards.length) return !!check && !check.resolved;
+  return cards.every(m => {
+    const data = m.getFlag("smt-rpg", "attackData");
+    return !data.resolved && data.targets.every((t,i) => !t.resolved && !locks.has(`${m.id}:${i}`));
+  });
+}
+
+export async function cancelPendingAttack(message) {
+  if (!canCancelPendingAttack(message)) return false;
+  const attack = message.getFlag("smt-rpg", "attackData");
+  const checkId = attack?.checkMessageId ?? message.id;
+  const checkMessage = game.messages.get(checkId);
+  const check = checkMessage?.getFlag("smt-rpg", "checkData");
+  locks.add(checkId);
+  try {
+    if (check) {
+      await checkMessage.setFlag("smt-rpg", "checkData", { ...check, resolved: true, cancelled: true, isSuccess: false });
+      if (check.selfKO) await getActorFromTokenUuid(check.actorTokenUuid)?.update({ "system.hp.value": 0, "system.deathAilment": true });
+    }
+    for (const card of game.messages) {
+      const data = card.getFlag("smt-rpg", "attackData");
+      if (!data || (card.id !== message.id && data.checkMessageId !== checkId)) continue;
+      const closed = { ...data, resolved: true, targets: data.targets.map(t => ({ ...t, resolved: true, outcome: game.i18n.localize("SMT.Combat.Cancelled") })) };
+      await card.update({ "flags.smt-rpg.attackData": closed,
+        content: await foundry.applications.handlebars.renderTemplate("systems/smt-rpg/templates/chat/attack-pending.hbs", closed) });
+    }
+    return true;
+  } finally { locks.delete(checkId); }
+}
+
+export function registerCombatSequenceControls() {
+  Hooks.on("renderChatMessageHTML", (message, html) => {
+    const check = message.getFlag("smt-rpg", "checkData");
+    const counter = message.getFlag("smt-rpg", "counterData");
+    const actor = getActorFromTokenUuid(check?.actorTokenUuid ?? counter?.defenderTokenUuid);
+    if (!actor || (!game.user.isGM && !actor.isOwner)) return;
+    let action, label;
+    if (check?.deferred && !check.resolved) { action = "finalizeAttackCheck"; label = "SMT.Combat.CommitCheck"; }
+    else if (check?.deferred && check.resolved && !check.sequence?.done) { action = "advanceAttackSequence"; label = "SMT.Combat.ContinueAction"; }
+    else if (counter && !counter.resolved) { action = "declineCounter"; label = "SMT.Combat.DeclineCounter"; }
+    if (!action) return;
+    const button = document.createElement("button"); button.type = "button"; button.dataset.action = action;
+    button.textContent = game.i18n.localize(label);
+    button.addEventListener("click", async () => { const { runRelayed } = await import("./socket.mjs"); await runRelayed(action, { messageId: message.id }); });
+    html.querySelector(".smt-roll")?.append(button);
+  });
+}

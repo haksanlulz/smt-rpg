@@ -6,6 +6,7 @@ import { SMT } from "../config.mjs";
 import { evaluatePercentile } from "./checks.mjs";
 import { turnStartPlan, fumbledSaveResources } from "./ailments.mjs";
 import { barrierExpiry, barrierActive, barrierConsumed } from "./barriers.mjs";
+import { settleFateRoll } from "./fate.mjs";
 
 const FLAG_SCOPE = "smt-rpg";
 const BUFF_KEY = "buff";
@@ -44,8 +45,13 @@ function magnitudeOf(effect) {
 }
 
 // One non-exploding buffDie per stack, summed (p.96).
-async function rollBuffMagnitude(stacks) {
-  const roll = await new Roll(`${stacks}${SMT.buffDie}`).evaluate();
+async function rollBuffMagnitude(stacks, source, label) {
+  const formula = `${stacks}${SMT.buffDie}`;
+  let roll = await new Roll(formula).evaluate();
+  if (source) {
+    const { settleFateRoll } = await import("./fate.mjs");
+    ({roll} = await settleFateRoll(source, roll, { label, formula }));
+  }
   const rolls = roll.dice[0]?.results?.map(r => r.result) ?? [roll.total];
   return { total: roll.total, rolls };
 }
@@ -72,7 +78,7 @@ export async function applyBuff(actor, key, { stacks = 1, source = null } = {}) 
     return { capped: true, key, label: def.label, sign: def.sign, targetName: actor.name };
   }
 
-  const { total: rolled, rolls } = await rollBuffMagnitude(added);
+  const { total: rolled, rolls } = await rollBuffMagnitude(added, source, game.i18n.localize(def.label));
   const newStacks = prior + added;
 
   const magnitude = magnitudeOf(existing) + (rolled * def.sign);
@@ -122,7 +128,11 @@ export async function applyProvoke(actor, { source = null } = {}) {
     ui.notifications.warn(game.i18n.localize("SMT.Warnings.NoPermission"));
     return null;
   }
-  const roll = await new Roll("1d10").evaluate();
+  let roll = await new Roll("1d10").evaluate();
+  if (source) {
+    const { settleFateRoll } = await import("./fate.mjs");
+    ({roll} = await settleFateRoll(source, roll, { label: game.i18n.localize("SMT.Buff.Provoke"), formula: "1d10" }));
+  }
   const amount = Math.max(1, Number(roll.total) || 1);
   const label = game.i18n.localize("SMT.Buff.Provoke");
   await actor.createEmbeddedDocuments("ActiveEffect", [{
@@ -167,6 +177,7 @@ export async function applyConcentrate(actor, action) {
     return null;
   }
   const def = SMT.actionEffects.concentrate;
+  if (!(await actor.spendAction({ label: game.i18n.localize(def.label) }))) return null;
   const bonus = SMT.concentrate.bonusPct;
   const existing = concentrateEffect(actor);
   // Stacks accumulate only on the same named action.
@@ -219,6 +230,17 @@ export async function consumeSetupBonuses(actor, action) {
   return { total: concentrate + aid, concentrate, aid };
 }
 
+export function peekSetupBonuses(actor, action) {
+  const concentrate = concentrateEffect(actor);
+  const held = concentrate?.getFlag(FLAG_SCOPE, CONCENTRATE_KEY)?.action;
+  let total = concentrate && (!held || held === action) ? magnitudeOf(concentrate) : 0;
+  for (const effect of aidEffects(actor)) {
+    const named = effect.getFlag(FLAG_SCOPE, AID_KEY)?.action;
+    if (!named || named === action) total += magnitudeOf(effect);
+  }
+  return total;
+}
+
 // Drop a Concentrate bonus when its holder is afflicted (p.64). Aid goes with it —
 // p.64 says the same thing about Aid in the same words: "if the target is inflicted
 // with any ailments after being aided, the aid effect is lost."
@@ -246,6 +268,7 @@ export async function applyAid(aider, target, action) {
   }
 
   const stat = SMT.aid.checkStat;
+  if (!(await aider.spendAction({ label: game.i18n.localize(SMT.actionEffects.aid.label) }))) return null;
   const tn = Number(aider.system[`${stat}TN`]) || 0;
   const label = `${game.i18n.localize(SMT.actionEffects.aid.label)} (${action})`;
   const check = await aider.rollPercentile(tn, `${label} — ${aider.name}`);
@@ -297,6 +320,8 @@ export async function consumeAid(actor, action) {
 // only true if something clears them — Endure's is the one that matters.
 export async function applyCombatEndRecovery(actor) {
   if (!actor || !canModifyEffects(actor)) return null;
+  const temporary = actor.effects.filter(e => e.getFlag("smt-rpg", "combatTemporary")).map(e => e.id);
+  if (temporary.length) await actor.deleteEmbeddedDocuments("ActiveEffect", temporary);
 
   const { hpPct, mpPct } = actor.system.combatEndRecoveryPct ?? { hpPct: 0, mpPct: 0 };
   const update = {};
@@ -305,7 +330,7 @@ export async function applyCombatEndRecovery(actor) {
 
   let hpGain = 0;
   let mpGain = 0;
-  if (hpPct > 0) {
+  if (hpPct > 0 && actor.system.hp.value > 0 && !actor.system.deathAilment) {
     const target = Math.min(actor.system.hp.value + Math.floor(actor.system.hp.max * hpPct / 100), actor.system.hp.max);
     hpGain = target - actor.system.hp.value;
     if (hpGain > 0) update["system.hp.value"] = target;
@@ -338,7 +363,8 @@ export async function rollCurseMishap(actor) {
   if (!actor?.system?.curseAilment) return false;
   if (!canModifyEffects(actor)) return false;
 
-  const roll = await new Roll("1d100").evaluate();
+  let roll = await new Roll("1d100").evaluate();
+  ({ roll } = await settleFateRoll(actor, roll, { formula: "1d100", label: game.i18n.localize("SMT.Ailment.Curse") }));
   const mishap = roll.total <= SMT.curse.mishapPct;
 
   if (CONFIG.SMT.debug) console.log("smt-rpg | Curse Mishap", {
@@ -360,10 +386,11 @@ export async function applyPoisonDrain(actor) {
   if (!actor || actor.system.ailment !== "poison") return null;
   if (!canModifyEffects(actor)) return null;
 
-  const roll = await new Roll(SMT.poison.die).evaluate();
+  let roll = await new Roll(SMT.poison.die).evaluate();
+  ({ roll } = await settleFateRoll(actor, roll, { formula: SMT.poison.die, label: game.i18n.localize("SMT.Ailment.Poison") }));
   const damage = Math.max(0, Math.floor(Number(roll.total) || 0));
   const newHp = Math.max(0, actor.system.hp.value - damage);
-  await actor.update({ "system.hp.value": newHp });
+  await actor.update({ "system.hp.value": newHp, ...(newHp <= 0 ? { "system.deathAilment": true } : {}) });
 
   if (CONFIG.SMT.debug) console.log("smt-rpg | Poison Action Drain", {
     actor: actor.name, damage, newHp
@@ -381,7 +408,7 @@ export async function applyPoisonDrain(actor) {
 // Resolve start-of-turn ailment effects (p.66-68): auto-recovery, sleep regen,
 // panic, then can't-act forfeit, in that order.
 export async function processAilmentTurnStart(actor) {
-  if (!actor) return;
+  if (!actor || actor.system.hp.value <= 0 || actor.system.deathAilment) return;
   const ailment = actor.system.ailment ?? "none";
   if (ailment === "none") return;
   if (!canModifyEffects(actor)) return;
@@ -410,10 +437,7 @@ export async function processAilmentTurnStart(actor) {
   }
 
   // Panic: chance to act randomly off the table (p.67).
-  if (ailment === "panic") {
-    await _resolvePanic(actor);
-    return;
-  }
+  if (ailment === "panic") return; // rolled for each attempted action, including press actions
 
   // Incapacitating ailments forfeit the turn (p.66, p.68).
   if (SMT.cannotActAilments.includes(ailment)) {
@@ -423,14 +447,17 @@ export async function processAilmentTurnStart(actor) {
 
 // Panic turn (p.67): chancePct% to roll panic.die off the table, post it, and
 // apply its `inflicts` ailment; otherwise act normally.
-async function _resolvePanic(actor) {
-  const chanceRoll = await new Roll("1d100").evaluate();
+export async function resolvePanicAction(actor) {
+  if (actor.system.ailment !== "panic") return false;
+  let chanceRoll = await new Roll("1d100").evaluate();
+  ({ roll: chanceRoll } = await settleFateRoll(actor, chanceRoll, { formula: "1d100", label: game.i18n.localize("SMT.Ailment.Panic") }));
   if (chanceRoll.total > SMT.panic.chancePct) {
     await postEffectNotice(actor, game.i18n.format("SMT.Panic.Steady", { name: actor.name }));
-    return;
+    return false;
   }
 
-  const roll = await new Roll(SMT.panic.die).evaluate();
+  let roll = await new Roll(SMT.panic.die).evaluate();
+  ({ roll } = await settleFateRoll(actor, roll, { formula: SMT.panic.die, label: game.i18n.localize("SMT.Ailment.Panic") }));
   const entry = SMT.panic.table.find(e => roll.total >= e.min && roll.total <= e.max)
     ?? SMT.panic.table[SMT.panic.table.length - 1];
   const effectText = game.i18n.localize(entry.label);
@@ -444,16 +471,23 @@ async function _resolvePanic(actor) {
 
   // The table's sleep result (p.67) inflicts Sleep on the panicker.
   if (entry.inflicts) {
-    const { resolveAilment, getTokenUuid } = await import("./combat.mjs");
-    await resolveAilment({
-      target: actor, attacker: actor,
-      ailmentType: entry.inflicts,
-      baseRate: SMT.ailmentRate.max,
-      element: "none",
-      isCritical: false, dodgeFumble: false,
-      targetTokenUuid: getTokenUuid(actor) ?? actor.id
-    });
+    await actor.update({ "system.ailment": entry.inflicts, "system.ailmentSaveFailed": false });
   }
+  if (roll.total <= 2) {
+    if (actor.system.macca > 0) await actor.update({ "system.macca": actor.system.macca - Math.floor(actor.system.macca / 10) });
+    else {
+      const cheapest = actor.items.filter(i => i.type === "skill" && i.system.skillType !== "passive" && i.system.cost?.resource !== "none")
+        .sort((a,b) => a.system.cost.value - b.system.cost.value)[0];
+      if (cheapest) {
+        const c = cheapest.system.cost;
+        await actor.update({ [`system.${c.resource}.value`]: Math.max(0, actor.system[c.resource].value - c.value) });
+      }
+    }
+  } else if (roll.total >= 5 && roll.total <= 6) {
+    const { resolvePanicNegotiation } = await import("./negotiation.mjs");
+    await resolvePanicNegotiation(actor);
+  }
+  return true;
 }
 
 // Whether an ailment accepts a start-of-turn save (p.69, p.68 Save column). Pure;
@@ -477,16 +511,20 @@ export async function attemptAilmentSave(actor) {
 
   // One save per turn (p.69). No active combat -> no lock (a free out-of-combat attempt).
   const lockKey = game.combat ? `${game.combat.id}:${game.combat.round}:${actor.id}` : null;
-  if (lockKey !== null && _saveLocks.has(lockKey)) {
+  if (game.combat?.started && game.combat.combatant?.actor?.id !== actor.id) return null;
+  if (lockKey !== null && (_saveLocks.has(lockKey) || actor.system.actionLedger?.saveKey === lockKey)) {
     ui.notifications.info(game.i18n.localize("SMT.Save.AlreadyTried"));
     return null;
   }
   if (lockKey !== null) _saveLocks.add(lockKey);
+  if (lockKey !== null) await actor.update({ "system.actionLedger.saveKey": lockKey });
 
-  const tn = Number(actor.system.saveTN) || 0;
-  const roll = await new Roll("1d100").evaluate();
+  let tn = Number(actor.system.saveTN) || 0;
+  let roll = await new Roll("1d100").evaluate();
+  const { settleFateRoll } = await import("./fate.mjs");
+  ({roll,tn} = await settleFateRoll(actor, roll, { label: game.i18n.localize("SMT.SaveTN"), tn }));
   const result = roll.total;
-  const evaluated = evaluatePercentile(result, tn);
+  const evaluated = evaluatePercentile(result, tn, { cursed: !!actor.system.curseAilment });
   const recovered = evaluated.isSuccess;
   const label = game.i18n.localize(SMT.ailments[ailment] ?? ailment);
 
@@ -504,6 +542,7 @@ export async function attemptAilmentSave(actor) {
 
     // p.58 Fumble Effect Chart: a fumbled save keeps the ailment AND halves HP and MP.
     if (evaluated.isFumble) {
+      update["system.curseAilment"] = true;
       const halved = fumbledSaveResources({ hp: actor.system.hp.value, mp: actor.system.mp.value });
       update["system.hp.value"] = halved.hp;
       update["system.mp.value"] = halved.mp;
@@ -548,6 +587,7 @@ export async function applyDefend(actor) {
     return null;
   }
   const def = SMT.actionEffects.defend;
+  if (!(await actor.spendAction({ label: game.i18n.localize(def.label) }))) return null;
   const bonus = SMT.defend.dodgeBonus;
   const existing = defendEffect(actor);
   const changes = [{

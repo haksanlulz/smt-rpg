@@ -223,7 +223,7 @@ if (existsSync(SKILLS)) {
     const refMagatama = JSON.parse(readFileSync(MAGATAMA, "utf8")).magatama;
     const sv = verifySkillList(portSkills, reference, refMagatama, junk);
     eq(sv.errs, [], "ported skill verifier: zero errors");
-    eq(sv.distinct, 274, "ported skill verifier: 274 distinct including 26 talk skills");
+    eq(sv.distinct, 275, "ported skill verifier: 275 distinct including Recarmdra and 26 talk skills");
     eq(sv.crossChecked, 863, "ported skill verifier: 863 costs cross-checked");
     const dissent = sv.warns.filter(w => w.includes("kept as printed"));
     eq(dissent.length, 4, "…the four outvoted book slips are warned, not errored");
@@ -259,8 +259,8 @@ const { classifyGear, buildGearSystem, buildConsumableSystem, buildGearItemPaylo
 // Pure classification legs — the routing rules are decisions, so they are pinned.
 eq(classifyGear("Weapon").gearType, "weapon-melee", "Weapon routes to melee");
 eq(classifyGear("Weapon (Firearm)").gearType, "weapon-ranged", "Firearm routes to ranged");
-eq(classifyGear("Weapon (Grenade)"), { route: "consumable", consumableType: "rock" },
-  "a grenade is a single-use attack item — the Rock family, wherever it is printed");
+eq(classifyGear("Weapon (Grenade)"), { route: "consumable", consumableType: "grenade" },
+  "a grenade retains its Agility-check gear mechanics");
 eq(classifyGear("Ammo"), { route: "consumable", consumableType: "ammo" },
   "Bullets are the new ammo consumable type");
 eq(classifyGear("Head Armor"), { route: "gear", gearType: "armor", slot: "Head" },
@@ -341,7 +341,7 @@ if (existsSync(GEARDATA)) {
   ok(byPayload.get("Hand Grenade").system.attackAll, "…all enemies");
   eq(byPayload.get("Bullets x10").system.consumableType, "ammo", "Bullets build as ammo");
   eq(byPayload.get("Medicine").system.healHP, 50, "Medicine heals its printed 50");
-  ok(byPayload.get("Soma").system.healFull, "Soma is a full heal");
+  ok(byPayload.get("Soma").system.healFullHP && byPayload.get("Soma").system.healFullMP, "Soma restores both pools");
   ok(byPayload.get("Bead Chain").system.healAllAllies, "Bead Chain hits the whole party");
   ok(byPayload.get("Revival Bead").system.revive && !byPayload.get("Revival Bead").system.reviveFull,
     "Revival Bead revives at 1 HP");
@@ -351,9 +351,8 @@ if (existsSync(GEARDATA)) {
   eq(byPayload.get("Megido Rock").system.attackElement, "almighty", "…as Almighty");
   ok(byPayload.get("Spyglass").system.reusable, "Spyglass is not discarded on use");
   const sacred = buildConsumableSystem(consumables.find(c => c.name === "Sacred Water"));
-  eq(sacred.system.curesAilment ?? "none", "none",
-    "Sacred Water's three cures cannot fit the one-ailment field…");
-  eq(sacred.caveats.length, 1, "…and that is a caveat, not a silent drop");
+  eq(sacred.system.curesAilment, "restrain sleep panic", "Sacred Water retains its three cures");
+  eq(sacred.caveats.length, 0, "the three-cure field is supported");
 } else {
   console.log("  SKIPPED: gear-stats.json absent — gear parity leg did not run.");
 }

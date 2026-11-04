@@ -93,6 +93,7 @@ function skillRow(resource, cell, printed) {
   // "All" is a printed cost, not a missing one (Last Resort, Sacrifice, Kamikaze).
   const spendsAll = cost.toLowerCase() === "all";
   if (spendsAll) cost = "0";
+  if ([DASH, "-"].includes(String(cell[1] ?? "").trim())) cost = "0";
   // A dash in the potency column is a real value — the instant-kill and pure-ailment
   // skills deal no damage. Only a truly empty cell means this is not a skill row.
   const rawPotency = (cell[2] ?? "").trim();
@@ -105,6 +106,8 @@ function skillRow(resource, cell, printed) {
     potency: num(rawPotency) ?? 0, element, effect, page: printed };
   if (num(rawPotency) === null) row.noDamage = true;
   if (spendsAll) row.spendsAll = true;
+  const note = clean(cell[5]);
+  if (note) row.note = note;
   return row;
 }
 

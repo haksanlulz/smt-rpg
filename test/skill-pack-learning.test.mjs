@@ -74,7 +74,7 @@ async function learn(names, { owned = [], level = 10 } = {}) {
       return items;
     }
   };
-  return SMTActor.prototype.learnMagatamaSkills.call(actor, { notify: false });
+  return SMTActor.prototype.learnMagatamaSkills.call(actor, { notify: false, creation: true });
 }
 
 // The original failure: importer-created world.smt-skills was never read at all.

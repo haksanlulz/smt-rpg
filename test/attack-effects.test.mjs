@@ -43,11 +43,11 @@ function ok(cond, label) { eq(!!cond, true, label); }
 // ------------------------------------------------------ fractionalEnd (pure)
 
 eq(fractionalEnd(100, "half"), 50, "half of 100 is 50");
-eq(fractionalEnd(101, "half"), 51, "an odd pool rounds the survivor UP");
-eq(fractionalEnd(1, "half"), 1, "ESCAPE: half of 1 HP stays 1 — rounding never kills");
+eq(fractionalEnd(101, "half"), 50, "p53 rounds an odd remaining pool down");
+eq(fractionalEnd(1, "half"), 0, "p53 half of 1 HP rounds down to zero");
 eq(fractionalEnd(100, "toPercent", 20), 20, "20% of 100 is 20");
-eq(fractionalEnd(7, "toPercent", 20), 2, "20% of 7 rounds up to 2");
-eq(fractionalEnd(1, "toPercent", 20), 1, "20% of 1 stays 1");
+eq(fractionalEnd(7, "toPercent", 20), 1, "p53 20% of 7 rounds down to 1");
+eq(fractionalEnd(1, "toPercent", 20), 0, "p53 20% of 1 rounds down to zero");
 eq(fractionalEnd(2950, "toPercent", 20), 590, "Black Frost at 20% lands on 590");
 eq(fractionalEnd(100, "toOne"), 1, "toOne ends on exactly 1");
 eq(fractionalEnd(1, "toOne"), 1, "toOne on 1 HP stays 1");
@@ -55,12 +55,11 @@ eq(fractionalEnd(0, "toOne"), 0, "a dead target stays dead — no fraction reviv
 eq(fractionalEnd(50, "none"), 50, "no kind, no change");
 eq(fractionalEnd(-5, "half"), 0, "garbage HP sanitizes to 0");
 
-// Property sweep: for every kind and every pool, the end is within (0, hp] when
-// hp > 0 — a fractional attack can never heal and never kill on its own.
+// Property sweep: a fractional attack cannot heal; rounding may reduce HP to zero.
 for (const kind of ["half", "toPercent", "toOne"]) {
   for (const hp of [1, 2, 3, 5, 7, 10, 33, 99, 100, 2950]) {
     const end = fractionalEnd(hp, kind, 20);
-    ok(end >= 1 && end <= hp, `${kind}(${hp}) = ${end} stays within (0, hp]`);
+    ok(end >= 0 && end <= hp, `${kind}(${hp}) = ${end} stays within [0, hp]`);
   }
 }
 

@@ -226,7 +226,7 @@ const actor = readFileSync(join(ROOT, "module/documents/actor.mjs"), "utf8");
 // assertion green. Found by the 2026-08-15 assertion audit.
 ok(/await consumeBarrierCharge\(this,/.test(actor),
   "the damage pipeline is what spends the charge — nothing else sees a nullified hit");
-ok(/result\.isNull[\s\S]{0,200}?await consumeBarrierCharge/.test(actor),
+ok(/result\.isNull && \["light", "dark"\]\.includes\(element\)[\s\S]{0,500}?await consumeBarrierCharge/.test(actor),
   "ESCAPE: …and it is gated on the hit having been NULLIFIED — spending Tetraja on a "
   + "hit it did not stop is the failure the baseAffinities snapshot exists to prevent");
 

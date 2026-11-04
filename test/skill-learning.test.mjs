@@ -108,8 +108,8 @@ eq(magatamaLearnPlan({ skillList: [{ learnLevel: 3 }], level: 10 }).learn, [],
 // ---------------------------------------------------------- the builder (pure)
 
 eq(targetsFrom("Deal Fire damage to 1 target."), "1", "a single-target effect reads as 1");
-eq(targetsFrom("Deal Fire damage to all targets."), "All", "an all-target effect reads as All");
-eq(targetsFrom("Deal Phys damage to all enemies."), "All", "...including 'all enemies'");
+eq(targetsFrom("Deal Fire damage to all targets."), "All Foes", "an all-target attack selects foes (p96)");
+eq(targetsFrom("Deal Phys damage to all enemies."), "All Foes", "...including 'all enemies'");
 eq(targetsFrom("Deal Fire damage to 1 target.", "3"),
   "3", "the stat-block column wins over the sentence when present");
 
@@ -141,8 +141,8 @@ eq(built.power, 10, "power is the ch4 potency");
 eq(built.element, "ice", "element maps to the schema's key");
 eq(built.skillType, "magical-attack", "type comes from the stat block");
 eq(built.ailment, { type: "freeze", rate: 20 }, "the ailment is read out of the effect text");
-eq(built.tn, 55, "a stat-block TN is carried");
-eq(built.customTN, true, "...and marked custom, or the sheet would derive over it");
+eq(built.tn, undefined, "a transferable skill does not carry another demon's fixed TN");
+eq(built.customTN, undefined, "the owner's current statistic supplies the TN");
 eq(built.inheritanceType, "Mouth", "the inherit trait comes from the stat block");
 
 // A name the ch4 list omits still builds, because the stat blocks print it.
@@ -152,7 +152,7 @@ const corpusOnly = buildSkillSystem({
 });
 eq(corpusOnly.cost, { value: 45, resource: "mp" }, "a corpus-only skill takes its cost from the stat block");
 eq(corpusOnly.power, 30, "...and its power");
-eq(corpusOnly.targets, "All", "...and its targets");
+eq(corpusOnly.targets, "All Foes", "...and its hostile target scope");
 
 // A passive costs nothing, and must not inherit the MP default.
 eq(buildSkillSystem({ name: "P", listed: { kind: "passive", effect: "Increase HP multiplier by 1." } }).cost,

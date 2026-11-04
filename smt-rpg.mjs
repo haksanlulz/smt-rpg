@@ -2,6 +2,8 @@ import { SMT } from "./module/config.mjs";
 import SMTActor from "./module/documents/actor.mjs";
 import SMTItem from "./module/documents/item.mjs";
 import SMTCombat from "./module/documents/combat.mjs";
+import SMTTokenDocument from "./module/documents/token.mjs";
+import { configureTacticalScene } from "./module/helpers/tactical-grid.mjs";
 import FiendData from "./module/data/fiend-data.mjs";
 import DemonData from "./module/data/demon-data.mjs";
 import HumanData from "./module/data/human-data.mjs";
@@ -40,6 +42,30 @@ Hooks.once("init", () => {
   console.log("smt-rpg | Initializing Shin Megami Tensei: Tokyo Conception");
 
   CONFIG.SMT = SMT;
+  for (const key of ["partyState", "characterOptions"]) {
+    game.settings.register("smt-rpg", key, { scope: "world", config: false, type: Object, default: {} });
+  }
+  game.settings.register("smt-rpg", "dungeonMode", {
+    name: "SMT.Kagutsuchi.DungeonMode", hint: "SMT.Kagutsuchi.DungeonModeHint",
+    scope: "world", config: true, type: Boolean, default: false
+  });
+  game.settings.register("smt-rpg", "fixedPowerMode", {
+    name: "SMT.Settings.FixedPower", hint: "SMT.Settings.FixedPowerHint",
+    scope: "world", config: true, type: String, default: "none", choices: CONFIG.SMT.fixedPower.modes
+  });
+  game.settings.register("smt-rpg", "tacticalGrid", {
+    name: "SMT.Grid.Setting", hint: "SMT.Grid.SettingHint",
+    scope: "world", config: true, type: Boolean, default: false,
+    onChange: enabled => { if (enabled) return configureTacticalScene(canvas.scene); }
+  });
+  game.settings.register("smt-rpg", "tacticalRangedSquares", {
+    name: "SMT.Grid.RangedRange", hint: "SMT.Grid.RangedRangeHint",
+    scope: "world", config: true, type: Number, default: 0
+  });
+  game.settings.registerMenu("smt-rpg", "partyTools", {
+    name: "SMT.Party.Title", label: "SMT.Party.Title", hint: "SMT.Party.Hint",
+    icon: "fas fa-people-group", type: SMTPartyMenu, restricted: false
+  });
   SMT.debug = false; // toggle: CONFIG.SMT.debug = true
 
   // Whether the first-launch importer prompt has been shown. Hidden from the settings
@@ -215,6 +241,7 @@ Hooks.once("init", () => {
   CONFIG.Item.documentClass = SMTItem;
   // SMTCombat adds the initiative tie-break die-off (p.63).
   CONFIG.Combat.documentClass = SMTCombat;
+  CONFIG.Token.documentClass = SMTTokenDocument;
 
   // Mirror the system.json initiative formula (p.298) so runtime roll paths agree with it.
   if (game.system.initiative) {
@@ -304,6 +331,12 @@ function _registerStatusEffects() {
 // absent by design on a fresh clone (the data comes from the user's own rulebook PDF
 // via tools/import-rulebook.py), so each logs and moves on rather than failing.
 Hooks.once("ready", async () => {
+  const { registerCombatSequenceControls } = await import("./module/helpers/combat-sequence.mjs");
+  registerCombatSequenceControls();
+  const { registerNegotiationHooks } = await import("./module/helpers/negotiation.mjs");
+  registerNegotiationHooks();
+  const { loadCharacterOptions } = await import("./module/helpers/character-options.mjs");
+  await loadCharacterOptions();
   import("./module/helpers/compendium.mjs").then(m => m.loadDemonStats());
   import("./module/helpers/magatama-compendium.mjs").then(m => m.loadMagatamaStats());
   import("./module/helpers/skill-compendium.mjs").then(m => m.loadSkillStats());
@@ -494,21 +527,14 @@ Hooks.on("updateCombat", async (combat, changed) => {
   await attemptAilmentSave(actor);
 });
 
-// Encounter end: pay out rewards (p.46, p.48), then clear Defend/Concentrate (p.64) from every
-// combatant. Rewards run first (end-state HP still readable) and only if auto-grant is on; the
-// payout is idempotent. Buff/debuff effects persist by design.
+// Encounter end: SMTCombat._preDelete has already settled optional rewards while
+// its ledger could still be persisted. Clear temporary combat state afterward.
 Hooks.on("deleteCombat", async (combat) => {
-  if (!game.user.isGM) return;
-
-  // Single elected GM so multiple GM clients cannot race the rewardsPaid flag.
-  if (_isResponsibleGM() && game.settings.get("smt-rpg", "autoGrantRewards")) {
-    const { grantCombatRewards } = await import("./module/helpers/rewards.mjs");
-    await grantCombatRewards(combat);
-  }
+  if (!_isResponsibleGM()) return;
 
   // p.301: "Move 1 step on the Kagutsuchi Chart per combat completed." One elected GM
   // so several GM clients cannot each advance it.
-  if (_isResponsibleGM() && game.settings.get("smt-rpg", "advanceKagutsuchiOnCombat")) {
+  if (_isResponsibleGM() && game.settings.get("smt-rpg", "dungeonMode") && game.settings.get("smt-rpg", "advanceKagutsuchiOnCombat")) {
     const { advanceKagutsuchi } = await import("./module/helpers/kagutsuchi.mjs");
     await advanceKagutsuchi(1, { reason: "combat" });
   }
@@ -516,9 +542,12 @@ Hooks.on("deleteCombat", async (combat) => {
   const {
     clearDefend, dropConcentrateOnAilment, applyCombatEndRecovery, clearBarriers
   } = await import("./module/helpers/effects.mjs");
-  for (const combatant of combat.combatants) {
-    const actor = combatant.actor;
-    if (!actor) continue;
+  const finishedActors = new Map(combat.combatants.filter(c => c.actor).map(c => [c.actor.uuid, c.actor]));
+  for (const uuid of combat.getFlag("smt-rpg", "departedActors") ?? []) {
+    const actor = fromUuidSync(uuid);
+    if (actor) finishedActors.set(actor.uuid, actor);
+  }
+  for (const actor of finishedActors.values()) {
     // Limited skills (p.96): ending a combat retires both round- and combat-scoped
     // budgets. Scenario-scoped ones survive — nothing but the GM knows when a
     // scenario ends. A stored Focus does not outlive the fight either.
@@ -709,11 +738,12 @@ async function _bindAttackButtons(message, html) {
 }
 
 async function _bindFateCheckButtons(message, html) {
+  const { canUseFate } = await import("./module/helpers/fate.mjs");
   const checkData = message.getFlag("smt-rpg", "checkData");
   if (!checkData || checkData.resolved) return;
   const { getActorFromTokenUuid } = await import("./module/helpers/combat.mjs");
   const actor = getActorFromTokenUuid(checkData.actorTokenUuid);
-  if (!actor || actor.system.fatePoints.value <= 0) return;
+  if (!canUseFate(actor) || actor.system.fatePoints.value <= 0) return;
   // Only the GM or an owner of the acting actor may spend its Fate Points.
   if (!(game.user.isGM || actor.canUserModify(game.user, "update"))) return;
   const container = html.querySelector(".fate-buttons");
@@ -725,8 +755,7 @@ async function _bindFateCheckButtons(message, html) {
   rerollBtn.textContent = game.i18n.localize("SMT.FateReroll");
   rerollBtn.addEventListener("click", async (event) => {
     event.preventDefault();
-    const { resolveCheckReroll } = await import("./module/helpers/combat.mjs");
-    await resolveCheckReroll(message, message.getFlag("smt-rpg", "checkData"));
+    await runRelayed("rerollCheck", { messageId: message.id });
   });
 
   const boostBtn = document.createElement("button");
@@ -735,8 +764,7 @@ async function _bindFateCheckButtons(message, html) {
   boostBtn.textContent = game.i18n.localize("SMT.FateBoostTN");
   boostBtn.addEventListener("click", async (event) => {
     event.preventDefault();
-    const { resolveCheckBoost } = await import("./module/helpers/combat.mjs");
-    await resolveCheckBoost(message, message.getFlag("smt-rpg", "checkData"));
+    await runRelayed("boostCheck", { messageId: message.id });
   });
 
   container.append(rerollBtn, boostBtn);
@@ -805,34 +833,28 @@ async function _bindNegotiationButtons(message, html) {
   const { getActorFromTokenUuid } = await import("./module/helpers/combat.mjs");
   const talker = getActorFromTokenUuid(data.talkerTokenUuid);
   const target = getActorFromTokenUuid(data.targetTokenUuid);
+  const supporter = data.supportPending ? getActorFromTokenUuid(data.supportPending.supporterTokenUuid) : null;
 
   const buttons = [...html.querySelectorAll(".negotiation-buttons button")];
   // Gate: GM, or an owner of either side a resolver mutates.
-  const permitted = game.user.isGM
-    || (talker && talker.canUserModify(game.user, "update"))
-    || (target && target.canUserModify(game.user, "update"));
+  const permitted = game.user.isGM || (supporter
+    ? supporter.canUserModify(game.user, "update")
+    : (talker && talker.canUserModify(game.user, "update")) || (target && target.canUserModify(game.user, "update")));
   if (!permitted) {
     for (const btn of buttons) btn.disabled = true;
     return;
   }
 
-  const outcomeBtns = buttons.filter(b => b.dataset.action === "negotiation-outcome");
-
   for (const btn of buttons) {
     btn.addEventListener("click", async (event) => {
       event.preventDefault();
-      if (btn.dataset.action === "negotiation-demand") {
-        // Disable just this button briefly so a double-click can't double-post the demand.
-        btn.disabled = true;
-        try {
-          await runRelayed("negotiationDemand", { messageId: message.id, kind: btn.dataset.kind });
-        } finally {
-          btn.disabled = false;
-        }
-      } else {
-        // Outcome spends the card: disable every outcome button up front against a race.
-        for (const o of outcomeBtns) o.disabled = true;
-        await runRelayed("negotiationOutcome", { messageId: message.id, outcome: btn.dataset.outcome });
+      for (const button of buttons) button.disabled = true;
+      try {
+        if (btn.dataset.action === "negotiation-pay") await runRelayed("negotiationPay", { messageId: message.id, met: btn.dataset.choice === "met" });
+        else if (btn.dataset.action === "negotiation-fate") await runRelayed("negotiationFate", { messageId: message.id, action: btn.dataset.choice });
+        else if (btn.dataset.action === "negotiation-confirm") await runRelayed("negotiationConfirm", { messageId: message.id });
+      } finally {
+        for (const button of buttons) button.disabled = false;
       }
     });
   }
@@ -844,6 +866,14 @@ async function _bindNegotiationButtons(message, html) {
  * rather than a hook. An ApplicationV2 with no UI of its own: registerMenu constructs
  * and renders it, and the work happens on render.
  */
+class SMTPartyMenu extends foundry.applications.api.ApplicationV2 {
+  async render() {
+    const { openPartyDialog } = await import("./module/helpers/party-ui.mjs");
+    await openPartyDialog();
+    return this;
+  }
+}
+
 class SMTScenarioResetMenu extends foundry.applications.api.ApplicationV2 {
   async render() {
     if (!game.user.isGM) return this;

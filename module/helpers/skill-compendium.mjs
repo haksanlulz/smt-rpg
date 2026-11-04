@@ -27,10 +27,12 @@ let _corpus;         // name key -> a stat-block skill row, built on first use
 // Match key for a skill name. Folds case and spacing, which is the whole of the
 // Warcry / "War Cry" difference between the p.42 table and the ch4 list. `agirao` is a
 // recorded spelling variant: the book prints Agirao on p.42 and Agilao on p.97.
-const NAME_VARIANTS = { agirao: "agilao" };
+const NAME_VARIANTS = { agirao: "agilao", arbitrate: "arbitration", darkblade: "darksword",
+  hassahappo: "hassohappa", makajam: "makajama", medirama: "mediarama", muteeye: "mutegaze" };
 export function skillKey(name) {
   const k = String(name ?? "").replace(/[\s\-']/g, "").toLowerCase();
-  return NAME_VARIANTS[k] ?? k;
+  const reversedNull = /^(phys|fire|ice|elec|force|light|dark|ruin|nerve|mind)null$/.exec(k);
+  return NAME_VARIANTS[k] ?? (reversedNull ? `null${reversedNull[1]}` : k);
 }
 
 export async function loadSkillStats() {
@@ -91,10 +93,17 @@ export function skillStatsFor(name) {
 
 // "Deal Fire damage to all targets." -> "all". The book states the target count only in
 // the effect sentence; the stat blocks have a real column, so that wins when present.
-export function targetsFrom(effect, corpusTarget) {
+export function targetsFrom(effect, corpusTarget, { friendly = false } = {}) {
+  const text = String(effect ?? "");
+  if (/all allies and all enemies|everyone/i.test(text)) return "Everyone";
+  if (/all (?:allies|friendly)/i.test(text)) return "All Allies";
+  if (/all (?:foes|enemies)/i.test(text)) return "All Foes";
   const fromColumn = String(corpusTarget ?? "").trim();
+  if (/^all$/i.test(fromColumn) || /\ball targets\b/i.test(text)) return friendly ? "All Allies" : "All Foes";
   if (fromColumn) return fromColumn;
-  return /\ball (?:targets|enemies|allies)\b/i.test(String(effect ?? "")) ? "All" : "1";
+  if (/\b(?:the user|the caster|user|caster)\b/i.test(text)
+      && !/\b(?:target|enemy|enemies|ally|allies)\b/i.test(text)) return "Self";
+  return "1";
 }
 
 // p.96 states the rule this reads off: "Spell Skills ... They cost MP, and use Magic for
@@ -105,12 +114,12 @@ export function skillTypeFrom({ listed, corpus }) {
   if (listed?.kind === "talk") {
     return listed.use === "support" ? CONFIG.SMT.talk.supportType : CONFIG.SMT.talk.approachType;
   }
+  if (listed?.kind === "passive") return "passive";
+  const element = String(listed?.element ?? corpus?.element ?? "").toLowerCase();
+  if (element === "healing") return "recovery";
+  if (element === "support") return (listed?.effect ?? corpus?.effect)?.match(/\breduce\b/i) ? "debuff" : "support";
   if (corpus?.type) return mapSkillType(corpus.type);
   if (!listed) return "support";
-  if (listed.kind === "passive") return "passive";
-  const element = String(listed.element ?? "").toLowerCase();
-  if (element === "healing") return "recovery";
-  if (element === "support") return listed.effect?.match(/\breduce\b/i) ? "debuff" : "support";
   return listed.cost?.resource === "hp" ? "physical-attack" : "spell";
 }
 
@@ -230,15 +239,15 @@ export function buildSkillSystem(entry) {
         ? { value: 0, resource: "none" }
         : costFromCorpus(corpus),
     power: listed?.kind === "active" ? listed.potency : (corpus?.potency ?? 0),
-    targets: targetsFrom(effect, corpus?.target),
+    targets: targetsFrom(effect, corpus?.target, { friendly: skillTypeFrom({ listed, corpus }) === "recovery" }),
     effectDescription: effect,
     inheritanceType: String(corpus?.traits ?? "").trim()
   };
-  if (Number.isFinite(corpus?.tn)) {
-    system.customTN = true;
-    system.tn = corpus.tn;
-  }
-  if (/^auto-success$/i.test(effect)) system.autoSuccess = true;
+  // Statblock TN belongs to that particular demon, never to a transferable skill.
+  system.checkStat = system.skillType === "physical-attack" ? "strength"
+    : system.skillType === "ranged-attack" ? "agility" : "magic";
+  if (/auto[\s-]*(?:success|succeeds)/i.test(`${effect} ${corpus?.effect ?? ""}`)
+      || /\bAuto\b/i.test(listed?.note ?? "")) system.autoSuccess = true;
   const ailment = parseAilment(corpus?.effect) ?? parseAilmentSentence(effect);
   if (ailment) system.ailment = ailment;
 
@@ -248,7 +257,60 @@ export function buildSkillSystem(entry) {
   // target" must never degrade into an unconditional 30% death.
   if (riders.killCondition) delete system.ailment;
   Object.assign(system, riders);
+  Object.assign(system, mechanicalFields(entry, system));
   return system;
+}
+
+// Convert the printed semantic fields into the existing runtime contracts. This is
+// shared by standalone compendium skills, advancement and embedded demon skills.
+function mechanicalFields(entry, system) {
+  const { listed, corpus } = entry;
+  const text = system.effectDescription;
+  const name = skillKey(entry.name ?? listed?.name ?? corpus?.name);
+  const out = {};
+  const buff = Object.keys(CONFIG.SMT.buffEffectChoices).find(k => k !== "none" && skillKey(k) === name);
+  if (buff) { out.buffEffect = buff; out.autoSuccess = true; }
+  const passive = Object.entries(CONFIG.SMT.passiveEffects).find(([, def]) =>
+    def.legacyNames?.some(n => skillKey(n) === name));
+  if (system.skillType === "passive" && passive) out.passiveEffect = passive[0];
+  if (system.skillType === "recovery") {
+    out.autoSuccess = true;
+    if (/recover(?:s)? all HP/i.test(text)) out.healFull = true;
+    if (/recover(?:s)? all HP and MP/i.test(text)) out.healMPFull = true;
+    if (/\brevive\b/i.test(text)) { out.revive = true; out.reviveFull = !!out.healFull; }
+    if (/remove all ailments/i.test(text)) out.curesAilment = CONFIG.SMT.skillCureAll;
+    else if (/\bremove\b/i.test(text)) {
+      const cures = Object.keys(CONFIG.SMT.ailments).filter(k => k !== "none"
+        && new RegExp(`\\b${k}\\b`, "i").test(text));
+      if (cures.length) out.curesAilment = cures.join(" ");
+    }
+  }
+  if (/\bfirearm\b|\bshoot twice\b/i.test(text)) {
+    out.skillType = "ranged-attack"; out.checkStat = "agility";
+    if (/shoot twice/i.test(text)) out.shots = 2;
+  }
+  if (listed?.spendsAll || /all\s*HP/i.test(corpus?.cost ?? "")) out.spendsAll = true;
+  if (/caster dying|loses all HP and dies/i.test(text)) out.selfKO = true;
+  if (listed?.noDamage) out.noDamage = true;
+  if (/may not be used for multi-actions/i.test(text)) out.noMultiAction = true;
+  if (/target becomes Weak to Phys/i.test(text)) out.weakensPhys = true;
+  if (system.randomAilment) {
+    const rate = /(\d+)% chance to inflict ailment/i.exec(text);
+    if (rate) out.ailment = { type: "none", rate: Number(rate[1]) };
+  }
+  const note = listed?.note ?? "";
+  if (/\bOnly\b/i.test(note)) out.userRestriction = note;
+  if (/\bBoss\b/i.test(note)) {
+    out.bossOnly = true;
+    const level = /LV\s*(\d+)/i.exec(note);
+    if (level) out.bossMinLevel = Number(level[1]);
+  }
+  // p96's explicitly named once-per-round example, independent of its 0 MP cost.
+  if (name === "icydeath") {
+    out.useLimit = { period: "round", count: 1 };
+    out.bossOnly = true;
+  }
+  return out;
 }
 
 function costFromCorpus(corpus) {

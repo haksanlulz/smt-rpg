@@ -81,6 +81,8 @@ const dp = await import("../module/importer/demon-parse.mjs");
 const mp = await import("../module/importer/magatama-parse.mjs");
 const sp = await import("../module/importer/skill-parse.mjs");
 const gp = await import("../module/importer/gear-parse.mjs");
+const cp = await import("../module/importer/character-parse.mjs");
+const starter = await import("../module/importer/starter-parse.mjs");
 const { pageWords } = await import("../module/importer/extract.mjs");
 
 const data = new Uint8Array(readFileSync(PDF));
@@ -90,9 +92,11 @@ const indices = new Set();
 for (let p = dp.GENERAL_PAGES[0]; p <= dp.GENERAL_PAGES[1]; p++) indices.add(p + dp.PRINTED_OFFSET);
 for (let p = dp.BOSS_PAGES[0]; p <= dp.BOSS_PAGES[1]; p++) indices.add(p + dp.PRINTED_OFFSET);
 for (let p = mp.MAGATAMA_PROSE[0]; p <= mp.MAGATAMA_PAGE; p++) indices.add(p + mp.PRINTED_OFFSET);
+indices.add(mp.MAGATAMA_PRICE_PAGE + mp.PRINTED_OFFSET);
 for (let p = sp.SKILL_PAGES[0]; p <= sp.SKILL_PAGES[1]; p++) indices.add(p + sp.PRINTED_OFFSET);
 for (let p = sp.TALK_PAGES[0]; p <= sp.TALK_PAGES[1]; p++) indices.add(p + sp.PRINTED_OFFSET);
 for (let p = gp.ITEM_PAGES[0]; p <= gp.GEAR_PAGE; p++) indices.add(p + gp.PRINTED_OFFSET);
+for (const p of [...cp.CHARACTER_PAGES, starter.STARTER_DEMON_PAGE]) indices.add(p + dp.PRINTED_OFFSET);
 
 const pages = {};
 for (const idx of indices) {
@@ -122,6 +126,14 @@ compare("magatama", magatama, "magatama-stats.json", "magatama", d => d.name);
 compare("skills", skills, "skill-stats.json", "skills", d => `${d.name}|p${d.page}`);
 compare("items", consumables, "gear-stats.json", "consumables", d => d.name);
 compare("gear", gear, "gear-stats.json", "gear", d => d.name);
+const character = cp.parseCharacterOptions(pages);
+const starters = starter.parseStarterDemons(pages);
+character.options.starterDemons = starters.demons;
+eq([...character.errs, ...starters.errs], [], "character choices validate under real pdf.js extraction");
+const optionsPath = join(ROOT, "data-local/character-options.json");
+if (existsSync(optionsPath)) eq(character.options, JSON.parse(readFileSync(optionsPath, "utf8")).options,
+  "all human classes, extra skills and starter demons match the independent CLI parser");
+else console.log("  SKIPPED: character-options.json absent; character parser cross-engine comparison did not run.");
 
 // And the write gate itself: zero errors, so a live import would proceed.
 const errs = [

@@ -23,7 +23,17 @@ export default class GearData extends foundry.abstract.TypeDataModel {
         value: new NumberField({ integer: true, min: 0, initial: 0 })
       }),
       equipped: new BooleanField({ initial: false }),
-      price: new NumberField({ integer: true, min: 0, initial: 0 }),
+      minStrength: new NumberField({ integer: true, min: 0, initial: 0 }),
+      minLevel: new NumberField({ integer: true, min: 0, initial: 0 }),
+      minInfluence: new NumberField({ integer: true, min: 0, initial: 0 }),
+      nullLightDark: new BooleanField({ initial: false }),
+      negotiationSpecies: new StringField({ initial: "" }),
+      negotiationBonus: new NumberField({ integer: true, initial: 0 }),
+      fireMode: new StringField({ initial: "single", choices: ["single", "two", "all"] }),
+      burstAmmo: new NumberField({ integer: true, min: 1, initial: 1 }),
+      price: new NumberField({ integer: true, min: 0, nullable: true, initial: null }),
+      sellPrice: new NumberField({ integer: true, min: 0, nullable: true, initial: null }),
+      priceQuantity: new NumberField({ integer: true, min: 1, initial: 1 }),
       description: new StringField({ initial: "" })
     };
   }

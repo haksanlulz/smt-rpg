@@ -17,10 +17,33 @@ export default class SMTActorSheet extends SMTBaseActorSheet {
     }
   };
 
-  // Active tab, per instance.
-  _activeTab = "combat";
+  static TABS = {
+    primary: {
+      initial: "combat",
+      tabs: [
+        { id: "combat", label: "SMT.Tab.Combat" },
+        { id: "skills", label: "SMT.Tab.Skills" },
+        { id: "magatama", label: "SMT.Tab.Magatama" },
+        { id: "gear", label: "SMT.Tab.Gear" },
+        { id: "inventory", label: "SMT.Tab.Inventory" },
+        { id: "effects", label: "SMT.Tab.Effects" },
+        { id: "bio", label: "SMT.Tab.Bio" }
+      ]
+    }
+  };
+
+  _getTabsConfig(group) {
+    const config = super._getTabsConfig(group);
+    if (group !== "primary" || !config) return config;
+    return { ...config, tabs: config.tabs.filter(tab =>
+      (tab.id !== "magatama" || this.document.type === "fiend")
+      && (tab.id !== "gear" || this.document.type === "human" || this.document.items.some(item => item.type === "gear"))) };
+  }
 
   async _prepareContext(options) {
+    if (!this._getTabsConfig("primary").tabs.some(tab => tab.id === this.tabGroups.primary)) {
+      this.tabGroups.primary = "combat";
+    }
     const context = {
       actor: this.document,
       system: this.document.system,
@@ -29,8 +52,16 @@ export default class SMTActorSheet extends SMTBaseActorSheet {
       isFiend: this.document.type === "fiend",
       isDemon: this.document.type === "demon",
       isHuman: this.document.type === "human",
+      hasGear: this.document.items.some(item => item.type === "gear"),
+      showGear: this.document.type === "human" || this.document.items.some(item => item.type === "gear"),
       editable: this.isEditable,
-      activeTab: this._activeTab,
+      needsInitialization: !this.document.getFlag("smt-rpg", "characterInitialized"),
+      isGM: game.user.isGM,
+      tacticalGrid: game.settings.get("smt-rpg", "tacticalGrid"),
+      showNPCActions: game.user.isGM && this.document.type === "demon",
+      itemUseAllowed: !!this.document.getFlag("smt-rpg", "canUseItems"),
+      tabs: this._prepareTabs("primary"),
+      activeTab: this.tabGroups.primary,
 
       // Class labels
       classLabel: SMT.actorClasses[this.document.type] ?? "",
@@ -40,7 +71,8 @@ export default class SMTActorSheet extends SMTBaseActorSheet {
 
       // Item collections
       skills: this._prepareSkills(),
-      magatamas: this.document.magatamas.map(m => ({ ...m.toObject(), _id: m.id })),
+      magatamas: this.document.magatamas.map(m => ({ ...m.toObject(), _id: m.id,
+        isIngested: m.system.ingested || m.id === this.document.system.activeMagatama })),
       gear: this.document.items.filter(i => i.type === "gear").map(g => ({ ...g.toObject(), _id: g.id })),
       consumables: this.document.consumables.map(c => ({ ...c.toObject(), _id: c.id })),
 
@@ -72,29 +104,8 @@ export default class SMTActorSheet extends SMTBaseActorSheet {
     return context;
   }
 
-  _onRender(context, options) {
-    super._onRender(context, options);
-    this.#activateTab(this._activeTab);
-  }
-
-  #activateTab(tabName) {
-    const el = this.element;
-    if (!el) return;
-
-    el.querySelectorAll(".sheet-tabs .item").forEach(t => {
-      t.classList.toggle("active", t.dataset.tab === tabName);
-    });
-
-    el.querySelectorAll(".sheet-body > .tab").forEach(t => {
-      t.classList.toggle("active", t.dataset.tab === tabName);
-    });
-  }
-
   static #onSwitchTab(event, target) {
     const tab = target.dataset.tab;
-    if (tab) {
-      this._activeTab = tab;
-      this.#activateTab(tab);
-    }
+    if (tab) this.changeTab(tab, target.dataset.group, { event, navElement: target });
   }
 }

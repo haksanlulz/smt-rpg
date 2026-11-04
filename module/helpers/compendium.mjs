@@ -5,6 +5,7 @@
 // Everything here degrades to "unavailable" when that file is absent, so a fresh
 // clone works -- it just cannot create demons until the user runs the importer.
 
+import { buildSkillSystem, skillStatsFor, skillKey, resetSkillCorpusIndex } from "./skill-compendium.mjs";
 const DATA_PATH = "systems/smt-rpg/data-local/demon-stats.json";
 
 // Affinity keywords and the elements they can apply to. `almighty`, `recovery`,
@@ -18,6 +19,23 @@ const UNPARSEABLE = /except|chosen|valid|vs\.?\s*almighty/i;
 
 let _cache;          // parsed payload, or null once a load has failed
 let _loading;        // in-flight promise, so concurrent callers share one fetch
+
+// Some species have both normal and event-boss statblocks. Preserve both for
+// corpus coverage, while a plain-name fusion/creation lookup selects the normal
+// species rather than whichever printing happened to be loaded last.
+function cacheDemons(demons) {
+  const cache = new Map();
+  for (const demon of demons) {
+    const key = demon.name.toLowerCase();
+    const prior = cache.get(key);
+    if (!prior) cache.set(key, demon);
+    else if (prior.boss && !demon.boss) {
+      cache.set(`${key} [boss]`, prior); cache.set(key, demon);
+    } else cache.set(`${key} [${demon.boss ? "boss" : demon.page}]`, demon);
+  }
+  resetSkillCorpusIndex();
+  return cache;
+}
 
 // Parse a stat-block affinity line (p.126-235). Returns element affinities plus the
 // separate Magic and Ailment axes, the normalised typos, and anything it refused to
@@ -98,18 +116,29 @@ export function parseAffinityLine(line) {
 
 // Load the imported stat blocks. Returns null (never throws) when the file is absent,
 // which is the normal state of a fresh clone.
-export async function loadDemonStats() {
+export async function loadDemonStats({ refresh = false } = {}) {
+  if (refresh) { _cache = undefined; _loading = undefined; }
   if (_cache !== undefined) return _cache;
   if (_loading) return _loading;
 
   _loading = (async () => {
     try {
+      const pack = globalThis.game?.packs?.get("world.smt-demons");
+      if (pack) {
+        const documents = await pack.getDocuments();
+        const demons = documents.map(doc => doc.getFlag?.("smt-rpg", "sourceStatblock"))
+          .filter(d => d?.name && d?.stats && Array.isArray(d.skills));
+        if (demons.length) {
+          _cache = cacheDemons(demons);
+          return _cache;
+        }
+      }
       const res = await fetch(DATA_PATH);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const payload = await res.json();
       const demons = Array.isArray(payload?.demons) ? payload.demons : null;
       if (!demons?.length) throw new Error("no demons in payload");
-      _cache = new Map(demons.map(d => [d.name.toLowerCase(), d]));
+      _cache = cacheDemons(demons);
       console.log(`smt-rpg | demon compendium: ${demons.length} stat blocks loaded`);
     } catch (err) {
       _cache = null;
@@ -150,9 +179,20 @@ export function allDemonStats() {
 // Scáthach -- the printed value is carried as an explicit max override.
 export function buildDemonSystem(stats) {
   const affinity = parseAffinityLine(stats.affinities);
+  // pp105,232-233 define the initial state behind Noah's "Except Chosen/Valid"
+  // header. Aurora rotates it later; Light/Dark and ailment protection persist.
+  if (stats.boss && /^Noah \((?:1st|2nd) Form\)$/i.test(stats.name)
+      && stats.skills?.some(s => /^aurora$/i.test(s.name))) {
+    affinity.elements = Object.fromEntries(ATTACK_ELEMENTS.map(e =>
+      [e, e === "ice" ? "weak" : ["light", "dark"].includes(e) ? "null" : "repel"]));
+    if (/1st/i.test(stats.name)) affinity.elements.almighty = "strong";
+    affinity.ailment = "null";
+    affinity.unparsed = [];
+  }
   const system = {
     level: stats.level,
     clan: stats.clan,
+    species: stats.name,
     strength: stats.stats.strength,
     magic: stats.stats.magic,
     vitality: stats.stats.vitality,
@@ -164,11 +204,15 @@ export function buildDemonSystem(stats) {
     categoryAffinities: {
       magic: affinity.magic ?? "normal",
       ailment: affinity.ailment ?? "normal"
-    }
+    },
+    classSkills: (stats.skills ?? []).filter(s => s.name && !/^basic strike$/i.test(s.name))
+      .map(s => ({ name: s.name, level: Number.isFinite(s.learnLv) ? s.learnLv : stats.level }))
   };
 
   if (stats.favoredStat) system.favoredStat = stats.favoredStat;
   if (stats.boss) system.isBoss = true;
+  if (stats.boss && /^Noah \((?:1st|2nd) Form\)$/i.test(stats.name)
+      && stats.skills?.some(s => /^aurora$/i.test(s.name))) system.bossProfile = /1st/i.test(stats.name) ? "noah-first" : "noah-second";
 
   // Carry the printed maximum whenever the formula does not reproduce it. `max` is
   // derived, so a bare `hp.value` above the derived ceiling is silently clamped down
@@ -194,7 +238,11 @@ export function buildDemonSystem(stats) {
   }
   if (Number.isFinite(stats.hp)) system.hp = { value: stats.hp };
   if (Number.isFinite(stats.mp)) system.mp = { value: stats.mp };
-  if (Number.isFinite(stats.fatePoints)) system.fatePoints = { value: stats.fatePoints, max: stats.fatePoints };
+  if (Number.isFinite(stats.fatePoints)) {
+    system.fatePoints = { value: stats.fatePoints };
+    const derivedFate = Math.floor(stats.stats.luck / CONFIG.SMT.fate.maxLuckDivisor) + CONFIG.SMT.fate.maxBase;
+    if (stats.fatePoints !== derivedFate) system.fateMaxOverride = stats.fatePoints;
+  }
 
   // `drops` is a SchemaField, not a string: what this demon GRANTS on defeat.
   // The printed macca/EXP are rewards, not the demon's own totals, so they belong
@@ -216,7 +264,7 @@ export function buildDemonSystem(stats) {
   const traits = String(stats.inheritTraits ?? "").trim();
   if (traits && traits.toLowerCase() !== "none") system.inheritTraits = traits;
 
-  const evolvePath = parseEvolvePath(stats.evolve, stats.name);
+  const evolvePath = stats.evolvePath ?? parseEvolvePath(stats.evolve, stats.name);
   if (evolvePath) system.evolvePath = evolvePath;
 
   return { system, affinity, anomalies };
@@ -265,26 +313,16 @@ export function parseBehavior(raw) {
 
 // Skill Items for a stat block. "Basic Strike" is the innate attack every actor
 // already has, so it is not created as an Item.
-export function buildDemonSkills(stats) {
+export function buildDemonSkills(stats, { listedSkills } = {}) {
+  listedSkills ??= stats.skillDefinitions;
+  const listedBy = listedSkills ? new Map(listedSkills.map(s => [skillKey(s.name), s])) : null;
   return (stats.skills ?? [])
     .filter(s => s.name && s.name.toLowerCase() !== "basic strike")
+    .filter(s => stats.boss || !Number.isFinite(s.learnLv) || !Number.isFinite(stats.level) || s.learnLv <= stats.level)
     .map(s => {
-      const system = {
-        skillType: mapSkillType(s.type),
-        element: mapElement(s.element),
-        cost: parseCost(s.cost),
-        power: Number.isFinite(s.potency) ? s.potency : 0,
-        // Free-form on the schema and printed as "1" / "All"; passed through as written.
-        targets: String(s.target ?? "1").trim() || "1",
-        effectDescription: s.effect ?? "",
-        // The Traits column IS the skill's inheritance type (p.80) — the thing a
-        // result demon must have a matching trait for. It was being dropped.
-        inheritanceType: String(s.traits ?? "").trim()
-      };
-      if (/^auto-success$/i.test(s.effect ?? "")) system.autoSuccess = true;
-      const ailment = parseAilment(s.effect);
-      if (ailment) system.ailment = ailment;
-      return { name: s.name, type: "skill", system };
+      const listed = listedBy?.get(skillKey(s.name)) ?? skillStatsFor(s.name)?.listed ?? null;
+      return { name: listed?.name ?? s.name, type: "skill",
+        system: buildSkillSystem({ name: listed?.name ?? s.name, listed, corpus: s }) };
     });
 }
 
@@ -352,6 +390,7 @@ export async function createDemonActor(name, { folder = null, notify = true } = 
     type: "demon",
     system,
     items: buildDemonSkills(stats),
+    flags: { "smt-rpg": { sourceStatblock: structuredClone(stats) } },
     ...(folder ? { folder } : {})
   });
 

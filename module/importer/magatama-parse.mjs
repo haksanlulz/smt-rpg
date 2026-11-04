@@ -15,6 +15,7 @@ import { num, clean } from "./demon-parse.mjs";
 
 export const MAGATAMA_PAGE = 42;
 export const MAGATAMA_PROSE = [39, 41];
+export const MAGATAMA_PRICE_PAGE = 115;
 export const PRINTED_OFFSET = 2;
 const PROSE_COLUMN_SPLIT = 265.0;
 
@@ -203,6 +204,21 @@ function table(ws) {
   return [entries, errs, [...outside].sort()];
 }
 
+// The p.115 value table occupies the upper right column. Keep purchase and sale
+// independent: the book's half-price guideline is not a substitute for a listing.
+export function parseMagatamaPrices(ws) {
+  const entries = [], errs = [];
+  const names = ws.filter(([x,y]) => x >= 290 && x < 350 && y >= 100 && y < 330)
+    .sort((a,b) => a[1] - b[1]);
+  for (const [,y,name] of names) {
+    const amount = x => num(ws.find(([wx,wy]) => Math.abs(wx-x) <= 4 && Math.abs(wy-y) <= 3)?.[2] ?? "");
+    const buy = amount(364), sell = amount(434);
+    if (buy === null || sell === null || buy < 0 || sell < 0) errs.push(`p.115: invalid purchase/sale price for ${name}`);
+    else entries.push({ name, buy, sell });
+  }
+  return { entries, errs };
+}
+
 // Run the Magatama import over a pages map (pdf index -> word list).
 export function parseMagatama(pages) {
   const p42 = pages[MAGATAMA_PAGE + PRINTED_OFFSET] ?? pages[String(MAGATAMA_PAGE + PRINTED_OFFSET)];
@@ -219,6 +235,15 @@ export function parseMagatama(pages) {
     }
     d.grant = extractGrant(body);
     d.isStarter = (d.acquisition ?? "").toLowerCase() === "starter";
+  }
+  const priceWords = pages[MAGATAMA_PRICE_PAGE + PRINTED_OFFSET];
+  const prices = parseMagatamaPrices(priceWords ?? []);
+  errs.push(...prices.errs);
+  if (prices.entries.length !== 14) errs.push(`p.115: expected 14 Magatama prices, got ${prices.entries.length}`);
+  for (const price of prices.entries) {
+    const entry = entries.find(d => d.name === price.name);
+    if (!entry) errs.push(`p.115: unknown Magatama ${price.name}`);
+    else { entry.buy = price.buy; entry.sell = price.sell; }
   }
   return { entries, errs, ignored };
 }

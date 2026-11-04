@@ -1,0 +1,57 @@
+import assert from "node:assert/strict";
+import { SMT } from "../module/config.mjs";
+globalThis.CONFIG = { SMT };
+const rules = await import("../module/helpers/negotiation-rules.mjs");
+let passed = 0;
+const eq = (actual, expected) => { assert.deepEqual(actual, expected); passed++; };
+// p.74 chart independently read from the printed arrows, not copied from config.
+const chart = {
+  IL: ["none", "gift", "deal", null], IM: ["question", "leave", "deal", null],
+  IR: ["macca", "angry", "deal", "NR"], NL: ["hp", "angry", "IM", "NM"],
+  NM: ["macca", "leave", "IM", "NR"], NR: ["item", "angry", "IR", "NM"],
+  OL: ["macca", "angry", "NL", "OM"], OM: ["item", "angry", "NM", "OL"],
+  OR: ["question", "angry", "OM", null]
+};
+for (const [node, [demand, end, white, black]] of Object.entries(chart)) {
+  eq(rules.demandForNode(node), demand);
+  for (const paid of [false, true]) for (const outcome of ["critical", "success", "failure", "autoFail", "fumble"]) {
+    let next = node, terminal = null;
+    if (outcome === "fumble") terminal = "angry";
+    else if (!paid && ["failure", "autoFail"].includes(outcome)) terminal = end;
+    else {
+      const success = paid && ["success", "critical"].includes(outcome);
+      const steps = paid && outcome === "critical" ? 2 : 1;
+      for (let i = 0; i < steps; i++) {
+        const edge = chart[next][success ? 2 : 3];
+        if (!edge) { terminal = chart[next][1]; break; }
+        if (edge === "deal") { terminal = "deal"; break; }
+        next = edge;
+      }
+    }
+    eq(rules.transitionNegotiation(node, paid, outcome), { node: next, terminal });
+  }
+}
+eq(rules.startNode("impress", "same"), "IL");
+eq(rules.startNode("offend", "opposed"), "OR");
+eq(rules.startNode("normal", "neutral"), "NM");
+const speaker = { name: "Example", type: "demon", system: { level: 8, behavior: { gender: "Female", age: "Adult" } } };
+const subject = { name: "Subject", system: { level: 3, clan: "brute", behavior: { gender: "Male", age: "Child" } } };
+eq(rules.conditionMatches({ speaker: "Female+Youth/Adult", subject: "Male" }, speaker, subject), true);
+eq(rules.conditionMatches({ speaker: "Level higher than subject's", subject: "" }, speaker, subject), true);
+eq(rules.conditionMatches({ speaker: "Child", subject: "Adult/Youth" }, speaker, subject), false);
+for (const gender of ["Woman", "Female"]) for (const otherGender of ["Man", "Male"]) {
+  const a={type:"demon",system:{behavior:{gender,age:"Youth"}}};
+  const b={type:"demon",system:{behavior:{gender:otherGender,age:"Adult"}}};
+  eq(rules.classifyApproach({name:"Fixture approach",system:{talk:{impress:[{speaker:"Female+Youth",subject:"Male"}]}}},a,b),"impress");
+}
+eq(rules.conditionMatches({speaker:"Woman+Youth",subject:"Man"},
+  {system:{gender:"Female",age:"Youth",behavior:{gender:"",age:""}}},
+  {system:{gender:"Male",behavior:{gender:""}}}),true);
+eq(rules.approachMode("Pester"), "demand");
+eq(rules.approachMode("Stone Hunt"), "stone");
+eq(rules.approachMode("Jive Talk"), "ordinary");
+eq(rules.supportPlan("persuade", { outcome: "failure", met: false, terminal: "leave", subjectAge: "Child" }).allowed, false);
+eq(rules.supportPlan("haggle", { phase: "demand", demand: "macca" }).allowed, true);
+eq(rules.supportPlan("detain", { phase: "check", terminal: "gift" }).allowed, true);
+eq(rules.supportPlan("flatter", { phase: "check", outcome: "failure", met: false, impress: false }).allowed, false);
+console.log(`${passed} passed, 0 failed`);
