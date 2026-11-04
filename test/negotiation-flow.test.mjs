@@ -54,4 +54,10 @@ eq(rules.supportPlan("persuade", { outcome: "failure", met: false, terminal: "le
 eq(rules.supportPlan("haggle", { phase: "demand", demand: "macca" }).allowed, true);
 eq(rules.supportPlan("detain", { phase: "check", terminal: "gift" }).allowed, true);
 eq(rules.supportPlan("flatter", { phase: "check", outcome: "failure", met: false, impress: false }).allowed, false);
+// p.113 Wine Party says any failed Negotiation check; p.76's met-demand
+// restriction belongs specifically to Flatter / Intimidate / Nag.
+for (const outcome of ["failure", "autoFail"]) {
+  eq(rules.supportPlan("wineparty", { phase: "check", outcome, met: false, impress: false }).allowed, true);
+}
+eq(rules.supportPlan("wineparty", { phase: "check", outcome: "success" }).allowed, false);
 console.log(`${passed} passed, 0 failed`);

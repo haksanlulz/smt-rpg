@@ -182,5 +182,39 @@ await drink.useConsumable();
 eq([drinkingPC.system.hp.value,drinkingPC.system.curseAilment,drinkingPC.system.fatePoints.value,drink.system.quantity], [12,false,1,0],
   "Muscle Drink settles the user's Fate reroll before the table effect");
 eq(formulas, ["1d10","1d10"], "Muscle Drink Fate reroll retains its table die");
+// p.114 gives every grenade an Agility check; Smoke changes the effect (p.118),
+// not that check. Fate settles before the party can leave.
+CONFIG.sounds={dice:''};game.actors=[];let escaped=0,checks=[];
+foundry.applications.handlebars.renderTemplate=async(path,data)=>{if(path.endsWith('percentile-roll.hbs'))checks.push(data);return '';};
+function smokeFixture({parts=1,tn=50,fate=0,boss=false}={}) {
+  const a=inventoryActor();a.system.agilityTN=tn;a.system.fatePoints={value:fate};a.system.curseAilment=false;
+  game.combat={started:true,combatants:boss?[{actor:{system:{isBoss:true}}}]:[],delete:async()=>{escaped++;}};
+  return itemFixture(a,'smoke',{quantity:parts,consumableType:'grenade',specialEffect:'escape'});
+}
+let smoke=smokeFixture();faces=[80];decisions=[];checks=[];escaped=0;
+await smoke.useConsumable();
+eq([checks.map(c=>c.tn),smoke.parent.actions,smoke.system.quantity,escaped], [[50],1,0,0],
+  'failed Smoke Grenade spends its action and grenade without escaping');
+smoke=smokeFixture({fate:1});faces=[80,30];decisions=['reroll'];checks=[];escaped=0;
+await smoke.useConsumable();
+eq([checks.map(c=>c.result),smoke.parent.system.fatePoints.value,smoke.system.quantity,escaped], [[30],0,0,1],
+  'Smoke Grenade settles paid Fate reroll before successful escape');
+smoke=smokeFixture({parts:2,tn:120});faces=[80,30];decisions=[];checks=[];escaped=0;
+await smoke.useConsumable({parts:2});
+eq([checks.map(c=>c.tn),smoke.parent.actions,smoke.system.quantity,escaped], [[60,60],1,0,1],
+  'Smoke Grenade multi-actions retain divided Agility and consume one grenade per attempt');
+smoke=smokeFixture({parts:2,tn:120});faces=[30];checks=[];escaped=0;
+await smoke.useConsumable({parts:2});
+eq([checks.map(c=>c.tn),smoke.system.quantity,escaped], [[60],1,1],
+  'successful first Smoke Grenade stops the sequence without spending a second grenade');
+smoke=smokeFixture();smoke.system.consumableType='special';checks=[];escaped=0;
+await smoke.useConsumable();
+eq([checks.length,smoke.system.quantity,escaped], [0,0,1],
+  'ordinary Smoke Ball escapes automatically without a grenade check');
+smoke=smokeFixture({boss:true});checks=[];escaped=0;
+await smoke.useConsumable();
+eq([checks.length,smoke.parent.actions,smoke.system.quantity,escaped], [0,0,1,0],
+  'boss encounter refuses Smoke Grenade before check, action and consumption');
+game.combat=null;
 console.log(`advancement-items: ${passed} passed, ${failed} failed`);
 process.exitCode = failed ? 1 : 0;

@@ -69,7 +69,8 @@ export function supportPlan(name, state = {}) {
   if (["arbitration", "maidensplea"].includes(key)) allowed = state.phase === "check" && state.terminal === "angry";
   if (key === "detain") allowed = state.phase === "check" && ["gift", "leave"].includes(state.terminal);
   if (key === "connection") allowed = failed && !!state.sameClan;
-  if (["flatter", "intimidate", "nag", "wineparty"].includes(key)) allowed = failed && (!!state.met || !!state.impress);
+  if (["flatter", "intimidate", "nag"].includes(key)) allowed = failed && (!!state.met || !!state.impress);
+  if (key === "wineparty") allowed = failed;
   if (key === "persuade") allowed = failed && String(state.subjectAge).toLowerCase() !== "child";
   return { allowed, key, restart: ["arbitration", "maidensplea", "detain"].includes(key),
     penalty: ["flatter", "intimidate", "nag"].includes(key),

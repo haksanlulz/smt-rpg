@@ -42,13 +42,19 @@ Hooks.once("init", () => {
   console.log("smt-rpg | Initializing Shin Megami Tensei: Tokyo Conception");
 
   CONFIG.SMT = SMT;
-  for (const key of ["partyState", "characterOptions"]) {
+  for (const key of ["partyState", "characterOptions", "levelEventLedger"]) {
     game.settings.register("smt-rpg", key, { scope: "world", config: false, type: Object, default: {} });
   }
   game.settings.register("smt-rpg", "dungeonMode", {
     name: "SMT.Kagutsuchi.DungeonMode", hint: "SMT.Kagutsuchi.DungeonModeHint",
     scope: "world", config: true, type: Boolean, default: false
   });
+  for (const type of ["human", "fiend", "demon"]) {
+    game.settings.register("smt-rpg", `${type}LevelEvents`, {
+      name: `SMT.LevelEvent.${type}`, hint: "SMT.LevelEvent.SettingHint",
+      scope: "world", config: true, type: Boolean, default: false
+    });
+  }
   game.settings.register("smt-rpg", "fixedPowerMode", {
     name: "SMT.Settings.FixedPower", hint: "SMT.Settings.FixedPowerHint",
     scope: "world", config: true, type: String, default: "none", choices: CONFIG.SMT.fixedPower.modes
@@ -127,14 +133,8 @@ Hooks.once("init", () => {
     default: true
   });
 
-  // Whether barriers (p.101) outlive the fight they were raised in. HOMEBREW, and off
-  // by default because the default is the reading the book supports.
-  //
-  // The book gives Makarakarn and Tetrakarn a round clock and Tetraja none at all, so a
-  // Tetraja raised outside a round has no printed way to end — read literally it would
-  // carry a free nullify into every subsequent fight, forever. Clearing at combat end is
-  // the conservative resolution of that silence. Buffs deliberately persist, so this IS
-  // an inconsistency; it is the operator's to choose, and the toggle is why.
+  // Homebrew extension of the round-clocked -karn barriers beyond combat.
+  // Tetraja already persists by its printed p.101 one-nullified-hit lifetime.
   game.settings.register("smt-rpg", "barriersPersistAfterCombat", {
     name: "SMT.Settings.BarriersPersist",
     hint: "SMT.Settings.BarriersPersistHint",
@@ -557,11 +557,9 @@ Hooks.on("deleteCombat", async (combat) => {
     // rather than the reset — it stops a spent ledger sitting on the sheet after the
     // fight, where it would read as a live restriction it is not.
     await actor.clearActionBudget();
-    // A barrier raised outside a round has no expiry to reach (p.101), so combat end is
-    // the only thing that retires it, and Tetraja would otherwise carry a free nullify
-    // into the next fight. Buffs persist by design, which makes this an inconsistency —
-    // so it is a homebrew toggle rather than a hardcoded call. Default clears.
-    if (!game.settings.get("smt-rpg", "barriersPersistAfterCombat")) await clearBarriers(actor);
+    // p.101 Tetraja lasts until it nullifies an attack; ending an encounter does
+    // not spend that charge. Only round-clocked barriers retire here by default.
+    if (!game.settings.get("smt-rpg", "barriersPersistAfterCombat")) await clearBarriers(actor, { timedOnly: true });
     await clearDefend(actor);
     // Despite the name, this just clears the Concentrate effect — what we want here too.
     await dropConcentrateOnAilment(actor);
@@ -631,7 +629,8 @@ Hooks.on("renderCombatTracker", (app, html, data) => {
   button.addEventListener("click", async (event) => {
     event.preventDefault();
     const { grantCombatRewards } = await import("./module/helpers/rewards.mjs");
-    await grantCombatRewards(combat, { notifyEmpty: true });
+    const current = app.viewed ?? game.combat;
+    if (current) await grantCombatRewards(current, { notifyEmpty: true });
   });
 
   row.appendChild(button);
@@ -659,7 +658,8 @@ Hooks.on("renderCombatTracker", (app, html, data) => {
   encounter.addEventListener("click", async (event) => {
     event.preventDefault();
     const { runEncounterCheck } = await import("./module/helpers/encounter.mjs");
-    await runEncounterCheck(combat, {
+    const current = app.viewed ?? game.combat;
+    if (current) await runEncounterCheck(current, {
       pcsPrepared: event.shiftKey,
       demonsPrepared: event.altKey
     });
@@ -846,6 +846,7 @@ async function _bindNegotiationButtons(message, html) {
   }
 
   for (const btn of buttons) {
+    if (btn.dataset.action === "negotiation-adjust" && !game.user.isGM) { btn.remove(); continue; }
     btn.addEventListener("click", async (event) => {
       event.preventDefault();
       for (const button of buttons) button.disabled = true;
@@ -853,6 +854,10 @@ async function _bindNegotiationButtons(message, html) {
         if (btn.dataset.action === "negotiation-pay") await runRelayed("negotiationPay", { messageId: message.id, met: btn.dataset.choice === "met" });
         else if (btn.dataset.action === "negotiation-fate") await runRelayed("negotiationFate", { messageId: message.id, action: btn.dataset.choice });
         else if (btn.dataset.action === "negotiation-confirm") await runRelayed("negotiationConfirm", { messageId: message.id });
+        else if (btn.dataset.action === "negotiation-adjust" && game.user.isGM) {
+          const { adjustNegotiationDemand } = await import("./module/helpers/negotiation.mjs");
+          await adjustNegotiationDemand(message);
+        }
       } finally {
         for (const button of buttons) button.disabled = false;
       }

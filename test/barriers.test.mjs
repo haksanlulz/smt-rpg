@@ -211,8 +211,7 @@ const entry = readFileSync(join(ROOT, "smt-rpg.mjs"), "utf8");
 ok(/barriersPersistAfterCombat/.test(entry),
   "combat-end clearing is a homebrew toggle, not a hardcoded call");
 ok(/"barriersPersistAfterCombat",\s*\{[\s\S]{0,200}?default:\s*false/.test(entry),
-  "ESCAPE: it DEFAULTS to clearing — the book gives Tetraja no duration at all, so "
-  + "persisting by default would carry a free nullify into every later fight forever");
+  "the homebrew extension of timed barriers is disabled by default");
 ok(/if \(!game\.settings\.get\("smt-rpg", "barriersPersistAfterCombat"\)\) await clearBarriers/.test(entry),
   "…and the toggle gates the clear rather than merely existing");
 

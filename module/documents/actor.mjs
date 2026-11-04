@@ -7,6 +7,7 @@ import {
   focusMultiplier, focusConsumed, spendUse, clearedByBoundary, ledgerKey
 } from "../helpers/uses.mjs";
 import { actionState, spendActions, turnKey } from "../helpers/actions.mjs";
+import { usesFixedPower } from "../helpers/power.mjs";
 
 // Cap on any single HP delta, guarding against NaN/Infinity or corrupted flag values.
 const MAX_HP_DELTA = 1_000_000;
@@ -289,10 +290,31 @@ export default class SMTActor extends Actor {
 
   // Ordinary advancement preserves accumulated EXP. Only transformations use
   // setLevel's explicit EXP reset (p.49).
-  async levelUp({ stat, classSkill, extraSkill, offerEvolution = true } = {}) {
+  async levelUp(options = {}) {
+    if (this._levelUpBusy) return null;
+    this._levelUpBusy = true;
+    const previousLevel = this.system.level;
+    let result;
+    try { result = await this.#advanceLevel(options); }
+    finally { this._levelUpBusy = false; }
+    // Evolution may itself perform ordinary catch-up level-ups (p.49). Start
+    // that separate transaction after releasing this advancement's lock.
+    const { hasPendingLevelEvent } = await import("../helpers/level-events.mjs");
+    if (result && this.system.level > previousLevel && options.offerEvolution !== false
+        && !hasPendingLevelEvent(this)) await this.#offerEvolution();
+    return result;
+  }
+
+  async #advanceLevel({ stat, classSkill, extraSkill } = {}) {
     if (!(game.user.isGM || this.canUserModify(game.user, "update"))) {
       ui.notifications.warn(game.i18n.localize("SMT.Warnings.NoPermission"));
       return null;
+    }
+    const { levelEventsEnabled, levelEventsReady, hasPendingLevelEvent, requestLevelEvent } = await import("../helpers/level-events.mjs");
+    const events = levelEventsEnabled(this);
+    if (events && !levelEventsReady(this)) return null;
+    if (hasPendingLevelEvent(this)) {
+      await requestLevelEvent(this); return this;
     }
     if (!this.system.canLevelUp) {
       ui.notifications.info(game.i18n.localize("SMT.LevelUp.NotReady"));
@@ -303,11 +325,24 @@ export default class SMTActor extends Actor {
     const updates = { "system.level": this.system.level + 1 };
     if (growth.stat) updates[`system.${growth.stat}`] = Math.min(40, (this._source?.system?.[growth.stat] ?? this.system[growth.stat]) + 1);
     await this.update(updates);
+    const priorSkills = new Set(this.items.filter(item => item.type === "skill").map(item => item.id));
     const { learnLevelSkills } = await import("../helpers/character-creation.mjs");
     await learnLevelSkills(this, { classSkill, extraSkill });
     // Recalculate maxima after both growth and newly learned passive skills.
     await this.update({ "system.hp.value": this.system.hp.max, "system.mp.value": this.system.mp.max });
-    if (offerEvolution && game.user.isGM && this.type === "demon" && this.system.evolvePath?.demonName) {
+    if (events) {
+      const prior = this.getFlag("smt-rpg", "levelEventState") ?? {};
+      await this.setFlag("smt-rpg", "levelEventState", { id: foundry.utils.randomID(), level: this.system.level,
+        pending: true, power: !!prior.power, change: !!prior.change,
+        gift: null, rampage: null, replacement: null,
+        learnedSkill: this.items.some(item => item.type === "skill" && !priorSkills.has(item.id)) });
+      if (!await requestLevelEvent(this)) return this;
+    }
+    return this;
+  }
+
+  async #offerEvolution() {
+    if (game.user.isGM && this.type === "demon" && this.system.evolvePath?.demonName) {
       const { loadDemonStats } = await import("../helpers/compendium.mjs");
       await loadDemonStats();
       const { evolutionAvailable } = await import("../helpers/transformations.mjs");
@@ -316,7 +351,6 @@ export default class SMTActor extends Actor {
         await showEvolutionDialog(this);
       }
     }
-    return this;
   }
 
   // Explicit construction-only backlog helper (p.34). Advancement selects one
@@ -478,8 +512,7 @@ export default class SMTActor extends Actor {
   // power + potency BEFORE the power roll is added, which is what the book specifies
   // and is also why it cannot simply scale the total.
   async rollPower(basePower, skillPower = 0, label = "Power Roll", isCritical = false, extraDice = "", boost = 1, focus = 1) {
-    const mode = game.settings?.get("smt-rpg", "fixedPowerMode") ?? "none";
-    const fixed = mode === "all" || (mode === "npc" && !this.hasPlayerOwner);
+    const fixed = usesFixedPower(this);
     const formula = fixed ? String(CONFIG.SMT.fixedPower.dieValue) : extraDice ? `1d10x10 + ${extraDice}` : "1d10x10";
     let roll = new Roll(formula);
     await roll.evaluate();

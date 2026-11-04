@@ -17,6 +17,7 @@ import { SKILL_PAGES, TALK_PAGES, parseSkillList, verifySkillList } from "./skil
 import { ITEM_PAGES, GEAR_PAGE, parseGearItems, verifyGearItems } from "./gear-parse.mjs";
 import { CHARACTER_PAGES, parseCharacterOptions } from "./character-parse.mjs";
 import { STARTER_DEMON_PAGE, parseStarterDemons } from "./starter-parse.mjs";
+import { LEVEL_EVENT_PAGES, parseLevelEvents } from "./level-event-parse.mjs";
 import { loadPdfjs, extractPages } from "./extract.mjs";
 import { replaceImportedPacks } from "./pack-write.mjs";
 import { buildDemonSystem, buildDemonSkills, loadDemonStats } from "../helpers/compendium.mjs";
@@ -151,6 +152,7 @@ export default class SMTImporterApp extends HandlebarsApplicationMixin(Applicati
     for (let p = ITEM_PAGES[0]; p <= GEAR_PAGE; p++) indices.push(p + PRINTED_OFFSET);
     for (const p of CHARACTER_PAGES) indices.push(p + PRINTED_OFFSET);
     indices.push(STARTER_DEMON_PAGE + PRINTED_OFFSET);
+    for (const p of LEVEL_EVENT_PAGES) indices.push(p + PRINTED_OFFSET);
     const maxIndex = Math.max(...indices);
 
     // A PDF that does not even have the pages cannot be the book. Refuse before
@@ -178,6 +180,8 @@ export default class SMTImporterApp extends HandlebarsApplicationMixin(Applicati
     const { options: characterOptions, errs: characterErrs } = parseCharacterOptions(pages);
     const { demons: starterDemons, errs: starterErrs } = parseStarterDemons(pages);
     characterOptions.starterDemons = starterDemons;
+    const { options: levelEvents, errs: eventErrs } = parseLevelEvents(pages);
+    characterOptions.levelEvents = levelEvents;
 
     // --- verify all four; a failure ANYWHERE has written nothing ------------
     await this.#setStatus(i18n.localize("SMT.Importer.Verifying"));
@@ -185,7 +189,7 @@ export default class SMTImporterApp extends HandlebarsApplicationMixin(Applicati
     const mv = verifyMagatama(magatama);
     const sv = verifySkillList(skills, demons, magatama, junk);
     const gv = verifyGearItems(consumables, gear, gearTableErrs);
-    const errs = [...dv.errs, ...tableErrs, ...mv.errs, ...sv.errs, ...gv.errs, ...characterErrs, ...starterErrs];
+    const errs = [...dv.errs, ...tableErrs, ...mv.errs, ...sv.errs, ...gv.errs, ...characterErrs, ...starterErrs, ...eventErrs];
     const warns = [...dv.warns, ...mv.warns, ...sv.warns, ...gv.warns];
     if (errs.length) {
       // The shareable diagnostic: every error verbatim, count first. This is the

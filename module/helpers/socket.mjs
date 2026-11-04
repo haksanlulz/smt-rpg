@@ -43,6 +43,7 @@ export async function runRelayedAwait(action, data) {
 // Every relayable action and the EXACT payload keys it accepts. `types` are checked
 // by validRelayPayload; extra keys reject the payload outright.
 export const RELAY_ACTIONS = {
+  levelEvent: { actorTokenUuid: "string" },
   transferItem: { actorTokenUuid: "string", targetTokenUuid: "string", itemId: "string", quantity: "number", kind: "string" },
   pickupItem: { actorTokenUuid: "string", sceneId: "string", groundId: "string" },
   useRecoverySkill: { actorTokenUuid: "string", itemId: "string", targetTokenUuids: "string[]" },
@@ -209,6 +210,10 @@ async function dispatchRelay(action, data) {
       return executeItemTransfer({ giver: getActorFromTokenUuid(data.actorTokenUuid),
         receiver: getActorFromTokenUuid(data.targetTokenUuid), itemId: data.itemId,
         quantity: data.quantity, kind: data.kind });
+    }
+    case "levelEvent": {
+      const { resolveLevelEvent } = await import("./level-events.mjs");
+      return resolveLevelEvent(relayActor(data.actorTokenUuid));
     }
     case "pickupItem": {
       const { getActorFromTokenUuid } = await combat();

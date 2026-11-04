@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 import { SMT } from "../module/config.mjs";
 globalThis.CONFIG = { SMT, sounds: {} }; Math.clamp = (x,a,b) => Math.max(a,Math.min(b,x));
 const messages = new Map(); messages[Symbol.iterator] = function* () { yield* this.values(); };
@@ -28,6 +29,16 @@ function actor(id) {
     applyDamage:async data=>{a.lastDamage=data;a.system.hp.value-=data.rawPower; return {finalDamage:data.rawPower};} };
   const t={actor:a,document:{uuid:id}};t.document.actor=a;t.document.object=t;tokens.set(id,t);game.actors.set(id,a);return a;
 }
+await check('automatic item check creates a chat card that can host continuation controls',async()=>{
+  messages.clear();const a=actor('rock-user'),b=actor('rock-target');
+  const render=foundry.applications.handlebars.renderTemplate;
+  foundry.applications.handlebars.renderTemplate=async path=>readFileSync(new URL(`../${path.replace('systems/smt-rpg/','')}`,import.meta.url),'utf8');
+  try {
+    const message=await startAttackSequence({actor:a,label:'Rock',tn:100,parts:2,targets:[tokens.get(b.id)],autoSuccess:true,itemMode:true,basePower:20});
+    assert.match(message.content,/<[^>]+class="[^"]*\bsmt-roll\b/);
+    assert.equal(message.getFlag('smt-rpg','checkData').sequence.parts,2);
+  } finally {foundry.applications.handlebars.renderTemplate=render;}
+});
 await check('p60 Fate can raise base TN above multi-action threshold before division',async()=>{
   const a=actor('planner');foundry.applications.api={DialogV2:{prompt:async()=>({points:1,parts:2})}};
   const result=await prepareAttackPlan(a,90,{label:'Strike'});assert.deepEqual(result,{tn:55,parts:2});assert.equal(a.system.fatePoints.value,8);delete foundry.applications.api;

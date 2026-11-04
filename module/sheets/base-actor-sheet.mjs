@@ -453,13 +453,17 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
   }
 
   // Level up (p.48): confirm via DialogV2, then route through actor.levelUp (gated,
-  // re-checks readiness, resets EXP + full-heals). Stat/skill choices stay the player's (p.49).
+  // re-checks readiness, preserves EXP + full-heals). Stat/skill choices stay the player's (p.49).
   static async #onLevelUp() {
     const actor = this.document;
     const { canModifyEffects } = await import("../helpers/effects.mjs");
     if (!canModifyEffects(actor)) {
       ui.notifications.warn(game.i18n.localize("SMT.Warnings.NoPermission"));
       return;
+    }
+    const { hasPendingLevelEvent, requestLevelEvent } = await import("../helpers/level-events.mjs");
+    if (hasPendingLevelEvent(actor)) {
+      await requestLevelEvent(actor); return;
     }
     if (!actor.system.canLevelUp) {
       ui.notifications.info(game.i18n.localize("SMT.LevelUp.NotReady"));

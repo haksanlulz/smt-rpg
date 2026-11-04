@@ -16,6 +16,13 @@ await check('p63 repeated initiative ties reroll rather than alphabetical order'
   c.updateEmbeddedDocuments=async(type,updates)=>{for(const u of updates){const v=c.combatants.get(u._id);if('initiative'in u)v.initiative=u.initiative;else v.flags.initiativeTieBreak=u['flags.smt-rpg.initiativeTieBreak'];}};
   await c.rollInitiative(['a','b']);assert.equal(c._sortCombatants(a,b)>0,true);assert.equal(rolls.length,0);
 });
+await check('p63 encounter batch can resolve initiative ties without rerolling main totals',async()=>{
+  rolls=[4,4,1,9];
+  const row=(id,old)=>({id,name:id,isOwner:true,initiative:12,flags:{initiativeTieBreak:[old]},getFlag(_s,k){return this.flags[k];}});
+  const a=row('a',9),b=row('b',1),combat=new SMTCombat();combat.combatants=new Map([['a',a],['b',b]]);combat.combatants[Symbol.iterator]=function*(){yield* this.values();};
+  combat.updateEmbeddedDocuments=async(_t,updates)=>{for(const u of updates){assert.equal('initiative'in u,false,'must retain completed main rolls');combat.combatants.get(u._id).flags.initiativeTieBreak=u['flags.smt-rpg.initiativeTieBreak'];}};
+  await combat.resolveInitiativeTies(['a','b']);assert.deepEqual(a.flags.initiativeTieBreak,[4,1]);assert.deepEqual(b.flags.initiativeTieBreak,[4,9]);assert.equal(a.initiative,12);assert.equal(b.initiative,12);assert.equal(rolls.length,0);
+});
 const skill=(id,type,cost=0)=>({id,name:id,type:'skill',system:{skillType:type,power:10,cost:{resource:'mp',value:cost}}});
 await check('p69 sequential skips passive and resumes printed active order',()=>{
   const actor={system:{hp:{value:100,max:100},mp:{value:50}},items:[skill('passive','passive'),skill('first','spell'),skill('second','physical-attack')]};

@@ -117,7 +117,7 @@ await check("p69 only PCs and Bosses may spend Fate", async () => {
   game.settings={get:()=>({memberIds:[a.id]})};assert.equal(canUseFate(a),true);delete game.settings;
 });
 await check("p59 optional fixed power replaces the power roll with five", async () => {
-  const a=actor();a.hasPlayerOwner=false;game.settings={get:()=>"npc"};
+  const a=actor();a.type='demon';a.hasPlayerOwner=false;game.settings={get:()=>"npc"};
   globalThis.Roll=class { constructor(formula){this.formula=formula;} async evaluate(){this.total=this.formula==='5'?5:17;return this;} };
   assert.equal((await a.rollPower(10,3,"Power",false,"1d10",1,1)).total,18);
   a.hasPlayerOwner=true;assert.equal((await a.rollPower(10,3)).total,30);

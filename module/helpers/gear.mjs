@@ -79,7 +79,7 @@ export async function shootWeapon(actor, { mode } = {}) {
   if (!await actor.spendAction({ label, dryRun: true })) return null;
   const { consumeSetupBonuses, peekSetupBonuses } = await import("./effects.mjs");
   const setup = peekSetupBonuses(actor, label);
-  const tn = applyStunHitCap(actor, actor.system.rangedWeapon.tn + setup.total);
+  const tn = applyStunHitCap(actor, actor.system.rangedWeapon.tn + setup);
   const { startAttackSequence, prepareAttackPlan } = await import("./combat-sequence.mjs");
   const plan = await prepareAttackPlan(actor, tn, { label });
   if (!plan || !await actor.spendAction({ label })) return null;
@@ -94,10 +94,13 @@ export async function shootWeapon(actor, { mode } = {}) {
 export async function promptItemMultiAction(actor, item) {
   const { canUseFate } = await import("./fate.mjs");
   const grenade = item.system.consumableType === "grenade";
+  const { applyStunHitCap } = await import("./combat.mjs");
+  const attack = item.system.attackPower > 0 || (!!item.system.attackElement && item.system.attackElement !== "none");
+  const grenadeTN = attack ? applyStunHitCap(actor, actor.system.agilityTN) : actor.system.agilityTN;
   return foundry.applications.api.DialogV2.prompt({
     window: { title: game.i18n.localize("SMT.MultiAction.Title") },
     content: `<p>${game.i18n.localize(grenade ? "SMT.ItemMulti.GrenadeRule" : "SMT.ItemMulti.Rule")}</p>`
-      + (grenade ? `<p>${game.i18n.localize(CONFIG.SMT.stats.agility)}: ${actor.system.agilityTN}%</p>`
+      + (grenade ? `<p>${game.i18n.localize(CONFIG.SMT.stats.agility)}: ${grenadeTN}%</p>`
         : game.user.isGM ? `<label>${game.i18n.localize("SMT.ItemMulti.GMTN")}<input type="number" name="eligibilityTN" min="0" required></label>` : "")
       + `<label>${game.i18n.localize("SMT.Combat.FateCount")}<input type="number" name="predivisionFate" min="0" max="${canUseFate(actor) ? Math.floor((actor.system.fatePoints?.value ?? 0) / CONFIG.SMT.fate.cost) : 0}" value="0"></label>`
       + `<label>${game.i18n.localize("SMT.ItemMulti.Count")}<input type="number" name="parts" min="1" max="3" value="1"></label>`,

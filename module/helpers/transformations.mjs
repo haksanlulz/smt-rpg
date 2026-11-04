@@ -7,6 +7,7 @@ import { fusionKey, demonSpecies, elementKey, mitamaResultFor, specialFusionResu
 import { partyState, activePartyActors, activePartyLevel, changeParty, cardSnapshot, speciesKey } from "./party.mjs";
 import { statGrowthFor, expThresholdForLevel } from "./advancement.mjs";
 import { chooseValue } from "./character-creation.mjs";
+import { snapshotLevelEvents, restoreLevelEvents } from "./level-events.mjs";
 
 const clone = value => structuredClone(value);
 const skills = demon => [...(demon?.items ?? [])].filter(item => item.type === "skill");
@@ -186,7 +187,7 @@ export async function fusePartyDemons(options) {
     { count: allowed, mitama: recipe.kind === "mitama", hasWings })];
   if (recipe.level > payload.system.level) payload.system = await increaseDemonStats(payload.system, recipe.level, { ...options, sacrifice: true, fateActor });
   if (pc) prepared.pcFingerprint = JSON.stringify(expectedPC);
-  const before = pc?.toObject();
+  const before = pc?.toObject(), eventBefore = pc ? snapshotLevelEvents(pc) : null;
   try {
     return await changeParty(async state => {
       const fresh = resolveFusionIngredients(options, state);
@@ -194,7 +195,7 @@ export async function fusePartyDemons(options) {
           || (pc && JSON.stringify(pc.toObject()) !== prepared.pcFingerprint)) fail("SMT.Transform.Stale");
       const currentRecipe = fusionRecipe(fresh.demons, { cursed: cursedParty(), full: game.settings.get("smt-rpg", "kagutsuchiPhase") === 8 });
       if (currentRecipe.name !== recipe.name || currentRecipe.level !== recipe.level) fail("SMT.Transform.Stale");
-      if (pc) await replaceDemonForm(pc, payload);
+      if (pc) await replaceDemonForm(pc, payload, { resetLevelEvents: recipe.kind !== "mitama" });
       state.cards = state.cards.filter(card => !cards.some(used => used.id === card.id));
       if (!pc) {
         const card = { id: foundry.utils.randomID(), name: payload.name, species: speciesKey(payload), actorData: cardSnapshot(payload), ownerId: "" };
@@ -202,7 +203,7 @@ export async function fusePartyDemons(options) {
       }
       return pc;
     });
-  } catch (error) { if (pc && before && JSON.stringify(pc.toObject()) !== JSON.stringify(before)) await restoreActor(pc, before); throw error; }
+  } catch (error) { if (pc && before) await restoreFormTransaction(pc, before, eventBefore, error); throw error; }
 }
 
 async function restoreActor(actor, before) {
@@ -212,7 +213,22 @@ async function restoreActor(actor, before) {
   await actor.createEmbeddedDocuments("Item", items);
 }
 
-export async function replaceDemonForm(actor, payload) {
+// The per-form limits live in a GM-owned world setting, outside the Actor's
+// snapshot. Restore that one entry as well if a later card write/growth fails.
+// Attempt both repairs and retain the triggering error even if a repair fails.
+async function restoreFormTransaction(actor, before, eventBefore, originalError) {
+  const failures = [];
+  try {
+    if (JSON.stringify(actor.toObject()) !== JSON.stringify(before)) await restoreActor(actor, before);
+  } catch (error) { failures.push(error); }
+  try { await restoreLevelEvents(actor, eventBefore); } catch (error) { failures.push(error); }
+  if (failures.length) {
+    console.error("smt-rpg | Form rollback incomplete", { originalError, failures });
+    ui.notifications.error(game.i18n.localize("SMT.Transform.RollbackFailed"));
+  }
+}
+
+export async function replaceDemonForm(actor, payload, { resetLevelEvents = true } = {}) {
   const previousLevel = actor.system.level;
   const prior = sourceObject(actor);
   const keep = Object.fromEntries(["macca", "reason", "gender", "age", "endorsements", "background1", "background2", "goal", "contacts", "bonds", "notes"]
@@ -231,10 +247,15 @@ export async function replaceDemonForm(actor, payload) {
   const flags = clone(prior.flags ?? {});
   flags["smt-rpg"] = { ...(flags["smt-rpg"] ?? {}), sourceStatblock: payload.flags?.["smt-rpg"]?.sourceStatblock ?? null,
     classSkillsLearned: payload.flags?.["smt-rpg"]?.classSkillsLearned ?? [], characterInitialized: true };
+  if (resetLevelEvents) flags["smt-rpg"].levelEventState = {};
   await actor.update({ type: "demon", system, flags }, { recursive: false });
   await actor.createEmbeddedDocuments("Item", skills(payload));
   await actor.update({ "system.hp.value": actor.system.hp.max, "system.mp.value": actor.system.mp.max,
     "system.fatePoints.value": actor.system.fatePoints.value });
+  if (resetLevelEvents) {
+    const { resetLevelEvents: resetEvents } = await import("./level-events.mjs");
+    await resetEvents(actor);
+  }
   return actor;
 }
 
@@ -254,7 +275,7 @@ export async function manifestDemon({ actor, cardId, inheritNames, hasWings = fa
   }
   payload.items = [...initial, ...validateInheritance(Array.isArray(selected) ? selected : selected.names,
     candidates, payload.system, initial, { count: allowed, hasWings })];
-  const before = actor.toObject();
+  const before = actor.toObject(), eventBefore = snapshotLevelEvents(actor);
   try {
     return await changeParty(async state => {
       const current = state.cards.find(row => row.id === cardId);
@@ -263,7 +284,7 @@ export async function manifestDemon({ actor, cardId, inheritNames, hasWings = fa
       state.cards = state.cards.filter(row => row.id !== cardId);
       return actor;
     });
-  } catch (error) { await restoreActor(actor, before); throw error; }
+  } catch (error) { await restoreFormTransaction(actor, before, eventBefore, error); throw error; }
 }
 
 export function evolutionAvailable(actor, { starterException = false } = {}) {
@@ -289,7 +310,7 @@ export async function evolveDemon({ actor, inheritNames, hasWings = false, start
   }
   payload.items = [...initial, ...validateInheritance(Array.isArray(selected) ? selected : selected.names,
     candidates, payload.system, initial, { count: allowed, hasWings })];
-  const oldLevel = actor.system.level, before = actor.toObject();
+  const oldLevel = actor.system.level, before = actor.toObject(), eventBefore = snapshotLevelEvents(actor);
   try {
     await replaceDemonForm(actor, payload);
     // Regression advances normally, including player choices and class/extra
@@ -302,5 +323,5 @@ export async function evolveDemon({ actor, inheritNames, hasWings = false, start
     }
     if (actor.system.level === oldLevel) await actor.update({ "system.exp": before.system.exp });
     return actor;
-  } catch (error) { await restoreActor(actor, before); throw error; }
+  } catch (error) { await restoreFormTransaction(actor, before, eventBefore, error); throw error; }
 }

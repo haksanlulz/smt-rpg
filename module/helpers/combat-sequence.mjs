@@ -50,7 +50,8 @@ export async function startAttackSequence({ actor, targets = [], label, tn, part
   const suffix = parts > 1 || shots > 1 ? ` — ${part + 1}/${parts}, ${shot + 1}/${shots}` : "";
   const check = autoSuccess
     ? { result: 1, isSuccess: true, isCritical: false, isFumble: false,
-        messageId: (await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor }), content: `<p>${foundry.utils.escapeHTML?.(label) ?? label}</p>` })).id }
+        messageId: (await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor }), content:
+          await foundry.applications.handlebars.renderTemplate("systems/smt-rpg/templates/chat/auto-success.hbs", { name: label }) })).id }
     : await actor.rollPercentile(tn, label + suffix, { hasMight, deferEffects: true });
   const message = game.messages.get(check.messageId);
   const data = buildCheckData({ actor, checkResult: check, tn, hasPowerRoll, basePower, skillPower,

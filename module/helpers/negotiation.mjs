@@ -42,6 +42,7 @@ async function saveCard(message, data) {
     demandLabel: loc("SMT.Talk.Demand." + (data.demand?.kind ?? "none")),
     demandDetail: data.demand?.itemName || data.demand?.reason || data.demand?.amount || "",
     waitingDemand: data.phase === "demand", waitingCheck,
+    adjustableDemand: data.phase === "demand" && ["macca", "hp", "item"].includes(data.demand?.kind),
     outcomeLabel: check ? loc(check.outcomeKey) : "",
     pendingLabel: data.supportPending ? loc("SMT.Talk.ResolveSupport") : data.mode === "information" ? informationLabel(data.check)
       : data.pending?.terminal ? loc("SMT.Talk.OutcomeLabel." + data.pending.terminal) : nodeLabel(data.pending?.node),
@@ -67,7 +68,7 @@ async function chooseInventory(actor, title, name = "") {
   if (list.length === 1) return list[0];
   const id = await foundry.applications.api.DialogV2.prompt({ window: { title: loc(title) },
     content: '<select name="item">' + list.map(i => '<option value="' + esc(i.id) + '">' + esc(i.name) + "</option>").join("") + "</select>",
-    ok: { label: loc("SMT.Talk.Choose"), callback: (_e, b) => b.form.elements.item.value }
+    ok: { label: loc("SMT.Talk.Choose"), callback: (_e, b) => b.form.elements.namedItem("item").value }
   }).catch(() => null);
   return actor.items.get(id) ?? null;
 }
@@ -150,7 +151,7 @@ export async function startNegotiation({ talker, target, skill, skillName = "", 
     tradeRewardName = names.length === 1 ? names[0] : await foundry.applications.api.DialogV2.prompt({
       window: { title: loc("SMT.Talk.TradeReceive") },
       content: '<select name="item">' + names.map((name,i) => '<option value="' + i + '">' + esc(name) + "</option>").join("") + "</select>",
-      ok: { label: loc("SMT.Talk.Choose"), callback: (_e,b) => names[Number(b.form.elements.item.value)] }
+      ok: { label: loc("SMT.Talk.Choose"), callback: (_e,b) => names[Number(b.form.elements.namedItem("item").value)] }
     }).catch(() => null);
     if (!tradeRewardName) return null;
   }
@@ -220,6 +221,29 @@ export async function payNegotiationDemand(message, met) {
     await saveCard(message, data); return data;
   });
 }
+// p.76 offers several optional higher demands without prescribing a level
+// threshold or multiplier. The GM chooses one before anyone pays it.
+export async function adjustNegotiationDemand(message) {
+  return guarded(message, async (data) => {
+    if (data.phase !== "demand" || !["macca", "hp", "item"].includes(data.demand?.kind)) return null;
+    const item = data.demand.kind === "item";
+    const value = await foundry.applications.api.DialogV2.prompt({
+      window: { title: loc("SMT.Talk.AdjustDemand") },
+      content: "<p>" + loc("SMT.Talk.AdjustDemandHint") + "</p><label>" + loc(item ? "SMT.Talk.DemandItem" : "SMT.Talk.DemandAmount")
+        + '<input name="demand" type="' + (item ? "text" : "number") + '"' + (item ? "" : ' min="0" step="1"')
+        + ' value="' + esc(item ? data.demand.itemName : data.demand.amount) + '"></label>',
+      ok: { label: loc("SMT.Talk.Choose"), callback: (_e, b) => item ? b.form.elements.demand.value.trim() : b.form.elements.demand.value === "" ? null : Number(b.form.elements.demand.value) }
+    }).catch(() => null);
+    if (item) {
+      if (typeof value !== "string" || !value.trim()) return null;
+      data.demand.itemName = value.trim(); data.demand.gmChoice = false;
+    } else {
+      if (!Number.isSafeInteger(value) || value < 0) return null;
+      data.demand.amount = value;
+    }
+    await saveCard(message, data); return data;
+  });
+}
 export const resolveDemand = (message, kind) => payNegotiationDemand(message, kind === "met");
 export const resolveNegotiationOutcome = message => confirmNegotiation(message);
 export async function confirmNegotiation(message) {
@@ -270,7 +294,8 @@ export async function confirmNegotiation(message) {
     } else if (terminal === "gift") { await resolveGift(message, talker, target); await departActors([target]); }
     else if (terminal === "leave") await departActors([target]);
     else await target.setFlag(SCOPE, "talkAngry", true);
-    await notice(talker, game.i18n.format("SMT.Talk.Outcome." + terminal[0].toUpperCase() + terminal.slice(1), { name: target.name }));
+    const noticeKey = terminal === "deal" && data.mode !== "ordinary" ? "RewardDeal" : terminal[0].toUpperCase() + terminal.slice(1);
+    await notice(talker, game.i18n.format("SMT.Talk.Outcome." + noticeKey, { name: target.name }));
     return data;
   });
 }

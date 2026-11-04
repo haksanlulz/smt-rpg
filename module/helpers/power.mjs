@@ -1,0 +1,24 @@
+import { isPlayerCharacter, settleFateRoll } from "./fate.mjs";
+
+// p.59: optional fixed power may apply to NPCs without also changing unassigned
+// PCs. Ownership is one PC marker; creation and the active roster are others.
+export function usesFixedPower(actor) {
+  const mode = game.settings?.get("smt-rpg", "fixedPowerMode");
+  return mode === "all" || (mode === "npc" && !isPlayerCharacter(actor));
+}
+
+// p.63 initiative is a power roll plus Agility. p.71 adds a separate ambush die
+// or removes the power roll entirely for a back-attacked character. Replace only
+// the power term, retaining those printed adjustments and any flat modifiers.
+export async function evaluateInitiativeRoll(actor, formulaOrRoll) {
+  let roll = typeof formulaOrRoll === "string"
+    ? new Roll(formulaOrRoll, actor.getRollData()) : formulaOrRoll;
+  if (usesFixedPower(actor) && /\b1d10x(?:10)?\b/i.test(roll.formula)) {
+    roll = new Roll(roll.formula.replace(/\b1d10x(?:10)?\b/i, String(CONFIG.SMT.fixedPower.dieValue)));
+  }
+  await roll.evaluate();
+  if (roll.dice.length) ({ roll } = await settleFateRoll(actor, roll, {
+    formula: roll.formula, label: game.i18n.localize("SMT.Combat.Initiative")
+  }));
+  return roll;
+}

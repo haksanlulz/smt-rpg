@@ -15,7 +15,7 @@ await check("special species aliases ignore spaces and hyphens", () => assert.eq
 await check("Mitama recipe uses imported spelling", () => assert.equal(fusion.mitamaResultFor("flaemis", "erthys"), "Kushi Mitama"));
 await check("Maiden's Plea inheritance rejects nonfemale demon", () => assert.equal(fusion.specialInheritanceAllowed({ name: "Maiden's Plea", system: {} }, { behavior: { gender: "Male" } }), false));
 await check("Wing Buffet inheritance requires explicit artwork evidence", () => assert.equal(fusion.specialInheritanceAllowed({ name: "Wing Buffet", system: {} }, {}), false));
-let party = { memberIds: [], cards: [], records: {}, cycle: 0 }, phase = 0, writes = 0, serial = 0;
+let party = { memberIds: [], cards: [], records: {}, cycle: 0 }, eventLedger = {}, phase = 0, writes = 0, serial = 0;
 const item = (name, trait = "") => ({ name, type: "skill", system: { inheritanceType: trait } });
 const stats = (name, clan, level, extra = {}) => ({ name, clan, level, stats: { strength: 3, magic: 4, vitality: 5, agility: 6, luck: 7 },
   affinities: "", favoredStat: "magic", skills: [{ name: "Native", learnLv: level }], ...extra });
@@ -25,8 +25,8 @@ const corpus = [stats("Aeros", "element", 11), stats("Saki Mitama", "mitama", 35
 globalThis.fetch = async () => ({ ok: true, json: async () => ({ demons: corpus }) });
 const actors = new Map(); actors.filter = fn => [...actors.values()].filter(fn);
 globalThis.game = { user: { isGM: true }, actors, packs: new Map(), settings: {
-  get: (_scope, key) => key === "partyState" ? structuredClone(party) : key === "kagutsuchiPhase" ? phase : {},
-  set: async (_scope, _key, value) => { party = structuredClone(value); writes++; }
+  get: (_scope, key) => key === "partyState" ? structuredClone(party) : key === "kagutsuchiPhase" ? phase : key === 'levelEventLedger' ? structuredClone(eventLedger) : {},
+  set: async (_scope, key, value) => { if(key==='levelEventLedger')eventLedger=structuredClone(value);else if(key==='partyState'){party = structuredClone(value); writes++;} }
 }, i18n: { localize: key => key } };
 globalThis.foundry = { utils: { randomID: () => `id${++serial}`, deepClone: structuredClone } };
 const transform = await import("../module/helpers/transformations.mjs");
@@ -86,7 +86,7 @@ await check("eligible inheritance exposes all candidates, not only the first ope
   assert.equal(transform.validateInheritance(["Candidate15"], candidates, {}, initial, {count: 1})[0].name, "Candidate15");
 });
 function fakePC(data, id = "pc") {
-  const actor = { ...structuredClone(data), id, flags: {},
+  const actor = { ...structuredClone(data), id, uuid: `Actor.${id}`, flags: {},
     toObject() { return structuredClone({ _id: this.id, name: this.name, type: this.type, system: this.system, items: this.items, flags: this.flags, _stats: this._stats }); },
     async update(changes) {
       for (const [key, value] of Object.entries(changes)) {
@@ -208,6 +208,36 @@ await check("manifestation does not refill spent session Fate", async () => {
   party.cards=[card("manifest",{...demon("Form","fairy",10),system:{...demon("Form","fairy",10).system,fatePoints:{value:6}}})];
   await transform.manifestDemon({actor,cardId:"manifest",inheritNames:[]});
   assert.equal(actor.system.fatePoints.value,2);
+});
+for(const kind of ['manifest','fusion','evolution'])await check(`failed ${kind} restores per-form event limits with the old form`,async()=>{
+  const a=fakePC(demon('Alpha','fairy',12,[item('Original')]));a.system.evolvePath={demonName:'Evolved',level:6,partyLevel:8};
+  const before={completed:[9,10],power:true,change:true,pending:false},other={power:false,change:true};eventLedger={[a.uuid]:structuredClone(before),'Actor.other':structuredClone(other)};
+  const set=game.settings.set;
+  if(kind!=='evolution')game.settings.set=async(s,k,value)=>{if(k==='partyState')throw Error('party write failed');return set(s,k,value);};
+  else a.levelUp=async()=>{};
+  party.cards=[card('b',demon('Beta','fairy',10,[item('Replacement')]))];
+  try{
+    const run=kind==='manifest'?()=>transform.manifestDemon({actor:a,cardId:'b',inheritNames:[]}):kind==='fusion'?()=>transform.fusePartyDemons({pcId:a.id,cardIds:['b'],inheritNames:[]}):()=>transform.evolveDemon({actor:a,inheritNames:[]});
+    await assert.rejects(run(),kind==='evolution'?/Cancelled/:/party write failed/);
+    assert.equal(a.system.species,'Alpha');assert.deepEqual(eventLedger[a.uuid],before);assert.deepEqual(eventLedger['Actor.other'],other);assert.equal(party.cards.length,1);
+  }finally{game.settings.set=set;}
+});
+await check('early failed form write does not rewrite an unchanged event ledger',async()=>{
+  const a=fakePC(demon('PC','fairy',12));eventLedger={[a.uuid]:{power:true,change:true}};party.cards=[card('b',demon('Form','fairy',10))];
+  const set=game.settings.set,update=a.update;let fail=true,ledgerWrites=0;
+  game.settings.set=async(s,k,v)=>{if(k==='levelEventLedger'){ledgerWrites++;throw Error('ledger unavailable');}return set(s,k,v);};
+  a.update=async function(data){if(data.type&&fail){fail=false;throw Error('original form failure');}return update.call(this,data);};
+  try{await assert.rejects(transform.manifestDemon({actor:a,cardId:'b',inheritNames:[]}),/original form failure/);assert.equal(ledgerWrites,0);assert.equal(eventLedger[a.uuid].power,true);}finally{game.settings.set=set;}
+});
+await check('ledger restoration failure preserves the original transaction error and reports incomplete repair',async()=>{
+  const a=fakePC(demon('PC','fairy',12));eventLedger={[a.uuid]:{power:true}};party.cards=[card('b',demon('Form','fairy',10))];
+  const set=game.settings.set,log=console.error;let ledgerWrites=0,warnings=0;globalThis.ui={notifications:{error:()=>warnings++}};console.error=()=>{};
+  game.settings.set=async(s,k,v)=>{if(k==='partyState')throw Error('original party error');if(k==='levelEventLedger'&&++ledgerWrites>1)throw Error('rollback ledger error');return set(s,k,v);};
+  try{await assert.rejects(transform.manifestDemon({actor:a,cardId:'b',inheritNames:[]}),/original party error/);assert.equal(a.system.species,'PC');assert.equal(warnings,1);}finally{game.settings.set=set;console.error=log;}
+});
+await check('Mitama fusion keeps the same demon per-form event limits',async()=>{
+  const a=fakePC(demon('Alpha','fairy',12));eventLedger={[a.uuid]:{power:true,change:true}};party.cards=[card('m',demon('Saki Mitama','mitama',35))];
+  await transform.fusePartyDemons({pcId:a.id,cardIds:['m'],inheritNames:[]});assert.deepEqual(eventLedger[a.uuid],{power:true,change:true});
 });
 console.log(`fusion-play: ${passed} passed, ${failed} failed`);
 if (failed) process.exitCode = 1;

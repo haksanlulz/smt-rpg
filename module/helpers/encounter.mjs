@@ -19,6 +19,7 @@
 // them as separate booleans is how the shared clause drifts.
 
 import { allegiance, activePartyActors } from "./party.mjs";
+import { evaluateInitiativeRoll } from "./power.mjs";
 export const ENCOUNTER_OUTCOMES = ["critical", "success", "failure", "autoFail", "fumble"];
 
 // What one PC's Luck check contributes (p.70): Critical +2, Success +1, Failure -1,
@@ -210,8 +211,7 @@ export async function applyEncounterEffect(combat, effect) {
     // entirely (p.71). Rolled here rather than left to the tracker, because the
     // treatment has to be in place before anyone acts.
     const treatment = initiativeTreatment(effect, side);
-    const roll = new Roll(treatment.formula, actor.getRollData());
-    await roll.evaluate();
+    const roll = await evaluateInitiativeRoll(actor, treatment.formula);
     await combat.updateEmbeddedDocuments("Combatant", [{ _id: combatant.id, initiative: roll.total }]);
 
     if (defenseless(effect, side)) {
@@ -229,5 +229,7 @@ export async function applyEncounterEffect(combat, effect) {
       touched++;
     }
   }
+  // p.63's die-off applies after every side's p.71 initiative is known.
+  await combat.resolveInitiativeTies(combat.combatants.map(c => c.id));
   return touched;
 }

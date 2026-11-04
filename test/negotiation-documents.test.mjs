@@ -101,4 +101,55 @@ eq(supported.getFlag("smt-rpg","negotiationData").demand.amount, 25);
 eq(supported.getFlag("smt-rpg","negotiationData").phase, "demand");
 await n.useTalkSupport(haggle, supported);
 eq(supported.getFlag("smt-rpg","negotiationData").demand.amount, 25);
+// p.76 optional high-level demands retain an explicit GM choice, not an
+// invented multiplier. Later payment uses the adjusted amount exactly once.
+foundry.applications.api.DialogV2.prompt = async () => 83;
+await n.adjustNegotiationDemand(supported);
+eq(supported.getFlag("smt-rpg", "negotiationData").demand.amount, 83);
+for (const value of [-1, 2.5, Infinity, null]) {
+  foundry.applications.api.DialogV2.prompt = async () => value;
+  await n.adjustNegotiationDemand(supported);
+  eq(supported.getFlag("smt-rpg", "negotiationData").demand.amount, 83);
+}
+game.user.isGM = false;
+foundry.applications.api.DialogV2.prompt = async () => { throw Error("player must not edit demand"); };
+await n.adjustNegotiationDemand(supported);
+eq(supported.getFlag("smt-rpg", "negotiationData").demand.amount, 83);
+game.user.isGM = true;
+const beforePayment = talker.system.macca;
+rolls = [25];
+await n.payNegotiationDemand(supported, true);
+eq(talker.system.macca, beforePayment - 83);
+foundry.applications.api.DialogV2.prompt = async () => 999;
+await n.adjustNegotiationDemand(supported); // Already paid: cannot alter a check.
+eq(supported.getFlag("smt-rpg", "negotiationData").demand.amount, 83);
+// Real HTMLFormControlsCollection has an item() method: a field named "item"
+// must use namedItem(), otherwise Trade discards a valid selected offer.
+saved = {};
+target.system.drops = { macca: 70, normalItems: "Medicine, Chakra Drop" };
+const offered = { id: "offered", name: "Life Stone", type: "consumable", system: { quantity: 2 },
+  async update(data) { this.system.quantity = data["system.quantity"]; } };
+talker.items.push(offered, { id: "spare", name: "Chakra Drop", type: "consumable", system: { quantity: 1 },
+  async update(data) { this.system.quantity = data["system.quantity"]; } });
+let choices = [offered.id, "1"];
+foundry.applications.api.DialogV2.prompt = async options => options.ok.callback(null, { form: { elements: {
+  item() {}, namedItem: name => { assert.equal(name, "item"); return { value: choices.shift() }; }
+} } });
+rolls = [2, 25];
+const trade = await n.startNegotiation({ talker, target, skill: { name: "Trade", system: { talk: { modifier: 20 } } }, relation: "neutral", configured: true });
+eq(trade?.getFlag("smt-rpg", "negotiationData").tradeItemId, "offered");
+eq(trade?.getFlag("smt-rpg", "negotiationData").tradeRewardName, "Chakra Drop");
+await n.confirmNegotiation(trade);
+eq(offered.system.quantity, 1);
+eq(talker.items.get("spare").system.quantity, 2);
+eq(game.messages.at(-1).content.includes("SMT.Talk.Outcome.RewardDeal"), true);
+const adjusted = structuredClone(supported.getFlag("smt-rpg", "negotiationData"));
+Object.assign(adjusted, { phase: "demand", demand: { kind: "item", itemName: "Life Stone", gmChoice: true } });
+await supported.setFlag("smt-rpg", "negotiationData", adjusted);
+foundry.applications.api.DialogV2.prompt = async () => "  Chakra Drop  ";
+await n.adjustNegotiationDemand(supported);
+eq(supported.getFlag("smt-rpg", "negotiationData").demand, { kind: "item", itemName: "Chakra Drop", gmChoice: false });
+foundry.applications.api.DialogV2.prompt = async () => " ";
+await n.adjustNegotiationDemand(supported);
+eq(supported.getFlag("smt-rpg", "negotiationData").demand.itemName, "Chakra Drop");
 console.log(passed + " passed, 0 failed");

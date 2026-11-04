@@ -1,5 +1,6 @@
 // SMTCombat: initiative tie-break via a stored die-off (p.63), since core breaks ties by name/id.
 import { settleFateRoll } from "../helpers/fate.mjs";
+import { evaluateInitiativeRoll } from "../helpers/power.mjs";
 
 const FLAG_SCOPE = "smt-rpg";
 const TIEBREAK_KEY = "initiativeTieBreak";
@@ -28,18 +29,7 @@ export default class SMTCombat extends Combat {
     for (const id of idList) {
       const combatant = this.combatants.get(id);
       if (!combatant?.isOwner) continue;
-      let roll = combatant.getInitiativeRoll(options.formula ?? null);
-      const hasDice = !!roll.dice.length;
-      const mode = game.settings?.get("smt-rpg", "fixedPowerMode");
-      const fixed = mode === "all" || (mode === "npc" && !combatant.actor?.hasPlayerOwner);
-      // p.63 initiative is a power roll plus Agility. The optional p.59 rule
-      // replaces that rolled subtotal with 5; a back-attacked flat initiative
-      // has no power roll and keeps its printed Agility-only formula.
-      if (fixed && hasDice) roll = new Roll(`${CONFIG.SMT.fixedPower.dieValue} + ${combatant.actor.system.agilityTotal}`);
-      await roll.evaluate();
-      if (hasDice && !fixed) ({ roll } = await settleFateRoll(combatant.actor, roll, {
-        formula: roll.formula, label: game.i18n.localize("SMT.Combat.Initiative")
-      }));
+      const roll = await evaluateInitiativeRoll(combatant.actor, combatant.getInitiativeRoll(options.formula ?? null));
       updates.push({ _id: id, initiative: roll.total });
       const message = await roll.toMessage(foundry.utils.mergeObject({
         speaker: ChatMessage.getSpeaker({ actor: combatant.actor, token: combatant.token, alias: combatant.name }),
@@ -54,6 +44,13 @@ export default class SMTCombat extends Combat {
         ...(options.updateTurn === false ? { combatTurn: this.turn } : {}) });
       await ChatMessage.create(messages);
     }
+    return this.resolveInitiativeTies(idList);
+  }
+
+  // Encounter ambush/back-attack batches already evaluated their main rolls.
+  // Resolve only the p.63 die-off here, preserving those results and modifiers.
+  async resolveInitiativeTies(ids) {
+    const idList = typeof ids === "string" ? [ids] : ids;
     const die = `1d${CONFIG.SMT.initiativeTieBreakDie}`;
     const results = new Map();
     for (const combatant of this.combatants) {

@@ -712,12 +712,14 @@ export async function consumeBarrierCharge(actor, { baseRating, effectiveRating 
   return null;
 }
 
-// Drop every barrier. Fires at combat end alongside Defend and Focus — a barrier
-// raised outside a round has no expiry to reach, so without this it would persist
-// into the next fight.
-export async function clearBarriers(actor) {
+// p.101 gives Tetraja a spent-charge lifetime, independent of encounters. Combat
+// end retires only the round-clocked barriers; explicit removal can clear all.
+export async function clearBarriers(actor, { timedOnly = false } = {}) {
   if (!actor || !canModifyEffects(actor)) return 0;
-  const ids = actor.effects.filter(e => e.getFlag(FLAG_SCOPE, BARRIER_KEY)).map(e => e.id);
+  const ids = actor.effects.filter(e => {
+    const barrier = e.getFlag(FLAG_SCOPE, BARRIER_KEY);
+    return barrier && (!timedOnly || Number.isFinite(SMT.barriers[barrier.kind]?.rounds));
+  }).map(e => e.id);
   if (ids.length) await actor.deleteEmbeddedDocuments("ActiveEffect", ids);
   return ids.length;
 }

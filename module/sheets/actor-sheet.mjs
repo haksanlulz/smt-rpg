@@ -1,5 +1,6 @@
 import { SMT } from "../config.mjs";
 import SMTBaseActorSheet from "./base-actor-sheet.mjs";
+import { hasPendingLevelEvent } from "../helpers/level-events.mjs";
 
 export default class SMTActorSheet extends SMTBaseActorSheet {
 
@@ -56,6 +57,7 @@ export default class SMTActorSheet extends SMTBaseActorSheet {
       showGear: this.document.type === "human" || this.document.items.some(item => item.type === "gear"),
       editable: this.isEditable,
       needsInitialization: !this.document.getFlag("smt-rpg", "characterInitialized"),
+      pendingLevelEvent: hasPendingLevelEvent(this.document),
       isGM: game.user.isGM,
       tacticalGrid: game.settings.get("smt-rpg", "tacticalGrid"),
       showNPCActions: game.user.isGM && this.document.type === "demon",

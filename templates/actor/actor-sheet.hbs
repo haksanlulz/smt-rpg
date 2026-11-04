@@ -52,11 +52,11 @@
           <span class="{{#if system.canLevelUp}}exp-ready{{/if}}">{{system.expNext}}</span>
         </div>
         {{!-- EXP-ready level-up control (p.48); shown once canLevelUp. --}}
-        {{#if system.canLevelUp}}
+        {{#if (or system.canLevelUp pendingLevelEvent)}}
         <div class="resource level-up">
           <button type="button" class="level-up-btn" data-action="levelUp"
             data-tooltip="{{localize 'SMT.LevelUp.Hint'}}">
-            <i class="fas fa-arrow-up"></i> {{localize "SMT.LevelUp.Action"}}
+            <i class="fas fa-arrow-up"></i> {{#if pendingLevelEvent}}{{localize "SMT.LevelEvent.Retry"}}{{else}}{{localize "SMT.LevelUp.Action"}}{{/if}}
           </button>
         </div>
         {{/if}}

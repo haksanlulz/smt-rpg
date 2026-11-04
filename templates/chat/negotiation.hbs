@@ -6,6 +6,7 @@
   <div class="negotiation-buttons">
     <button type="button" data-action="negotiation-pay" data-choice="met">{{localize "SMT.Talk.MeetDemand"}}</button>
     <button type="button" data-action="negotiation-pay" data-choice="refused">{{localize "SMT.Talk.RefuseDemand"}}</button>
+    {{#if adjustableDemand}}<button type="button" data-action="negotiation-adjust">{{localize "SMT.Talk.AdjustDemand"}}</button>{{/if}}
   </div>
   {{/if}}
   {{#if waitingCheck}}

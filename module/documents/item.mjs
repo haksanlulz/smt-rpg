@@ -13,6 +13,11 @@ export default class SMTItem extends Item {
         && !actor.getFlag("smt-rpg", "rewardLootRetired")?.[receipt]) {
       await actor.update({ [`flags.smt-rpg.rewardLootRetired.${receipt}`]: true });
     }
+    const gift = this.getFlag("smt-rpg", "levelEventGift");
+    if (actor && typeof gift === "string" && /^[A-Za-z0-9_-]+$/.test(gift)
+        && !actor.getFlag("smt-rpg", "levelEventGiftsRetired")?.[gift]) {
+      await actor.update({ [`flags.smt-rpg.levelEventGiftsRetired.${gift}`]: true });
+    }
     return allowed;
   }
 
@@ -773,6 +778,8 @@ export default class SMTItem extends Item {
     const sys = this.system;
 
     const grenadeItem = sys.consumableType === "grenade";
+    const grenadeEscape = grenadeItem && sys.specialEffect === "escape";
+    const isAttackItem = sys.attackPower > 0 || (!!sys.attackElement && sys.attackElement !== "none");
     if (parts === null && requestMulti && foundry.applications.api?.DialogV2 && sys.consumableType !== "ammo") {
       const { promptItemMultiAction } = await import("../helpers/gear.mjs");
       const choice = await promptItemMultiAction(actor, this);
@@ -798,7 +805,9 @@ export default class SMTItem extends Item {
       if (eligibilityTN === null) return;
     }
     if (parts > 1 && !grenadeItem && (!game.user.isGM || !Number.isFinite(eligibilityTN) || eligibilityTN < 0)) return;
-    const eligibleTN = (grenadeItem ? actor.system.agilityTN : eligibilityTN ?? 0) + predivisionFate * CONFIG.SMT.fate.boostTN;
+    const { applyStunHitCap } = await import("../helpers/combat.mjs");
+    const boostedTN = (grenadeItem ? actor.system.agilityTN : eligibilityTN ?? 0) + predivisionFate * CONFIG.SMT.fate.boostTN;
+    const eligibleTN = grenadeItem && isAttackItem ? applyStunHitCap(actor, boostedTN) : boostedTN;
     if (parts > Math.max(1, multiActionPlan(eligibleTN).actions)) return;
     if (sys.consumableType === "ammo") {
       const { reloadWeapon } = await import("../helpers/gear.mjs");
@@ -817,7 +826,6 @@ export default class SMTItem extends Item {
     const { resolveTargets } = await import("../helpers/combat.mjs");
     const { validateAttackTargets } = await import("../helpers/tactical-grid.mjs");
     const manual = suppliedTargets ?? Array.from(game.user.targets);
-    const isAttackItem = sys.attackPower > 0 || (!!sys.attackElement && sys.attackElement !== "none");
     const attackTargets = isAttackItem ? validateAttackTargets(actor,
       sys.attackAll ? resolveTargets(actor, "All Foes") : manual.slice(0, 1), { kind: sys.consumableType === "grenade" ? "ranged" : "magic" }) : [];
     const target = manual[0]?.actor ?? actor;
@@ -908,7 +916,18 @@ export default class SMTItem extends Item {
         results.push(game.i18n.format("SMT.ItemEffect.MuscleResult", { roll: roll.total }));
       } else if (sys.specialEffect === "escape") {
         const { escapeParty } = await import("../helpers/flee.mjs");
-        await escapeParty(actor);
+        // p.114: grenades use Agility checks. Smoke (p.118) changes their
+        // effect to escape; ordinary Smoke Balls still succeed automatically.
+        let succeeds = !grenadeEscape;
+        if (grenadeEscape) for (let part = 0; part < parts; part++) {
+          if (part > 0) {
+            if (!actor.canAct() || this.system.quantity <= 0) break;
+            if (!sys.reusable) await this.update({ "system.quantity": this.system.quantity - 1 });
+          }
+          const check = await actor.rollPercentile(multiActionTn(eligibleTN, parts), this.name);
+          if (check.isSuccess) { succeeds = true; break; }
+        }
+        if (succeeds) await escapeParty(actor);
       } else if (sys.specialEffect === "analyze") {
         // Publish only the information the item reveals, without changing ownership.
         results.push(game.i18n.format("SMT.ItemEffect.Information", { name: target.name,
@@ -971,6 +990,7 @@ export default class SMTItem extends Item {
       speaker: ChatMessage.getSpeaker({ actor }),
       content
     });
+    if (grenadeEscape) return;
     for (let part = 1; part < parts; part++) {
       await this._executeConsumable({ targets: manual, relayed: true, parts: 1, continuation: true });
     }

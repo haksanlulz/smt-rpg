@@ -2,12 +2,16 @@ import { evaluatePercentile } from "./checks.mjs";
 
 // NPCs gain permission to spend Fate from the Boss trait (p.69). A demon
 // controlled as a PC may instead be identified by ownership, creation, or roster.
-export function canUseFate(actor) {
+export function isPlayerCharacter(actor) {
   if (!actor) return false;
-  if (actor.system.isBoss || actor.hasPlayerOwner || !["demon", "npc"].includes(actor.type)
+  if (actor.hasPlayerOwner || !["demon", "npc"].includes(actor.type)
       || actor.getFlag?.("smt-rpg", "characterInitialized")) return true;
   const members = game.settings?.get("smt-rpg", "partyState")?.memberIds ?? [];
   return members.includes(actor.id);
+}
+
+export function canUseFate(actor) {
+  return !!actor && (actor.system.isBoss || isPlayerCharacter(actor));
 }
 
 // Immediate checks (dodge, save, Aid, flee) must settle Fate before their caller
