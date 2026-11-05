@@ -1,5 +1,5 @@
 import { partyState, activePartyActors } from "./party.mjs";
-import { prepareFusion, fusePartyDemons, inheritanceOptions, manifestDemon, evolveDemon } from "./transformations.mjs";
+import { fusePartyDemons, inheritanceOptions, manifestDemon, evolveDemon } from "./transformations.mjs";
 const loc = key => game.i18n.localize(key);
 const esc = value => foundry.utils.escapeHTML(String(value ?? ""));
 const select = (name, options) => `<select name="${name}">${options.map(([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`).join("")}</select>`;
@@ -7,7 +7,7 @@ const select = (name, options) => `<select name="${name}">${options.map(([value,
 export async function chooseInheritance({ payload, initial, candidates, allowed, recipe }) {
   const options = inheritanceOptions(candidates, payload.system, initial, { count: allowed, hasWings: true, mitama: recipe?.kind === "mitama" });
   const cap = Math.max(0, Math.min(allowed, CONFIG.SMT.fusion.skillCap - initial.length));
-  const content = `<p>${esc(payload.name)} — ${loc("SMT.Level")} ${payload.system.level}</p>`
+  const content = `<p>${esc(payload.name)} — ${loc("SMT.Level")} ${recipe?.level ?? payload.system.level}</p>`
     + `<p>${Object.keys(CONFIG.SMT.stats).map(stat => `${loc(CONFIG.SMT.stats[stat])}: ${payload.system[stat]}`).join(" · ")}</p>`
     + (payload.system.fateMaxPenalty ? `<p>${game.i18n.format("SMT.Transform.FatePenalty", { penalty: payload.system.fateMaxPenalty })}</p>` : "")
     + `<p>${loc("SMT.Transform.InitialSkills")}: ${initial.map(i => esc(i.name)).join(", ")}</p>`
@@ -42,11 +42,7 @@ export async function showFusionDialog() {
   const options = { cardIds: choice.filter(value => value.startsWith("card:")).map(value => value.slice(5)),
     pcId: choice.find(value => value.startsWith("pc:"))?.slice(3) ?? "" };
   try {
-    const prepared = await prepareFusion(options);
-    prepared.payload.system.level = prepared.recipe.level; // preview only; execute builds its own payload
-    const selected = await chooseInheritance(prepared);
-    if (!selected) return null;
-    const result = await fusePartyDemons({ ...options, inheritNames: selected.names, hasWings: selected.hasWings });
+    const result = await fusePartyDemons(options);
     if (result) ui.notifications.info(game.i18n.format("SMT.Transform.Completed", { name: result.name }));
     return result;
   } catch (error) { ui.notifications.warn(loc(error.message)); return null; }

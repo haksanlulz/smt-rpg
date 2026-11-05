@@ -8,6 +8,7 @@ import {
 } from "../helpers/uses.mjs";
 import { actionState, spendActions, turnKey } from "../helpers/actions.mjs";
 import { usesFixedPower } from "../helpers/power.mjs";
+import { canUseFate } from "../helpers/fate.mjs";
 
 // Cap on any single HP delta, guarding against NaN/Infinity or corrupted flag values.
 const MAX_HP_DELTA = 1_000_000;
@@ -202,7 +203,7 @@ export default class SMTActor extends Actor {
     finally { actionLocks.delete(this); }
   }
 
-  async _spendAction({ grants = 0, label = "", skill = null, support = false, reaction = false, dryRun = false } = {}) {
+  async _spendAction({ grants = 0, label = "", skill = null, support = false, reaction = false, dryRun = false, fateCost = 0 } = {}) {
     const { canTakeGridAction } = await import("../helpers/tactical-grid.mjs");
     if (!reaction && !support && !canTakeGridAction(this)) {
       ui.notifications.warn(game.i18n.localize("SMT.Grid.FinishFirst")); return false;
@@ -241,8 +242,16 @@ export default class SMTActor extends Actor {
       }));
       return false;
     }
+    // A remote item request can wait on a GM ruling. Check the current pool
+    // under the action lock and pay Fate in the same update as the action.
+    if (!Number.isInteger(fateCost) || fateCost < 0) return false;
+    if (fateCost > 0 && (!canUseFate(this) || fateCost > (this.system.fatePoints?.value ?? 0))) {
+      ui.notifications.warn(game.i18n.format("SMT.Warnings.InsufficientResource", { resource: game.i18n.localize("SMT.Fate"), cost: fateCost }));
+      return false;
+    }
     if (dryRun) return true;
     const update = {};
+    if (fateCost) update["system.fatePoints.value"] = this.system.fatePoints.value - fateCost;
     if (!reaction && round) update["system.actionLedger"] = {
       ...(result.ledger ?? held), actedRound: round, ...(support ? { supportRound: round } : {})
     };

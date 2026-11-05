@@ -82,7 +82,12 @@ function inventoryActor(type = "human") {
   actor.effects = [];
   actor.canAct = () => true;
   actor.actions = 0;
-  actor.spendAction = async ({dryRun = false} = {}) => { if (!dryRun) actor.actions++; return actor.allowed !== false; };
+  actor.spendAction = async options => {
+    if (actor.allowed === false) return false;
+    const spent = await SMTActor.prototype.spendAction.call(actor, options);
+    if (spent && !options?.dryRun) actor.actions++;
+    return spent;
+  };
   actor.updateEmbeddedDocuments = async (type, rows) => {
     for (const row of rows) {
       const item = actor.items.find(item => item.id === row._id);
@@ -164,6 +169,16 @@ multiActor.system.hp.value = 1;
 const boosted = itemFixture(multiActor, "boosted", { quantity: 2, healHP: 3, consumableType: "medicine" });
 await boosted.useConsumable({parts: 2, predivisionFate: 1, eligibilityTN: 90});
 eq([multiActor.system.fatePoints.value, boosted.system.quantity, multiActor.system.hp.value], [1, 0, 7], "predivision Fate enables two item uses and is paid exactly once");
+const delayedActor = inventoryActor();
+delayedActor.system.fatePoints = { value: 1 };
+const delayedItem = itemFixture(delayedActor, "delayed", { quantity: 2, healHP: 3, consumableType: "medicine" });
+foundry.applications.api.DialogV2.prompt = async () => {
+  await delayedActor.update({ "system.fatePoints.value": 0 }); // Spent while the GM considers the request.
+  return 80;
+};
+await delayedItem.useConsumable({ relayed: true, parts: 2, predivisionFate: 1 });
+eq([delayedActor.system.fatePoints.value, delayedActor.actions, delayedItem.system.quantity, delayedActor.system.hp.value],
+  [0, 0, 2, 1], "a GM ruling cannot use a Fate point spent while the request was open");
 const single = itemFixture(multiActor, "single", {quantity: 1, healHP: 1, consumableType: "medicine"});
 await single.useConsumable();
 eq(single.system.quantity, 0, "ordinary single use requires no planning or unprinted TN");

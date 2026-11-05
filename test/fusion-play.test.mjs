@@ -87,7 +87,10 @@ await check("eligible inheritance exposes all candidates, not only the first ope
 });
 function fakePC(data, id = "pc") {
   const actor = { ...structuredClone(data), id, uuid: `Actor.${id}`, flags: {},
-    toObject() { return structuredClone({ _id: this.id, name: this.name, type: this.type, system: this.system, items: this.items, flags: this.flags, _stats: this._stats }); },
+    toObject() {
+      const items = this.items.map(({id, ...item}) => ({...item, _id: id}));
+      return structuredClone({_id: this.id, name: this.name, type: this.type, system: this.system, items, flags: this.flags, _stats: this._stats});
+    },
     async update(changes) {
       for (const [key, value] of Object.entries(changes)) {
         const bits = key.split("."); let cursor = this;
@@ -99,7 +102,18 @@ function fakePC(data, id = "pc") {
       this.system.mp.max = (this.system.magic + this.system.level) * 3;
     },
     async deleteEmbeddedDocuments(_type, ids) { this.items = this.items.filter(i => !ids.includes(i.id)); },
-    async createEmbeddedDocuments(_type, rows) { this.items.push(...structuredClone(rows).map(i => ({...i,id: `item${++serial}`}))); },
+    async createEmbeddedDocuments(_type, rows, {keepId = false, keepEmbeddedIds = true} = {}) {
+      const created = structuredClone(rows).map(item => {
+        if (item.ownership) item.ownership.creatingGM = 3;
+        if (!keepEmbeddedIds) for (const effect of item.effects ?? []) effect._id = `effect${++serial}`;
+        return {...item, id: keepId && item._id ? item._id : `item${++serial}`};
+      });
+      this.items.push(...created);
+      return created;
+    },
+    async updateEmbeddedDocuments(_type, rows) {
+      for (const row of rows) Object.assign(this.items.find(i => i.id === row._id), structuredClone(row));
+    },
     async levelUp() { await this.update({"system.level": this.system.level + 1, "system.strength": this.system.strength + 1}); }
   };
   actor.items.forEach((i, n) => i.id = `old${n}`); actors.set(id, actor); party.memberIds = [id]; return actor;
@@ -128,9 +142,43 @@ await check("manifestation above party level leaves actor and card untouched", a
 await check("evolution regression keeps prior level and banked EXP", async () => {
   const actor = fakePC(demon("PC", "fairy", 12, [item("Keep")]));
   actor.system.evolvePath = {demonName: "Evolved", level: 6, partyLevel: 8};
+  const previousPartyWrites = writes;
   await transform.evolveDemon({actor, inheritNames: ["Keep"]});
+  assert.equal(writes, previousPartyWrites);
   assert.equal(actor.system.level, 12); assert.equal(actor.system.strength, 7);
   assert.equal(actor.system.exp, 999); assert.deepEqual(actor.items.map(i => i.name), ["Native", "Keep"]);
+});
+await check("an old evolution preview cannot overwrite a newly manifested form", async () => {
+  reset();
+  const actor = fakePC(demon("Original", "fairy", 12, [item("Old skill")]));
+  actor.system.evolvePath = { demonName: "Evolved", level: 6, partyLevel: 8 };
+  party.cards = [card("new", demon("New form", "fairy", 12, [item("New skill")]))];
+  const apps = foundry.applications, escape = foundry.utils.escapeHTML, format = game.i18n.format;
+  let dialogOpened, confirm;
+  const preview = new Promise(resolve => { dialogOpened = resolve; });
+  foundry.applications = { api: { DialogV2: { prompt: () => new Promise(resolve => {
+    confirm = resolve;
+    dialogOpened();
+  }) } } };
+  foundry.utils.escapeHTML = String;
+  game.i18n.format = key => key;
+  try {
+    const evolution = transform.evolveDemon({ actor });
+    await preview;
+    await transform.manifestDemon({ actor, cardId: "new", inheritNames: [] });
+    const limits = { power: true, change: false, completed: [12] };
+    eventLedger[actor.uuid] = structuredClone(limits);
+    confirm({ names: ["Old skill"], hasWings: false });
+    await assert.rejects(evolution, /Stale/);
+    assert.equal(actor.system.species, "New form");
+    assert.deepEqual(actor.items.map(i => i.name), ["New skill"]);
+    assert.deepEqual(eventLedger[actor.uuid], limits);
+    assert.equal(party.cards.length, 0);
+  } finally {
+    foundry.applications = apps;
+    foundry.utils.escapeHTML = escape;
+    game.i18n.format = format;
+  }
 });
 await check("failed actor form update restores prior skills and leaves card unconsumed", async () => {
   const actor = fakePC(demon("PC", "fairy", 12, [item("Original")]));
@@ -143,6 +191,24 @@ await check("failed actor form update restores prior skills and leaves card unco
   await assert.rejects(transform.manifestDemon({actor, cardId: "failed", inheritNames: []}), /synthetic write failure/);
   assert.equal(actor.system.level, 12); assert.equal(actor.system.species, "PC");
   assert.deepEqual(actor.items.map(i => i.name), ["Original"]); assert.equal(party.cards.length, 1);
+});
+await check("failed form preserves the identities of gear, skills and nested effects", async () => {
+  const skill = {...item("Original"), effects:[{_id:"effectBefore"}], ownership:{default:0}};
+  const gear = {name:"Keepsake", type:"gear", system:{quantity:3}};
+  const actor = fakePC(demon("PC", "fairy", 12, [skill,gear]));
+  const retained = actor.items.find(i=>i.type==="gear");
+  const initial = actor.toObject().items;
+  const write = actor.update;
+  let once = true;
+  actor.update = async function (changes) {
+    if (changes.type && once) { once = false; throw Error("form write fails"); }
+    return write.call(this, changes);
+  };
+  party.cards = [card("failed",demon("Form","fairy",10))];
+  await assert.rejects(transform.manifestDemon({actor,cardId:"failed",inheritNames:[]}), /form write fails/);
+  assert.equal(actor.items.find(i=>i.type==="gear"), retained);
+  const byId = (a,b)=>a._id.localeCompare(b._id);
+  assert.deepEqual(actor.toObject().items.sort(byId),initial.sort(byId));
 });
 await check("Mitama cannot be a sacrifice even at Full", async () => {
   reset(); phase = 8; party.cards.push(card("m", demon("Saki Mitama", "mitama", 35)));
@@ -203,6 +269,51 @@ await check("PC sacrifice Fate permission cannot hide a concurrent unrelated edi
   assert.equal(actor.system.species,"Alpha");assert.equal(actor.system.fatePoints.value,2);
   assert.equal(actor.system.macca,1001);assert.equal(party.cards.length,2);
 });
+await check("stale queued fusion preserves the Actor and limits committed while waiting", async () => {
+  reset();
+  const pc = fakePC(demon("Alpha", "fairy", 2, [item("Original")]));
+  const laterLimits = {power: true, change: true, completed: [2]};
+  eventLedger = { [pc.uuid]: {power: false, change: false} };
+  const {changeParty} = await import("../module/helpers/party.mjs");
+  let resume;
+  const block = new Promise(resolve => { resume = resolve; });
+  const earlier = changeParty(async () => {
+    await block;
+    await pc.update({"system.macca": 876});
+    eventLedger[pc.uuid] = structuredClone(laterLimits);
+  });
+  const waiting = transform.fusePartyDemons({pcId: pc.id, cardIds: ["b"], inheritNames: []});
+  await new Promise(resolve => setImmediate(resolve));
+  resume();
+  await earlier;
+  await assert.rejects(waiting, /Stale/);
+  assert.equal(pc.system.macca, 876);
+  assert.deepEqual(eventLedger[pc.uuid], laterLimits);
+  assert.equal(pc.system.species, "Alpha");
+  assert.equal(party.cards.length, 2);
+});
+for (const interveningChange of ["form","membership"]) {
+  await check(`queued manifestation rechecks ${interveningChange} before consuming a card`, async () => {
+    reset();
+    const pc = fakePC(demon("Alpha","fairy",12,[item("Old inheritance choice")]));
+    const ally = fakePC(demon("Other","fairy",12), "other");
+    party.memberIds = [pc.id, ally.id];
+    const snapshot = structuredClone(party.cards);
+    const {changeParty} = await import("../module/helpers/party.mjs");
+    const first = changeParty(async state => {
+      if (interveningChange === "form") {
+        await pc.update({"system.species":"Different form"});
+        pc.items.length = 0;
+      } else state.memberIds = [ally.id];
+    });
+    const next = transform.manifestDemon({actor:pc,cardId:"b",inheritNames:["Old inheritance choice"]});
+    await first;
+    await assert.rejects(next, /Stale/);
+    assert.deepEqual(party.cards, snapshot);
+    if (interveningChange === "membership") assert.deepEqual(party.memberIds, [ally.id]);
+    else assert.equal(pc.system.species, "Different form");
+  });
+}
 await check("manifestation does not refill spent session Fate", async () => {
   const actor=fakePC({...demon("PC","",15),type:"human"});actor.system.fatePoints={value:2};
   party.cards=[card("manifest",{...demon("Form","fairy",10),system:{...demon("Form","fairy",10).system,fatePoints:{value:6}}})];
@@ -234,6 +345,47 @@ await check('ledger restoration failure preserves the original transaction error
   const set=game.settings.set,log=console.error;let ledgerWrites=0,warnings=0;globalThis.ui={notifications:{error:()=>warnings++}};console.error=()=>{};
   game.settings.set=async(s,k,v)=>{if(k==='partyState')throw Error('original party error');if(k==='levelEventLedger'&&++ledgerWrites>1)throw Error('rollback ledger error');return set(s,k,v);};
   try{await assert.rejects(transform.manifestDemon({actor:a,cardId:'b',inheritNames:[]}),/original party error/);assert.equal(a.system.species,'PC');assert.equal(warnings,1);}finally{game.settings.set=set;console.error=log;}
+});
+await check("fusion dialog refuses an Actor changed during inheritance preview", async () => {
+  reset();
+  const pc = fakePC(demon("Alpha", "fairy", 2));
+  const {showFusionDialog} = await import("../module/helpers/transformation-ui.mjs");
+  const warnings = [];
+  const originalUI = globalThis.ui;
+  foundry.utils.escapeHTML = String;
+  foundry.applications.api.DialogV2.prompt = async ({window, content}) => {
+    if (window.title === "SMT.Fusion.Title") return ["pc:pc", "card:b"];
+    assert.match(content, /Aeros/);
+    await pc.update({"system.macca": 777});
+    return {names: [], hasWings: false};
+  };
+  globalThis.ui = {notifications: {warn: msg => warnings.push(msg), info() {}}};
+  try {
+    assert.equal(await showFusionDialog(), null);
+    assert.deepEqual(warnings, ["SMT.Transform.Stale"]);
+    assert.equal(pc.system.species, "Alpha");
+    assert.equal(pc.system.macca, 777);
+    assert.deepEqual(party.cards.map(c => c.id), ["a", "b"]);
+  } finally {
+    globalThis.ui = originalUI;
+    delete foundry.applications.api.DialogV2.prompt;
+    delete foundry.utils.escapeHTML;
+  }
+});
+await check("inheritance preview reports the sacrifice result level without changing its base stats", async () => {
+  const {chooseInheritance} = await import("../module/helpers/transformation-ui.mjs");
+  foundry.utils.escapeHTML = String;
+  let preview = "";
+  foundry.applications.api.DialogV2.prompt = async ({content}) => { preview = content; return null; };
+  try {
+    const payload = demon("Aeros", "element", 11);
+    await chooseInheritance({payload, initial: [], candidates: [], allowed: 0, recipe: {kind: "element", level: 18}});
+    assert.match(preview, /SMT\.Level 18</);
+    assert.equal(payload.system.level, 11);
+  } finally {
+    delete foundry.applications.api.DialogV2.prompt;
+    delete foundry.utils.escapeHTML;
+  }
 });
 await check('Mitama fusion keeps the same demon per-form event limits',async()=>{
   const a=fakePC(demon('Alpha','fairy',12));eventLedger={[a.uuid]:{power:true,change:true}};party.cards=[card('m',demon('Saki Mitama','mitama',35))];

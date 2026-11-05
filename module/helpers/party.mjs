@@ -8,16 +8,39 @@ export function partyState() {
     himorogi: clone(raw.himorogi ?? []), session: raw.session ?? 0, magatsuhiPaid: [...(raw.magatsuhiPaid ?? [])] };
 }
 let pending = Promise.resolve();
-export async function changeParty(fn) {
+
+async function savePartyState(state) {
+  try {
+    await game.settings.set("smt-rpg", PARTY_SETTING, state);
+  } catch (error) {
+    // The world setting is JSON. If Foundry already published this exact
+    // write, rolling back the Actor would separate it from its spent cards.
+    if (JSON.stringify(partyState()) !== JSON.stringify(state)) throw error;
+  }
+}
+
+// Evolution changes an Actor without spending a card. It shares this queue
+// with fusion so a failed transformation can restore the form it started from.
+export async function withPartyTransaction(operation, { onError } = {}) {
   if (!game.user.isGM) throw new Error("SMT.Warnings.NoPermission");
   const job = pending.then(async () => {
-    const state = partyState();
-    const result = await fn(state);
-    await game.settings.set("smt-rpg", PARTY_SETTING, state);
-    return result;
+    try {
+      return await operation(partyState());
+    } catch (error) {
+      // Actor and ledger repairs must finish before the next party operation.
+      await onError?.(error);
+      throw error;
+    }
   });
   pending = job.catch(() => {});
   return job;
+}
+export function changeParty(fn, options = {}) {
+  return withPartyTransaction(async state => {
+    const result = await fn(state);
+    await savePartyState(state);
+    return result;
+  }, options);
 }
 export const speciesKey = actor => String(actor?.system?.species || actor?.getFlag?.("smt-rpg", "species")
   || actor?.getFlag?.("smt-rpg", "sourceStatblock")?.name || actor?.flags?.["smt-rpg"]?.sourceStatblock?.name

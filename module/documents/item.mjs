@@ -858,9 +858,9 @@ export default class SMTItem extends Item {
     if (sys.specialEffect === "escape" && game.combat?.combatants.some(c => c.actor?.system?.isBoss)) {
       ui.notifications.warn(game.i18n.localize("SMT.ItemEffect.BossImmune")); return;
     }
-    if (continuation ? !actor.canAct() : !await actor.spendAction({ label: this.name, dryRun: true })) return;
-    if (predivisionFate) await actor.update({ "system.fatePoints.value": actor.system.fatePoints.value - predivisionFate * CONFIG.SMT.fate.cost });
-    if (!continuation && !await actor.spendAction({ label: this.name })) return;
+    if (continuation) {
+      if (!actor.canAct()) return;
+    } else if (!await actor.spendAction({ label: this.name, fateCost: predivisionFate * CONFIG.SMT.fate.cost })) return;
 
     if (!sys.reusable) {
       await this.update({ "system.quantity": sys.quantity - 1 });

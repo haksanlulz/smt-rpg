@@ -4,7 +4,7 @@ import { loadDemonStats, demonStatsFor, allDemonStats, buildDemonSystem, buildDe
 import { fusionKey, demonSpecies, elementKey, mitamaResultFor, specialFusionResult, specialInheritanceAllowed,
   computeFusionLevel, crossClanFusion, elementClanFor, rankShiftFusion, resultDemonFor, rankShiftResult,
   inheritedSkillCount, selectInheritedSkills } from "./fusion.mjs";
-import { partyState, activePartyActors, activePartyLevel, changeParty, cardSnapshot, speciesKey } from "./party.mjs";
+import { partyState, activePartyActors, activePartyLevel, changeParty, withPartyTransaction, cardSnapshot, speciesKey } from "./party.mjs";
 import { statGrowthFor, expThresholdForLevel } from "./advancement.mjs";
 import { chooseValue } from "./character-creation.mjs";
 import { snapshotLevelEvents, restoreLevelEvents } from "./level-events.mjs";
@@ -187,30 +187,49 @@ export async function fusePartyDemons(options) {
     { count: allowed, mitama: recipe.kind === "mitama", hasWings })];
   if (recipe.level > payload.system.level) payload.system = await increaseDemonStats(payload.system, recipe.level, { ...options, sacrifice: true, fateActor });
   if (pc) prepared.pcFingerprint = JSON.stringify(expectedPC);
-  const before = pc?.toObject(), eventBefore = pc ? snapshotLevelEvents(pc) : null;
-  try {
-    return await changeParty(async state => {
-      const fresh = resolveFusionIngredients(options, state);
-      if (fresh.cards.some((card, i) => JSON.stringify(card) !== prepared.fingerprints[i])
-          || (pc && JSON.stringify(pc.toObject()) !== prepared.pcFingerprint)) fail("SMT.Transform.Stale");
-      const currentRecipe = fusionRecipe(fresh.demons, { cursed: cursedParty(), full: game.settings.get("smt-rpg", "kagutsuchiPhase") === 8 });
-      if (currentRecipe.name !== recipe.name || currentRecipe.level !== recipe.level) fail("SMT.Transform.Stale");
-      if (pc) await replaceDemonForm(pc, payload, { resetLevelEvents: recipe.kind !== "mitama" });
-      state.cards = state.cards.filter(card => !cards.some(used => used.id === card.id));
-      if (!pc) {
-        const card = { id: foundry.utils.randomID(), name: payload.name, species: speciesKey(payload), actorData: cardSnapshot(payload), ownerId: "" };
-        state.cards.push(card); return card;
-      }
-      return pc;
-    });
-  } catch (error) { if (pc && before) await restoreFormTransaction(pc, before, eventBefore, error); throw error; }
+  let before, eventBefore;
+  return changeParty(async state => {
+    const fresh = resolveFusionIngredients(options, state);
+    if (fresh.cards.some((card, i) => JSON.stringify(card) !== prepared.fingerprints[i])
+        || (pc && JSON.stringify(pc.toObject()) !== prepared.pcFingerprint)) fail("SMT.Transform.Stale");
+    const currentRecipe = fusionRecipe(fresh.demons, { cursed: cursedParty(), full: game.settings.get("smt-rpg", "kagutsuchiPhase") === 8 });
+    if (currentRecipe.name !== recipe.name || currentRecipe.level !== recipe.level) fail("SMT.Transform.Stale");
+    if (pc) {
+      // Start rollback coverage only when this request owns the write.
+      before = pc.toObject();
+      eventBefore = snapshotLevelEvents(pc);
+      await replaceDemonForm(pc, payload, { resetLevelEvents: recipe.kind !== "mitama" });
+    }
+    state.cards = state.cards.filter(card => !cards.some(used => used.id === card.id));
+    if (!pc) {
+      const card = { id: foundry.utils.randomID(), name: payload.name, species: speciesKey(payload), actorData: cardSnapshot(payload), ownerId: "" };
+      state.cards.push(card); return card;
+    }
+    return pc;
+  }, { onError: async error => { if (before) await restoreFormTransaction(pc, before, eventBefore, error); } });
 }
 
 async function restoreActor(actor, before) {
-  await actor.deleteEmbeddedDocuments("Item", [...actor.items].map(item => item.id));
   const { items, effects, _id, ...data } = before;
+  const saved = new Map(items.map(item => [item._id, item]));
+  const current = new Map(actor.toObject().items.map(item => [item._id, item]));
+  const added = [...current.keys()].filter(id => !saved.has(id));
+  if (added.length) await actor.deleteEmbeddedDocuments("Item", added);
   await actor.update(data, { recursive: false });
-  await actor.createEmbeddedDocuments("Item", items);
+  const missing = items.filter(item => !current.has(item._id));
+  const changed = items.filter(item => current.has(item._id)
+    && JSON.stringify(current.get(item._id)) !== JSON.stringify(item));
+  if (missing.length) {
+    const restored = await actor.createEmbeddedDocuments("Item", missing, { keepId: true, keepEmbeddedIds: true });
+    // Foundry may add creator ownership on creation, including for owned Items.
+    for (const doc of restored) {
+      const original = saved.get(doc.id);
+      if (original.ownership && JSON.stringify(doc.ownership) !== JSON.stringify(original.ownership)) {
+        changed.push({ _id: doc.id, ownership: original.ownership });
+      }
+    }
+  }
+  if (changed.length) await actor.updateEmbeddedDocuments("Item", changed, { recursive: false });
 }
 
 // The per-form limits live in a GM-owned world setting, outside the Actor's
@@ -264,6 +283,7 @@ export async function manifestDemon({ actor, cardId, inheritNames, hasWings = fa
   if (!actor || !["human", "demon"].includes(actor.type) || !activePartyActors().some(pc => pc.id === actor.id)) fail("SMT.Transform.InvalidPC");
   const card = partyState().cards.find(row => row.id === cardId) ?? fail("SMT.Party.CardMissing");
   if (card.actorData.system.level > activePartyLevel()) fail("SMT.Transform.PartyLevel");
+  const previewActor = JSON.stringify(actor.toObject());
   const payload = clone(card.actorData), initial = skills(payload), candidates = skills(actor);
   const allowed = Math.floor(payload.system.level / CONFIG.SMT.fusion.manifestInheritanceDivisor) + 1;
   let selected = inheritNames;
@@ -275,16 +295,18 @@ export async function manifestDemon({ actor, cardId, inheritNames, hasWings = fa
   }
   payload.items = [...initial, ...validateInheritance(Array.isArray(selected) ? selected : selected.names,
     candidates, payload.system, initial, { count: allowed, hasWings })];
-  const before = actor.toObject(), eventBefore = snapshotLevelEvents(actor);
-  try {
-    return await changeParty(async state => {
-      const current = state.cards.find(row => row.id === cardId);
-      if (JSON.stringify(current) !== JSON.stringify(card) || payload.system.level > activePartyLevel()) fail("SMT.Transform.Stale");
-      await replaceDemonForm(actor, payload);
-      state.cards = state.cards.filter(row => row.id !== cardId);
-      return actor;
-    });
-  } catch (error) { await restoreFormTransaction(actor, before, eventBefore, error); throw error; }
+  let before, eventBefore;
+  return changeParty(async state => {
+    const current = state.cards.find(row => row.id === cardId);
+    if (JSON.stringify(current) !== JSON.stringify(card) || !state.memberIds.includes(actor.id)
+        || game.actors.get(actor.id) !== actor || JSON.stringify(actor.toObject()) !== previewActor
+        || payload.system.level > activePartyLevel()) fail("SMT.Transform.Stale");
+    before = actor.toObject();
+    eventBefore = snapshotLevelEvents(actor);
+    await replaceDemonForm(actor, payload);
+    state.cards = state.cards.filter(row => row.id !== cardId);
+    return actor;
+  }, { onError: async error => { if (before) await restoreFormTransaction(actor, before, eventBefore, error); } });
 }
 
 export function evolutionAvailable(actor, { starterException = false } = {}) {
@@ -299,6 +321,7 @@ export function evolutionAvailable(actor, { starterException = false } = {}) {
 export async function evolveDemon({ actor, inheritNames, hasWings = false, starterException = false, ...growthOptions }) {
   requireGM(); await loadDemonStats();
   if (!activePartyActors().some(pc => pc.id === actor?.id) || !evolutionAvailable(actor, { starterException })) fail("SMT.Transform.CannotEvolve");
+  const previewActor = JSON.stringify(actor.toObject());
   const stats = sourceFor(actor.system.evolvePath.demonName) ?? fail("SMT.Transform.ImportRequired");
   const payload = printedPayload(stats), initial = skills(payload), candidates = skills(actor), allowed = CONFIG.SMT.fusion.evolutionInherited;
   let selected = inheritNames;
@@ -310,8 +333,13 @@ export async function evolveDemon({ actor, inheritNames, hasWings = false, start
   }
   payload.items = [...initial, ...validateInheritance(Array.isArray(selected) ? selected : selected.names,
     candidates, payload.system, initial, { count: allowed, hasWings })];
-  const oldLevel = actor.system.level, before = actor.toObject(), eventBefore = snapshotLevelEvents(actor);
-  try {
+  let before, eventBefore;
+  return withPartyTransaction(async () => {
+    if (!activePartyActors().includes(actor) || JSON.stringify(actor.toObject()) !== previewActor
+        || !evolutionAvailable(actor, { starterException })) fail("SMT.Transform.Stale");
+    before = actor.toObject();
+    eventBefore = snapshotLevelEvents(actor);
+    const oldLevel = actor.system.level;
     await replaceDemonForm(actor, payload);
     // Regression advances normally, including player choices and class/extra
     // skills. Sacrificial growth deliberately follows a separate path above.
@@ -323,5 +351,5 @@ export async function evolveDemon({ actor, inheritNames, hasWings = false, start
     }
     if (actor.system.level === oldLevel) await actor.update({ "system.exp": before.system.exp });
     return actor;
-  } catch (error) { await restoreFormTransaction(actor, before, eventBefore, error); throw error; }
+  }, { onError: async error => { if (before) await restoreFormTransaction(actor, before, eventBefore, error); } });
 }

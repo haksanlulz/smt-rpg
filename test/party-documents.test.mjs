@@ -39,4 +39,35 @@ game.packs.set("world.smt-demons", { getIndex: async () => [{ _id: "boss", name:
   getDocument: async id => id === "boss" ? boss : ordinary });
 const starter = await p.addDemonCard(renamed);
 eq(starter.actorData.system.strength, 2);
+
+// A fusion can finish writing its ingredient cards before its caller sees an
+// error. Only the persisted party state tells the caller whether to roll back.
+const saveParty = game.settings.set;
+const rejectedWrite = new Error("party write rejected");
+game.settings.set = async () => { throw rejectedWrite; };
+await assert.rejects(p.consumeDemonCards([starter.id]), error => error === rejectedWrite);
+eq(p.partyState().cards.some(card => card.id === starter.id), true);
+game.settings.set = async (...args) => {
+  await saveParty(...args);
+  throw new Error("party write acknowledgement lost");
+};
+const consumed = await p.consumeDemonCards([starter.id]);
+eq(consumed.map(card => card.id), [starter.id]);
+eq(p.partyState().cards.some(card => card.id === starter.id), false);
+game.settings.set = saveParty;
+await assert.rejects(p.consumeDemonCards([starter.id]), /CardMissing/);
+passed++;
+
+// The next fusion must not see the first fusion's partly restored actor.
+const order = [];
+const first = p.changeParty(() => { throw rejectedWrite; }, {
+  onError: async () => {
+    await new Promise(resolve => setImmediate(resolve));
+    order.push("actor restored");
+  }
+});
+const second = p.changeParty(() => order.push("next operation"));
+await assert.rejects(first, error => error === rejectedWrite);
+await second;
+eq(order, ["actor restored", "next operation"]);
 console.log(`${passed} passed, 0 failed`);
