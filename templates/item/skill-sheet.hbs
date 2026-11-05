@@ -21,38 +21,28 @@
       <label>{{localize "SMT.Talk.Modifier"}}</label>
       <input type="number" name="system.talk.modifier" value="{{system.talk.modifier}}" />
     </div>
+    {{#each talkConditionGroups as |group|}}
     <table>
-      <caption>{{localize "SMT.Talk.ImpressType"}}</caption>
+      <caption>{{localize group.label}}</caption>
       <thead>
         <tr>
           <th>{{localize "SMT.Talk.Speaker"}}</th>
           <th>{{localize "SMT.Talk.Subject"}}</th>
+          <th></th>
         </tr>
       </thead>
       <tbody>
-        {{#each system.talk.impress}}
-        <tr><td>{{speaker}}</td><td>{{subject}}</td></tr>
-        {{else}}
-        <tr><td colspan="2">{{localize "SMT.None"}}</td></tr>
-        {{/each}}
-      </tbody>
-    </table>
-    <table>
-      <caption>{{localize "SMT.Talk.OffendType"}}</caption>
-      <thead>
+        {{#each group.rows as |row index|}}
         <tr>
-          <th>{{localize "SMT.Talk.Speaker"}}</th>
-          <th>{{localize "SMT.Talk.Subject"}}</th>
+          <td><input type="text" name="system.talk.{{group.key}}.{{index}}.speaker" value="{{row.speaker}}" aria-label="{{localize 'SMT.Talk.Speaker'}}"></td>
+          <td><input type="text" name="system.talk.{{group.key}}.{{index}}.subject" value="{{row.subject}}" aria-label="{{localize 'SMT.Talk.Subject'}}"></td>
+          <td><button type="button" data-action="editTalkConditions" data-group="{{group.key}}" data-index="{{index}}" aria-label="{{localize 'SMT.Talk.RemoveCondition'}}"><i class="fa-solid fa-trash" inert></i></button></td>
         </tr>
-      </thead>
-      <tbody>
-        {{#each system.talk.offend}}
-        <tr><td>{{speaker}}</td><td>{{subject}}</td></tr>
-        {{else}}
-        <tr><td colspan="2">{{localize "SMT.None"}}</td></tr>
         {{/each}}
       </tbody>
     </table>
+    <button type="button" data-action="editTalkConditions" data-group="{{group.key}}">{{localize "SMT.Talk.AddCondition"}}</button>
+    {{/each}}
     {{/if}}
 
     <div class="form-row">

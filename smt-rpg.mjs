@@ -635,6 +635,19 @@ Hooks.on("renderCombatTracker", (app, html, data) => {
 
   row.appendChild(button);
 
+  const bonus = document.createElement("button");
+  bonus.type = "button";
+  bonus.dataset.smtAction = "bonus-drop";
+  bonus.className = "combat-control";
+  bonus.dataset.tooltip = game.i18n.localize("SMT.Rewards.BonusHint");
+  bonus.textContent = game.i18n.localize("SMT.Rewards.Bonus");
+  bonus.addEventListener("click", async event => {
+    event.preventDefault();
+    const { grantCombatBonus } = await import("./module/helpers/bonus-drop.mjs");
+    await grantCombatBonus(app.viewed ?? game.combat);
+  });
+  row.appendChild(bonus);
+
   // Encounter check (p.70). Same row, same private-attribute trick, same reasoning about
   // staying live: p.70 gives the GM the say on whether a check happens at all, so this
   // is a button they press rather than a hook that fires itself.

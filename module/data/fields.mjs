@@ -7,6 +7,14 @@ export const ELEMENTS = ["phys", "fire", "ice", "elec", "force", "mind", "nerve"
 export const AILMENT_ELEMENTS = ["mind", "nerve", "ruin", "dark"];
 export const STATS = ["strength", "magic", "vitality", "agility", "luck"];
 
+export function makeClassSkillSchema() {
+  const { NumberField } = foundry.data.fields;
+  return new SchemaField({
+    name: new StringField({ initial: "" }),
+    level: new NumberField({ integer: true, min: 1, initial: 1 })
+  });
+}
+
 export function makeAffinitySchema(choices = AFFINITY_CHOICES) {
   return new SchemaField(
     Object.fromEntries(ELEMENTS.map(el => [el, new StringField({ initial: "normal", choices })]))

@@ -9,14 +9,7 @@
 // Everything else resolved to "none": the skill sat on the sheet, named itself
 // correctly, and did nothing.
 //
-// As of 2026-08-15: 26 named entries plus the 40 generated Affinity Changers. The
-// reaction passives landed 2026-07-28; Drain Attack, Attack All, Item Pro and Luck
-// Smiles landed today. FOUR remain unwired and the reason differs per passive —
-// Mind's Eye and Lucky Find are downstream of lane 4 (there is no ambush check and no
-// Item Acquisition table), while Good Instincts and Once A Snake have no mechanical
-// surface at all. GAUNTLET.md §5 carries the table; each is asserted null below,
-// because the spec's second clause is that a gap must resolve to NOTHING rather than
-// to an adjacent entry.
+// Lucky Find replaces the post-combat percentile roll with a Luck check (p.69).
 
 import { SMT } from "../module/config.mjs";
 
@@ -60,24 +53,21 @@ const keyed = key => ({ name: "(renamed by a player)", system: { passiveEffect: 
     "Counter", "Retaliate", "Avenge",
     // Wired 2026-08-15. These four were the mechanically-implementable half of the
     // eight this suite used to pin as gaps.
-    "Drain Attack", "Attack All", "Item Pro", "Luck Smiles"
+    "Drain Attack", "Attack All", "Item Pro", "Luck Smiles", "Lucky Find"
   ];
   for (const name of printed) {
     ok(resolvePassiveEffect(named(name), R), `"${name}" resolves to a registry entry`);
   }
-  eq(printed.length, 26, "twenty-six printed passives are wired");
+  eq(printed.length, 27, "all listed printed passives resolve");
 
   // Case and padding are how a corpus row actually arrives.
   ok(resolvePassiveEffect({ name: "  fire boost ", system: {} }, R), "name matching ignores case and padding");
 
-  // The four that remain unwired, and the spec's second clause is why they are asserted
-  // rather than merely absent: an unimplemented passive must resolve to NOTHING, never
-  // to an adjacent entry. Two are blocked on lane 4 (no ambush check, no Item
-  // Acquisition table) and two have no mechanical surface to bonus at all.
+  // Check the named effect rather than a similarly named passive.
   eq(resolvePassiveEffect(named("Mind's Eye"), R)?.entry.value, 20,
     "Mind's Eye supplies the awareness-vs-ambush bonus (p.110)");
-  eq(resolvePassiveEffect(named("Lucky Find"), R), null,
-    "Lucky Find is honestly unresolved — the Item Acquisition table is not imported (lane 4)");
+  eq(resolvePassiveEffect(named("Lucky Find"), R)?.entry.kind, "bonusDrop",
+    "Lucky Find replaces the GM bonus-drop roll with the living holder's Luck check (p.69)");
   eq(resolvePassiveEffect(named("Good Instincts"), R)?.entry.value, 10,
     "Good Instincts supplies the notice-check bonus (p.110)");
   eq(resolvePassiveEffect(named("Once A Snake"), R), null,

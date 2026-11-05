@@ -227,7 +227,7 @@ function _actorRewardUpdate(actor, exp, maccaShare) {
 
 // Read all imported definitions before the first reward write. A pack I/O error
 // must not leave paid currency with an unpaid ledger, or a blank healing item.
-async function _resolveLootPayloads(names) {
+export async function resolveLootPayloads(names, { requireRock = false } = {}) {
   const key = name => String(name ?? "").trim().replace(/\s+/g, " ").toLowerCase();
   const rank = pack => pack.collection === "world.smt-gear" ? 0 : pack.collection === "world.smt-magatama" ? 1 : 2;
   const packs = [...(game.packs?.values() ?? [])].filter(p => p.documentName === "Item" && p.visible !== false)
@@ -237,22 +237,34 @@ async function _resolveLootPayloads(names) {
     if (!definitions.has(name)) {
       const magatama = /^magatama\s*\(([^)]+)\)$/i.exec(name);
       const wanted = key(magatama?.[1] ?? name);
-      let payload = null;
+      const matches = row => key(row.name) === wanted
+        && (requireRock ? row.type === "consumable" && row.system?.consumableType === "rock"
+          : magatama ? row.type === "magatama" : ["consumable", "gear", "magatama"].includes(row.type));
+      let source;
       for (const pack of packs) {
-        if (!indexes.has(pack.collection)) indexes.set(pack.collection, await pack.getIndex({ fields: ["type"] }));
-        const row = [...indexes.get(pack.collection).values()].find(r => key(r.name) === wanted
-          && (magatama ? r.type === "magatama" : ["consumable", "gear", "magatama"].includes(r.type)));
+        if (!indexes.has(pack.collection)) indexes.set(pack.collection, await pack.getIndex({ fields: requireRock ? ["type", "system.consumableType"] : ["type"] }));
+        const row = [...indexes.get(pack.collection).values()].find(matches);
         if (!row) continue;
-        const source = (await pack.getDocument(row._id))?.toObject();
-        if (!source || source.type !== row.type || key(source.name) !== wanted) throw new Error(`Invalid loot document ${pack.collection}.${row._id}`);
+        source = (await pack.getDocument(row._id))?.toObject();
+        if (!source || source.type !== row.type || !matches(source)) throw new Error(`Invalid loot document ${pack.collection}.${row._id}`);
+        break;
+      }
+      let payload;
+      if (!source) {
+        const item = [...(game.items?.values() ?? [])].find(matches);
+        source = item?.toObject();
+        // A normal drop is one item, regardless of the world template's stock.
+        if (source?.system?.quantity !== undefined) source.system.quantity = 1;
+      }
+      if (source) {
         payload = { name: source.name, type: source.type, system: source.system, flags: source.flags ?? {} };
         if (source.img) payload.img = source.img;
         if (source.effects) payload.effects = source.effects.map(({ _id, _stats, ...effect }) => effect);
         payload = structuredClone(payload);
         if (payload.type === "gear") payload.system.equipped = false;
         if (payload.type === "magatama") payload.system.ingested = false;
-        break;
       }
+      if (requireRock && !payload) continue;
       // Gems and hand-authored treasures need no executable mechanic. The raw
       // name stays usable even in a world with no supplied PDF or matching pack.
       payload ??= { name, type: "consumable", flags: {} };
@@ -268,6 +280,39 @@ const receipts = (actor, key) => {
   const value = actor.getFlag?.(FLAG_SCOPE, key);
   return Array.isArray(value) ? value : [];
 };
+
+// The same Item receipt protects a normal or bonus drop through a failed save,
+// including an item used or sold before its payout was retried.
+export async function deliverRewardLoot(actor, paymentId, loot) {
+  const prior = receipts(actor, LOOT_KEY), received = new Set(prior);
+  const collectReceipts = () => {
+    for (const [receipt, retired] of Object.entries(actor.getFlag?.(FLAG_SCOPE, "rewardLootRetired") ?? {})) {
+      if (retired && receipt.startsWith(`${paymentId}:`)) received.add(receipt);
+    }
+    for (const item of actor.items?.values() ?? []) {
+      const receipt = item.getFlag?.(FLAG_SCOPE, "rewardLootReceipt") ?? item.flags?.[FLAG_SCOPE]?.rewardLootReceipt;
+      if (typeof receipt === "string" && receipt.startsWith(`${paymentId}:`)) received.add(receipt);
+    }
+  };
+  collectReceipts();
+  const missing = loot.map((source, index) => {
+    const receipt = `${paymentId}:${index}`;
+    if (received.has(receipt)) return null;
+    const data = structuredClone(source);
+    data.flags = { ...data.flags, [FLAG_SCOPE]: { ...data.flags?.[FLAG_SCOPE], rewardLootReceipt: receipt } };
+    return data;
+  }).filter(Boolean);
+  let creationError;
+  try {
+    if (missing.length) await actor.createEmbeddedDocuments("Item", missing);
+  } catch (error) { creationError = error; }
+  // Record partial successes too. Persisted holder receipts survive use or sale
+  // of the granted Item while a later ledger write is being recovered.
+  collectReceipts();
+  if (received.size !== prior.length) await actor.update({ [`flags.${FLAG_SCOPE}.${LOOT_KEY}`]: [...received] });
+  if (creationError) throw creationError;
+  if (loot.some((_source, index) => !received.has(`${paymentId}:${index}`))) throw new Error("Incomplete reward loot creation");
+}
 
 // Foundry cannot atomically update several Actors and a Combat. Keep a durable
 // plan, and put each balance receipt in the SAME update as its EXP/macca. A retry
@@ -291,34 +336,7 @@ async function _finishRewardPayout(combat, plan) {
   for (const [actor, update] of updates) await actor.update(update);
 
   for (const actor of actors.filter(actor => plan.holders.includes(actor.id))) {
-    const prior = receipts(actor, LOOT_KEY), received = new Set(prior);
-    const collectReceipts = () => {
-      for (const [receipt, retired] of Object.entries(actor.getFlag?.(FLAG_SCOPE, "rewardLootRetired") ?? {})) {
-        if (retired && receipt.startsWith(`${plan.id}:`)) received.add(receipt);
-      }
-      for (const item of actor.items?.values() ?? []) {
-        const receipt = item.getFlag?.(FLAG_SCOPE, "rewardLootReceipt") ?? item.flags?.[FLAG_SCOPE]?.rewardLootReceipt;
-        if (typeof receipt === "string" && receipt.startsWith(`${plan.id}:`)) received.add(receipt);
-      }
-    };
-    collectReceipts();
-    const missing = plan.loot.map((source, index) => {
-      const receipt = `${plan.id}:${index}`;
-      if (received.has(receipt)) return null;
-      const data = structuredClone(source);
-      data.flags = { ...data.flags, [FLAG_SCOPE]: { ...data.flags?.[FLAG_SCOPE], rewardLootReceipt: receipt } };
-      return data;
-    }).filter(Boolean);
-    let creationError;
-    try {
-      if (missing.length) await actor.createEmbeddedDocuments("Item", missing);
-    } catch (error) { creationError = error; }
-    // Record partial successes too. Persisted holder receipts survive use or sale
-    // of the granted Item while a later ledger write is being recovered.
-    collectReceipts();
-    if (received.size !== prior.length) await actor.update({ [`flags.${FLAG_SCOPE}.${LOOT_KEY}`]: [...received] });
-    if (creationError) throw creationError;
-    if (plan.loot.some((_source, index) => !received.has(`${plan.id}:${index}`))) throw new Error("Incomplete reward loot creation");
+    await deliverRewardLoot(actor, plan.id, plan.loot);
   }
   const { gatherMagatsuhi } = await import("./reason.mjs");
   await gatherMagatsuhi(combat, plan.foes);
@@ -390,7 +408,7 @@ export async function grantCombatRewards(combat, { notifyEmpty = false, resumeOn
     // Lowest-id recipient is the party stash for shared-mode loot.
     const sortedRecipients = [...recipients].sort((a, b) => a.id.localeCompare(b.id));
     const lootHolders = mode === "per-pc" ? sortedRecipients : sortedRecipients.slice(0, 1);
-    const lootPayloads = await _resolveLootPayloads(tally.items);
+    const lootPayloads = await resolveLootPayloads(tally.items);
     const card = {
       foes: tally.breakdown,
       recipients: recipients.map(r => r.name),
@@ -435,7 +453,9 @@ export async function grantCombatRewards(combat, { notifyEmpty = false, resumeOn
 // even when automatic rewards are disabled. Only auto mode harvests new foes.
 export async function finishCombatRewardsBeforeDelete(combat, { autoGrant = false } = {}) {
   while (_inFlight.has(combat.id)) await _inFlight.get(combat.id);
-  return grantCombatRewards(combat, { resumeOnly: !autoGrant });
+  await grantCombatRewards(combat, { resumeOnly: !autoGrant });
+  const { finishCombatBonus } = await import("./bonus-drop.mjs");
+  return finishCombatBonus(combat, { autoGrant });
 }
 
 // Post the reward summary card (p.46, p.48).

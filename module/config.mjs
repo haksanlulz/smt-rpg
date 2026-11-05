@@ -245,6 +245,7 @@ SMT.passiveEffects = {
   // powerDie, whose scope is physical/magical attacks — an item is neither, so folding
   // the two would have given Item Pro to every spell.
   itemPro: { label: "SMT.PassiveEffect.ItemPro", legacyNames: ["Item Pro"], kind: "itemPowerDie", value: "1d10" },
+  luckyFind: { label: "SMT.PassiveEffect.LuckyFind", legacyNames: ["Lucky Find"], kind: "bonusDrop" },
   // nullifyAttack: nullifies an attack's effects on the holder, once per scenario (p.96).
   // The budget is the ordinary use ledger (p.96), and p.110's "may be learned multiple
   // times" is already what useBudget's `copies` means.

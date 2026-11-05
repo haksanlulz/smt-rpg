@@ -28,6 +28,8 @@ Or install manually: put this folder at `Data/systems/smt-rpg/` (copy or symlink
 
 Initiative is `1d10x10 + agility`, grid is 2m, HP and MP are the token bars.
 
+To play without a PDF, choose **Later** at first launch. Create PCs and opponents in the Actors directory. Create reusable skills and loot in the Items directory, then enter their names on the character’s skill schedule or the opponent’s drop list. Level-up and payout copy those items with their mechanics.
+
 ## Dev notes
 
 No build step; the source is plain ES modules. Tests are described under Testing below. Set `CONFIG.SMT.debug = true` in the console for verbose combat logging.
@@ -42,7 +44,7 @@ Offline suite, plain node, no framework and nothing to install:
 node test/run-tests.mjs
 ```
 
-It discovers every `test/*.test.mjs`, runs each as a child process, and exits 1 if any suite fails or fewer than 27 suites are found. A single suite runs on its own, e.g. `node test/encounter.test.mjs`. Two probes sit outside the aggregate and run when the rungs themselves change: `node test/mutation-probe.mjs` plants one defect per contract rung in a scratch copy and requires red, and `node test/assertion-audit.mjs` counts matches for every source-grep assertion, since one matching 2+ places cannot tell which use it pins.
+It discovers every `test/*.test.mjs`, runs each as a child process, and exits 1 if any suite fails or fewer than 78 suites are found. A single suite runs on its own, e.g. `node test/encounter.test.mjs`. Two probes sit outside the aggregate and run when the rungs themselves change: `node test/mutation-probe.mjs` plants one defect per contract rung in a scratch copy and requires red, and `node test/assertion-audit.mjs` counts matches for every source-grep assertion, since one matching 2+ places cannot tell which use it pins.
 
 There is no live tier. Nothing under `test/` loads Foundry; anything that has to be seen in a running client is a manual rung in `SMOKE.md`, with the expected result written down before the click.
 
