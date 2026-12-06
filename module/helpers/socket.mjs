@@ -65,10 +65,13 @@ export const RELAY_ACTIONS = {
   negotiationFate: { messageId: "string", action: "string" },
   negotiationSupport: { messageId: "string", supporterTokenUuid: "string", skillId: "string" },
   fleeAttempt: { actorTokenUuid: "string" },
+  escapeSkill: { actorTokenUuid: "string", itemId: "string" },
   himorogiReaction: { actorTokenUuid: "string", itemId: "string" },
   buffCast: { casterTokenUuid: "string", targetTokenUuids: "string[]", key: "string" },
   buffClear: { casterTokenUuid: "string", targetTokenUuids: "string[]", key: "string" },
   provoke: { casterTokenUuid: "string", targetTokenUuids: "string[]" },
+  // action: "basic", "shoot" or one of the target's skill ids (p.64).
+  aid: { actorTokenUuid: "string", targetTokenUuid: "string", action: "string" },
   // No `round` key, and that is a decision rather than an omission. p.101's clock
   // starts when the barrier is CAST, so carrying the caster's round would be very
   // slightly more correct than re-reading it GM-side — but the payload allowlist is
@@ -178,6 +181,18 @@ export function registerRelay() {
   });
 }
 
+// The one client that runs actor-update automation. With a GM connected it is the
+// active GM, the same client the relay receiver elects, so two connected GMs never
+// both drain, save or clear; with none, the lowest-id active owner.
+export function isResponsibleClient(actor) {
+  const gm = game.users.activeGM;
+  if (gm) return gm.isSelf === true;
+  const owner = game.users
+    .filter(u => u.active && actor.testUserPermission(u, "OWNER"))
+    .sort((a, b) => a.id.localeCompare(b.id))[0];
+  return owner?.id === game.user.id;
+}
+
 // Route a UI action. GM → run now; player → hand it to the GM; nobody → refuse loudly.
 export async function runRelayed(action, data) {
   if (!validRelayPayload(action, data)) {
@@ -273,6 +288,12 @@ async function dispatchRelay(action, data) {
       const actor = getActorFromTokenUuid(data.supporterTokenUuid), item = actor?.items.get(data.skillId);
       if (item?.system.skillType === CONFIG.SMT.talk.supportType) return useTalkSupport(item, message);
       return null;
+    }
+    case "escapeSkill": {
+      const { escapeSkillEscape } = await import("./flee.mjs");
+      const { getActorFromTokenUuid } = await combat();
+      const actor = getActorFromTokenUuid(data.actorTokenUuid);
+      return escapeSkillEscape(actor, actor?.items.get(data.itemId));
     }
     case "fleeAttempt": {
       const { attemptFlee } = await import("./flee.mjs");
@@ -376,6 +397,14 @@ async function dispatchRelay(action, data) {
       }
       return null;
     }
+    case "aid": {
+      const { applyAid, aidActionName } = await import("./effects.mjs");
+      const { getActorFromTokenUuid } = await combat();
+      const aider = getActorFromTokenUuid(data.actorTokenUuid), target = getActorFromTokenUuid(data.targetTokenUuid);
+      const name = aidActionName(target, data.action);
+      if (!aider || !target || aider === target || !name) return null;
+      return applyAid(aider, target, name);
+    }
     case "provoke": {
       const { applyProvoke } = await import("./effects.mjs");
       const { getActorFromTokenUuid } = await combat();
@@ -385,7 +414,8 @@ async function dispatchRelay(action, data) {
         const foe = getActorFromTokenUuid(uuid);
         if (!foe) continue;
         const res = await applyProvoke(foe, { source: caster });
-        if (res) lines.push(game.i18n.format("SMT.EffectMsg.Provoked", {
+        if (res?.capped) lines.push(`${foundry.utils.escapeHTML(foe.name)}: ${game.i18n.localize("SMT.Buff.Capped")}`);
+        else if (res) lines.push(game.i18n.format("SMT.EffectMsg.Provoked", {
           name: foundry.utils.escapeHTML(foe.name), amount: res.amount
         }));
       }

@@ -16,7 +16,7 @@ import SMTActorSheet from "./module/sheets/actor-sheet.mjs";
 import SMTNPCSheet from "./module/sheets/npc-sheet.mjs";
 import SMTItemSheet from "./module/sheets/item-sheet.mjs";
 import SMTImporterApp from "./module/importer/app.mjs";
-import { registerRelay, runRelayed } from "./module/helpers/socket.mjs";
+import { registerRelay, runRelayed, isResponsibleClient } from "./module/helpers/socket.mjs";
 import {
   SETTING_ONBOARDED, ensureWorldPacks, needsOnboarding, showOnboarding, noticeEmptyPack
 } from "./module/helpers/onboarding.mjs";
@@ -372,11 +372,7 @@ Hooks.on("renderChatMessageHTML", (message, html) => {
 // Elect one responsible client so a hook that fires everywhere writes once: active GM if
 // any is connected, else the lowest-id connected owner.
 function _isResponsibleClient(actor) {
-  if (game.users.some(u => u.active && u.isGM)) return game.user.isGM;
-  const owner = game.users
-    .filter(u => u.active && actor.testUserPermission(u, "OWNER"))
-    .sort((a, b) => a.id.localeCompare(b.id))[0];
-  return owner?.id === game.user.id;
+  return isResponsibleClient(actor);
 }
 
 // Lowest-id active GM, for a world-wide write (e.g. reward payout) that must run on one client
@@ -453,11 +449,9 @@ Hooks.on("updateActor", async (actor, changed) => {
   if (!ailmentChanged && !deathChanged && !curseChanged) return;
   if (!_isResponsibleClient(actor)) return;
 
-  const { dropConcentrateOnAilment } = await import("./module/helpers/effects.mjs");
+  const { dropConcentrateOnAilment, setupLostOnUpdate } = await import("./module/helpers/effects.mjs");
 
-  if (ailmentChanged && changed.system.ailment !== "none") {
-    await dropConcentrateOnAilment(actor);
-  }
+  if (setupLostOnUpdate(changed)) await dropConcentrateOnAilment(actor);
 
   await _syncAilmentStatus(actor);
 });
@@ -540,7 +534,7 @@ Hooks.on("deleteCombat", async (combat) => {
   }
 
   const {
-    clearDefend, dropConcentrateOnAilment, applyCombatEndRecovery, clearBarriers
+    clearDefend, clearDefenseless, clearCombatEndAilments, dropConcentrateOnAilment, applyCombatEndRecovery, clearBarriers
   } = await import("./module/helpers/effects.mjs");
   const finishedActors = new Map(combat.combatants.filter(c => c.actor).map(c => [c.actor.uuid, c.actor]));
   for (const uuid of combat.getFlag("smt-rpg", "departedActors") ?? []) {
@@ -561,6 +555,11 @@ Hooks.on("deleteCombat", async (combat) => {
     // not spend that charge. Only round-clocked barriers retire here by default.
     if (!game.settings.get("smt-rpg", "barriersPersistAfterCombat")) await clearBarriers(actor, { timedOnly: true });
     await clearDefend(actor);
+    // Defenseless ends at the ambushed character's first turn (p.71); a fight that ends
+    // before that turn must not leave it standing. Stone, Fly, Charm, Restrain, Freeze,
+    // Sleep, Panic and Shock end with the fight (p.66-67).
+    await clearDefenseless(actor);
+    await clearCombatEndAilments(actor);
     // Despite the name, this just clears the Concentrate effect — what we want here too.
     await dropConcentrateOnAilment(actor);
     // Life Aid / Mana Aid / Victory Cry (p.110), and the once-per-combat trackers.

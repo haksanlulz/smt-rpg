@@ -28,7 +28,11 @@ export async function startNewSession() {
   await changeParty(state => { state.session++; });
   for (const actor of activePartyActors()) {
     const max = actor.system.fatePoints.max ?? Math.floor(Number(actor.system.luckTotal ?? actor.system.luck ?? 0) / CONFIG.SMT.fate.maxLuckDivisor) + CONFIG.SMT.fate.maxBase;
-    await actor.update({ "system.fatePoints.value": max });
+    // HP and MP are "completely recovered at the end of a session" (p.66). The dead
+    // stay dead: Instant Kill ends only through resurrection (p.67).
+    const dead = actor.system.deathAilment || actor.system.hp.value <= 0;
+    await actor.update({ "system.fatePoints.value": max,
+      ...(dead ? {} : { "system.hp.value": actor.system.hp.max, "system.mp.value": actor.system.mp.max }) });
   }
 }
 export async function gatherMagatsuhi(combat, foes, himorogiId = "") {

@@ -7,6 +7,7 @@ import { evaluatePercentile } from "./checks.mjs";
 import { turnStartPlan, fumbledSaveResources } from "./ailments.mjs";
 import { barrierExpiry, barrierActive, barrierConsumed } from "./barriers.mjs";
 import { settleFateRoll } from "./fate.mjs";
+import { sameActor } from "./actions.mjs";
 
 const FLAG_SCOPE = "smt-rpg";
 const BUFF_KEY = "buff";
@@ -20,23 +21,31 @@ const DEFENSELESS_KEY = "defenseless";
 // turn automation and a manual Save can't re-roll the same turn.
 const _saveLocks = new Set();
 
+// The live save-lock keys, for inspection.
+export const saveLockKeys = () => [..._saveLocks];
+
 export function canModifyEffects(actor) {
   return game.user.isGM || actor.canUserModify(game.user, "update");
 }
 
 // Existing stacks across same-sign effects whose axes overlap def's; they share
 // one buffMaxStacks cap (p.96), so room is measured against the axis not the name.
+// The cap is per axis: the fullest of def's axes decides, so two Tarunda and two
+// Sukunda (different axes) still leave Debilitate room, while four Tarunda do not.
 function stacksOnSharedAxes(actor, def) {
-  const axes = new Set(def.axes);
-  let total = 0;
-  for (const effect of actor.effects) {
-    const data = effect.getFlag(FLAG_SCOPE, BUFF_KEY);
-    if (!data) continue;
-    const otherDef = SMT.buffs[data.effect];
-    if (!otherDef || otherDef.sign !== def.sign) continue;
-    if (otherDef.axes.some(a => axes.has(a))) total += Number(data.stacks) || 0;
+  let fullest = 0;
+  for (const axis of def.axes) {
+    let onAxis = 0;
+    for (const effect of actor.effects) {
+      const data = effect.getFlag(FLAG_SCOPE, BUFF_KEY);
+      if (!data) continue;
+      const otherDef = SMT.buffs[data.effect];
+      if (!otherDef || otherDef.sign !== def.sign) continue;
+      if (otherDef.axes.includes(axis)) onAxis += Number(data.stacks) || 0;
+    }
+    fullest = Math.max(fullest, onAxis);
   }
-  return total;
+  return fullest;
 }
 
 // Signed magnitude off the effect's first change. Coerced — values are forgeable.
@@ -128,6 +137,9 @@ export async function applyProvoke(actor, { source = null } = {}) {
     ui.notifications.warn(game.i18n.localize("SMT.Warnings.NoPermission"));
     return null;
   }
+  // The four-application limit covers every buff and debuff (p.96), Provoke included.
+  const applied = Array.from(actor.effects ?? []).filter(e => !e.disabled && e.getFlag(FLAG_SCOPE, BUFF_KEY)?.effect === "provoke").length;
+  if (applied >= SMT.buffMaxStacks) return { capped: true, targetName: actor.name };
   let roll = await new Roll("1d10").evaluate();
   if (source) {
     const { settleFateRoll } = await import("./fate.mjs");
@@ -213,7 +225,8 @@ export async function applyConcentrate(actor, action) {
 // outcome, p.64); nothing consumed if the held action differs. Returns the +%.
 export async function consumeConcentrate(actor, action) {
   const effect = concentrateEffect(actor);
-  if (!effect) return 0;
+  // A disabled setup effect grants nothing and is not spent.
+  if (!effect || effect.disabled) return 0;
   const held = effect.getFlag(FLAG_SCOPE, CONCENTRATE_KEY)?.action;
   if (held && action && held !== action) return 0;
   const amount = magnitudeOf(effect);
@@ -233,12 +246,21 @@ export async function consumeSetupBonuses(actor, action) {
 export function peekSetupBonuses(actor, action) {
   const concentrate = concentrateEffect(actor);
   const held = concentrate?.getFlag(FLAG_SCOPE, CONCENTRATE_KEY)?.action;
-  let total = concentrate && (!held || held === action) ? magnitudeOf(concentrate) : 0;
+  let total = concentrate && !concentrate.disabled && (!held || held === action) ? magnitudeOf(concentrate) : 0;
   for (const effect of aidEffects(actor)) {
+    if (effect.disabled) continue;
     const named = effect.getFlag(FLAG_SCOPE, AID_KEY)?.action;
     if (!named || named === action) total += magnitudeOf(effect);
   }
   return total;
+}
+
+// Whether an actor update afflicts it, which costs a held Concentrate or Aid (p.64:
+// "any ailments"). Death and Curse are ailments too (p.67), held in their own flags.
+export function setupLostOnUpdate(changed) {
+  const system = changed?.system ?? {};
+  return (system.ailment !== undefined && system.ailment !== "none")
+    || system.deathAilment === true || system.curseAilment === true;
 }
 
 // Drop a Concentrate bonus when its holder is afflicted (p.64). Aid goes with it —
@@ -251,6 +273,21 @@ export async function dropConcentrateOnAilment(actor) {
   }
 }
 
+// The relay key for an Aid action name: "basic", "shoot", or the target's skill id.
+export function aidActionKey(target, action) {
+  if (action === game.i18n.localize("SMT.BasicAttack")) return "basic";
+  if (action === game.i18n.localize("SMT.Shoot")) return "shoot";
+  return target?.items?.find?.(i => i.type === "skill" && i.name === action)?.id ?? null;
+}
+
+// The GM side of aidActionKey: re-reads the name from the target's own documents.
+export function aidActionName(target, key) {
+  if (key === "basic") return game.i18n.localize("SMT.BasicAttack");
+  if (key === "shoot") return target?.system?.hasRangedWeapon ? game.i18n.localize("SMT.Shoot") : null;
+  const skill = target?.items?.get?.(key);
+  return skill?.type === "skill" && !skill.isPassive ? skill.name : null;
+}
+
 // Every Aid effect on this actor. Plural by design: p.64 says "Aiding from multiple
 // sources stacks", so each aider leaves its own, unlike Concentrate's single stack.
 export function aidEffects(actor) {
@@ -260,9 +297,24 @@ export function aidEffects(actor) {
 // One character aids another (p.64): name a skill the target has, or their basic
 // strike, and give +bonusPct to that action's TN. The aider rolls Luck; on a failure
 // nothing is applied.
+//
+// Aid usually names another player's character, whose effects a player cannot write.
+// The aider's owner then relays the request to the GM with the named action as an
+// enum key or skill id; the GM spends the aider's action and rolls.
 export async function applyAid(aider, target, action) {
   if (!aider || !target) return null;
   if (!canModifyEffects(target)) {
+    const actionKey = !game.user.isGM && canModifyEffects(aider) ? aidActionKey(target, action) : null;
+    if (actionKey) {
+      const { getTokenUuid } = await import("./combat.mjs");
+      const { runRelayed } = await import("./socket.mjs");
+      await runRelayed("aid", {
+        actorTokenUuid: getTokenUuid(aider) ?? aider.id,
+        targetTokenUuid: getTokenUuid(target) ?? target.id,
+        action: actionKey
+      });
+      return { relayed: true };
+    }
     ui.notifications.warn(game.i18n.localize("SMT.Warnings.NoPermission"));
     return null;
   }
@@ -304,6 +356,7 @@ export async function consumeAid(actor, action) {
   let amount = 0;
   const spent = [];
   for (const effect of effects) {
+    if (effect.disabled) continue;
     const held = effect.getFlag(FLAG_SCOPE, AID_KEY)?.action;
     if (held && action && held !== action) continue;
     amount += magnitudeOf(effect);
@@ -510,8 +563,13 @@ export async function attemptAilmentSave(actor) {
   }
 
   // One save per turn (p.69). No active combat -> no lock (a free out-of-combat attempt).
-  const lockKey = game.combat ? `${game.combat.id}:${game.combat.round}:${actor.id}` : null;
-  if (game.combat?.started && game.combat.combatant?.actor?.id !== actor.id) return null;
+  // Keyed by uuid so two unlinked tokens of one actor keep separate locks.
+  const roundPrefix = game.combat ? `${game.combat.id}:${game.combat.round}:` : null;
+  const lockKey = roundPrefix ? `${roundPrefix}${actor.uuid ?? actor.id}` : null;
+  // Locks only matter for the current round; earlier ones are retired here so the
+  // set does not grow for the length of the session.
+  if (roundPrefix) for (const key of _saveLocks) if (!key.startsWith(roundPrefix)) _saveLocks.delete(key);
+  if (game.combat?.started && !sameActor(game.combat.combatant?.actor, actor)) return null;
   if (lockKey !== null && (_saveLocks.has(lockKey) || actor.system.actionLedger?.saveKey === lockKey)) {
     ui.notifications.info(game.i18n.localize("SMT.Save.AlreadyTried"));
     return null;
@@ -644,6 +702,13 @@ export async function applyDefenseless(actor) {
 export async function clearDefenseless(actor) {
   const effect = defenselessEffect(actor);
   if (effect && canModifyEffects(actor)) await effect.delete();
+}
+
+// End-of-combat recovery for the ailments that only last the fight (p.66-67).
+export async function clearCombatEndAilments(actor) {
+  if (!actor || !SMT.combatEndAilments.includes(actor.system?.ailment) || !canModifyEffects(actor)) return false;
+  await actor.update({ "system.ailment": "none", "system.ailmentSaveFailed": false });
+  return true;
 }
 
 // ------------------------------------------------------------- barriers (p.101)

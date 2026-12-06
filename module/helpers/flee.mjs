@@ -170,6 +170,18 @@ export async function escapeParty(actor) {
   return true;
 }
 
+// An escape skill (p.101) after its cost is paid: the whole side leaves unless a boss
+// is in the fight, which the skill's preflight already refused.
+export async function escapeSkillEscape(actor, item) {
+  if (!actor || !item?.isEscapeSkill || item.parent !== actor) return false;
+  const escaped = await escapeParty(actor);
+  if (escaped) await ChatMessage.create({
+    speaker: ChatMessage.getSpeaker({ actor }),
+    content: `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Flee.EscapeSkillUsed", { name: foundry.utils.escapeHTML(actor.name) })}</p></div>`
+  });
+  return escaped;
+}
+
 async function postFleeOutcome(actor, result) {
   const key = result.automatic ? "SMT.Flee.Auto"
     : result.freeStrikes ? "SMT.Flee.Fumbled"

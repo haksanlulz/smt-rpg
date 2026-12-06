@@ -106,19 +106,26 @@ export const recordDemonCard = id => changeParty(state => {
   return state.records[card.species];
 });
 export const reconstructionPrice = level => Math.max(level * CONFIG.SMT.party.reconstructionLevelRate, level ** 3);
-export const reconstructCard = (species, payer) => changeParty(async state => {
-  const record = state.records[species];
-  if (!record) throw new Error("SMT.Party.RecordMissing");
-  if (record.actorData.system.clan === "mitama") throw new Error("SMT.Party.NoMitamaRecord");
-  if (state.purchased[species] === state.cycle) throw new Error("SMT.Party.AlreadyPurchased");
-  const price = reconstructionPrice(Number(record.actorData.system.level));
-  if (!Number.isFinite(price) || !payer || payer.system.macca < price) throw new Error("SMT.Party.CannotAfford");
-  const before = payer.system.macca;
-  await payer.update({ "system.macca": before - price });
-  const card = { ...clone(record), id: foundry.utils.randomID(), ownerId: payer.id ?? "" };
-  state.cards.push(card); state.purchased[species] = state.cycle;
-  return card;
-});
+export const reconstructCard = (species, payer) => {
+  // The macca leaves before the card is saved; a save that fails hands it back.
+  let paid = 0;
+  return changeParty(async state => {
+    const record = state.records[species];
+    if (!record) throw new Error("SMT.Party.RecordMissing");
+    if (record.actorData.system.clan === "mitama") throw new Error("SMT.Party.NoMitamaRecord");
+    if (state.purchased[species] === state.cycle) throw new Error("SMT.Party.AlreadyPurchased");
+    const price = reconstructionPrice(Number(record.actorData.system.level));
+    if (!Number.isFinite(price) || !payer || payer.system.macca < price) throw new Error("SMT.Party.CannotAfford");
+    const before = payer.system.macca;
+    await payer.update({ "system.macca": before - price });
+    paid = price;
+    const card = { ...clone(record), id: foundry.utils.randomID(), ownerId: payer.id ?? "" };
+    state.cards.push(card); state.purchased[species] = state.cycle;
+    return card;
+  }, { onError: async () => {
+    if (paid) await payer.update({ "system.macca": payer.system.macca + paid });
+  } });
+};
 export const advancePartyCycle = () => changeParty(state => { state.cycle++; });
 
 // Allegiance is distinct from PC participation: a friendly GM-owned ally shares

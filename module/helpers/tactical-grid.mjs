@@ -1,3 +1,4 @@
+import { sameActor } from "./actions.mjs";
 // Optional square-grid combat, p.71. The printed range diagram includes diagonals.
 const movementLocks = new WeakSet();
 const pendingMovement = new WeakMap();
@@ -93,7 +94,7 @@ export async function reserveGridMovement(doc, movement, { deferCommit = false }
       return check?.deferred && !check.sequence?.done && [doc.uuid, actor.id].includes(check.actorTokenUuid);
     });
     if (pending) { warn("SMT.Combat.ResolvePending"); return false; }
-    if (game.combat.combatant?.actor?.id !== actor.id || !actor.canAct()
+    if (!sameActor(game.combat.combatant?.actor, actor) || !actor.canAct()
         || (!state.doubleMove && actor.actionState().remaining <= 0)) { warn("SMT.Grid.BeforeAction"); return false; }
     const limit = Math.max(0, actor.system.agilityTotal ?? actor.system.agility ?? 0) * (state.doubleMove ? 2 : 1);
     if (state.moved + distance > limit + 0.00001) { warn("SMT.Grid.TooFar"); return false; }
@@ -151,8 +152,9 @@ export async function configureTacticalScene(scene) {
   if (updates.length) await scene.updateEmbeddedDocuments("Token", updates);
 }
 
+// A combat token is placed on a free square inside the map (p.71).
 export function validateGridPlacement(doc) {
-  return !tacticalGridEnabled(doc.parent) || !doc.actor || !occupied(doc, doc);
+  return !tacticalGridEnabled(doc.parent) || !doc.actor || (onMap(doc, doc.parent) && !occupied(doc, doc));
 }
 
 export function freeSummonSquares(scene, source, count) {

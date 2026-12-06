@@ -122,7 +122,16 @@ export async function advanceKagutsuchi(steps = 1, { reason = "scene" } = {}) {
     })}</p>${isFull(to) ? `<p><em>${game.i18n.localize("SMT.Kagutsuchi.FullNotice")}</em></p>` : ""}</div>`
   });
 
-  const { advancePartyCycle } = await import("./party.mjs");
+  // Poison outside combat: "for each Kagutsuchi phase (i.e., each scene), you lose 1d10
+  // HP" (p.66). One drain per step moved, for each poisoned party member.
+  const { advancePartyCycle, activePartyActors } = await import("./party.mjs");
+  if (!game.combat?.started) {
+    const { applyPoisonDrain } = await import("./effects.mjs");
+    const moved = Number.isFinite(steps) && steps > 0 ? Math.floor(steps) : 0;
+    for (let i = 0; i < moved; i++) {
+      for (const actor of activePartyActors()) await applyPoisonDrain(actor);
+    }
+  }
   for (let i = 0; i < passings; i++) {
     await advancePartyCycle();
     const { clearExplorationEffects } = await import("./exploration-effects.mjs");
