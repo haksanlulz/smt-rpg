@@ -185,6 +185,13 @@ export function specialFusionResult(demons, normalResult = "") {
 // p.85 restrictions are additional to printed inheritance types. Wings are a
 // visual property, so the GM confirms the supplied illustration in the dialog.
 export function specialInheritanceAllowed(skill, result, { mitama = false, hasWings = false } = {}) {
+  // A boss-only skill (p.96) needs a boss result at the printed level, whatever the
+  // fusion route, since using it needs the same.
+  if (skill.system?.bossOnly) {
+    const isBoss = !!(result.isBoss ?? result.system?.isBoss);
+    const level = Number(result.level ?? result.system?.level) || 0;
+    if (!isBoss || level < (Number(skill.system.bossMinLevel) || 0)) return false;
+  }
   if (mitama) return true;
   const key = fusionKey(skill.name);
   const behavior = result.behavior ?? result.system?.behavior ?? {};

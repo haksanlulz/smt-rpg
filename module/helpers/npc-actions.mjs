@@ -1,5 +1,6 @@
 import { ledgerKey, spendUse } from "./uses.mjs";
 import { bossSkillAllowed } from "./boss-skills.mjs";
+import { isMuteSealed } from "./ailments.mjs";
 
 // Printed NPC procedure, p.69. The optional random method preserves the numbered
 // rows: passive/empty results and 9/10 become a basic strike rather than rerolling.
@@ -17,7 +18,7 @@ export function npcActionPlan(actor, { index = 0, randomRoll = null } = {}) {
   if (!skill || skill.system.skillType === "passive" || !bossSkillAllowed(actor, skill)) return { basicStrike: true, nextIndex };
   const cost = skill.system.cost;
   if ((cost?.resource !== "none" && cost?.value > (actor.system[cost.resource]?.value ?? 0))
-      || (actor.system.ailment === "mute" && CONFIG.SMT.muteBlockedSkillTypes.includes(skill.system.skillType))) return { basicStrike: true, nextIndex };
+      || (actor.system.ailment === "mute" && isMuteSealed(skill.system))) return { basicStrike: true, nextIndex };
   const limit = skill.system.useLimit;
   if (limit && !spendUse({ ...limit, spent: actor.system.useLedger?.[ledgerKey(limit.period,skill.name)] ?? 0 }).allowed) return { basicStrike: true, nextIndex };
   return { skillId: skill.id, selfTarget: skill.system.skillType === "recovery", nextIndex };

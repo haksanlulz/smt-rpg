@@ -141,10 +141,13 @@ export async function noticeCheck(actor, { stat = "luck", ambush = false } = {})
 // Map a percentile result to the chart's outcome vocabulary. The evaluator already
 // distinguishes all five; this only renames them, and exists so the mapping lives next
 // to the table it feeds rather than inline at the call site.
-export function outcomeFromCheck({ isFumble = false, isCritical = false, isSuccess = false, result = 0 } = {}) {
+// The check's own cssClass is the authority when present: Curse widens the auto-fail
+// band (p.67), which only the check itself knows about.
+export function outcomeFromCheck({ isFumble = false, isCritical = false, isSuccess = false, result = 0, cssClass } = {}) {
   if (isFumble) return "fumble";
   if (isCritical) return "critical";
   if (isSuccess) return "success";
+  if (cssClass === "auto-fail") return "autoFail";
   return result >= CONFIG.SMT.check.autoFailMin ? "autoFail" : "failure";
 }
 

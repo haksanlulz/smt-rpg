@@ -62,7 +62,7 @@ function _sanitizeAilmentRate(rate) {
 // Attack riders off a flag (p.98/p.102-103). Flags are author-forgeable, so every
 // leg is whitelisted: an unknown fractional kind or ailment key drops the rider
 // entirely rather than doing something almost right.
-function _sanitizeRiders(riders) {
+export function _sanitizeRiders(riders) {
   if (!riders || typeof riders !== "object") return null;
   const out = {};
   const kind = riders.fractional?.kind;
@@ -81,7 +81,9 @@ function _sanitizeRiders(riders) {
   }
   const kc = riders.killCondition;
   if (kc && kc.ailment in CONFIG.SMT.ailments && kc.ailment !== "none") {
-    const rate = _sanitizeAilmentRate(kc.rate);
+    // A conditional kill is not an effect-rate roll: Eternal Rest's "certain kill" on a
+    // sleeping target is 100%, so the 5-95% effect-rate band does not apply (p.104).
+    const rate = Number.isFinite(kc.rate) && kc.rate > 0 ? Math.clamp(Math.floor(kc.rate), 1, 100) : 0;
     if (rate > 0) out.killCondition = { ailment: kc.ailment, rate };
   }
   return Object.keys(out).length ? out : null;
@@ -710,11 +712,12 @@ export async function resolveAilment({ target, attacker, ailmentType, baseRate, 
   element = _sanitizeElement(element);
   if (ailmentType === "none") return;
 
-  // Ailment elements use ailmentAffinities; others use damage affinities.
-  const isAilmentElement = CONFIG.SMT.ailmentElements.has(element);
-  const affinity = isAilmentElement
-    ? (target.system.ailmentAffinities?.[element] ?? "normal")
-    : (target.system.affinities?.[element] ?? "normal");
+  // The element's own rating scales the effect rate (p.65: Strong/Weak modify "the
+  // ailment effect rate" as well as damage). Mind, Nerve, Ruin and Dark also carry a
+  // separate ailment rating, which stacks with it like the category ratings below.
+  const affinity = target.system.affinities?.[element] ?? "normal";
+  const ailmentRating = CONFIG.SMT.ailmentElements.has(element)
+    ? (target.system.ailmentAffinities?.[element] ?? "normal") : "normal";
 
   // Category ratings stack with the element one (p.65): the worked example gives a
   // demon weak to Ice, Magic and Ailments a 32x effect-rate bonus, which is 2*2*2
@@ -723,12 +726,13 @@ export async function resolveAilment({ target, attacker, ailmentType, baseRate, 
   const cat = target.system.categoryAffinities ?? {};
   const outcome = affinityOutcome([
     affinity,
+    ailmentRating,
     isPhysical ? "normal" : (cat.magic ?? "normal"),
     cat.ailment ?? "normal"
   ]);
   if (outcome.absolute) {
     if (outcome.absolute === "null" && ["light", "dark"].includes(element) && affinity === "null"
-        && ![cat.ailment, isPhysical ? "normal" : cat.magic].some(a => ["null", "drain", "repel"].includes(a))) {
+        && ![ailmentRating, cat.ailment, isPhysical ? "normal" : cat.magic].some(a => ["null", "drain", "repel"].includes(a))) {
       const { consumeBarrierCharge } = await import("./effects.mjs");
       await consumeBarrierCharge(target, { baseRating: target.system.baseAffinities?.[element] ?? "normal", effectiveRating: "null" });
     }

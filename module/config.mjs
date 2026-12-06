@@ -65,6 +65,10 @@ SMT.ailmentPriority = {
 // p.67 — separate flags outside the common slot; stack alongside the common ailment.
 SMT.specialAilments = ["death", "curse"];
 
+// Common ailments whose entries read "ends once combat ends" (p.66-67). Stun, Poison
+// and Mute do not, and carry over until cured or saved.
+SMT.combatEndAilments = ["stone", "fly", "charm", "restrain", "freeze", "sleep", "panic", "shock"];
+
 // Elements that use ailment affinities instead of damage affinities
 SMT.ailmentElements = new Set(["mind", "nerve", "ruin", "dark"]);
 
@@ -735,7 +739,10 @@ SMT.fusion = {
     "ifrit", "karasu tengu", "high pixie", "naga raja", "ongyo-ki", "qing long",
     "genbu", "samael", "girimekhala", "aciel", "lilith", "queen mab", "michael",
     "gabriel", "raphael", "uriel", "ganesha", "valkyrie", "arahabaki",
-    "kurama tengu", "hanuman", "cu chulainn", "garuda", "gurulu", "albion"
+    "kurama tengu", "hanuman", "cu chulainn", "garuda", "gurulu", "albion",
+    // The fusion text (p.80) uses older names for three entries the compendium prints
+    // as Qitian Dasheng, Efreet and Xuanwu.
+    "qitian dasheng", "efreet", "xuanwu"
   ],
 
   // Cross-clan Normal Fusion Chart (p.82) — the config-authoritative SSoT for what two

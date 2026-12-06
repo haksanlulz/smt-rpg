@@ -81,3 +81,13 @@ export function incomingDamageMultiplier(ailment, element) {
   if (ailment === "fly") return SMT.fly.damageMultiplier;
   return 1;
 }
+
+// Whether Mute seals a skill (p.66: "spells or magic attack skills"). The Spell Skills
+// list (p.97-102) carries the healing, buff and debuff spells as well as the attack
+// spells; the importer types those recovery/support/debuff, so an MP-costed skill of
+// those types is a spell too. HP-costed physical and firearm skills stay usable.
+export function isMuteSealed(system) {
+  const type = system?.skillType;
+  if (CONFIG.SMT.muteBlockedSkillTypes.includes(type)) return true;
+  return ["recovery", "support", "debuff"].includes(type) && system?.cost?.resource === "mp";
+}

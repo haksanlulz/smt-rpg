@@ -22,3 +22,9 @@ export async function evaluateInitiativeRoll(actor, formulaOrRoll) {
   }));
   return roll;
 }
+
+// Every d10 on a power roll explodes (p.58-59: on a 2d10 roll both dice can explode),
+// so a bonus die such as Powerful Strikes' "1d10" rolls as "1d10x10" too.
+export function explodingPowerDice(extraDice) {
+  return String(extraDice ?? "").replace(/(\d*)d10(?!\d|x)/gi, "$1d10x10");
+}

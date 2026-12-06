@@ -172,6 +172,12 @@ export function allDemonStats() {
   return _cache instanceof Map ? [..._cache.values()] : [];
 }
 
+// Picker rows keyed by cache key, so a species printed twice (an ordinary and a boss
+// Forneus) selects the stat block that was clicked rather than the plain-name one.
+export function demonPickerEntries() {
+  return _cache instanceof Map ? [..._cache].map(([key, demon]) => ({ key, demon })) : [];
+}
+
 // Build the actor `system` payload for a stat block. Pure apart from CONFIG reads.
 //
 // The derived formula ((stat + level) * multiplier) reproduces the book's printed
@@ -418,19 +424,19 @@ export async function openDemonPicker() {
     return null;
   }
   await loadDemonStats();
-  const all = allDemonStats();
+  const all = demonPickerEntries();
   if (!all.length) {
     ui.notifications.warn(game.i18n.localize("SMT.Compendium.Unavailable"));
     return null;
   }
 
-  const sorted = [...all].sort((a, b) => a.level - b.level || a.name.localeCompare(b.name));
-  const options = sorted.map(d => {
+  const sorted = [...all].sort((a, b) => a.demon.level - b.demon.level || a.demon.name.localeCompare(b.demon.name));
+  const options = sorted.map(({ key, demon: d }) => {
     const clan = CONFIG.SMT.demonClans[d.clan]
       ? game.i18n.localize(CONFIG.SMT.demonClans[d.clan])
       : d.clan;
     const boss = d.boss ? ` [${game.i18n.localize("SMT.Boss")}]` : "";
-    return `<option value="${esc(d.name)}">Lv ${d.level} — ${esc(d.name)} (${esc(clan)})${boss}</option>`;
+    return `<option value="${esc(key)}">Lv ${d.level} — ${esc(d.name)} (${esc(clan)})${boss}</option>`;
   }).join("");
 
   // The list fills whatever height the window is given, so dragging the frame
