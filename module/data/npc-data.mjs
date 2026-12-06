@@ -43,21 +43,20 @@ export default class NPCData extends SMTBaseActorData {
     const result = await super._preUpdate(changed, options, user);
     if (result === false) return false;
 
-    if (!("isBoss" in changed)) return;
+    // The document forwards its whole change set, so the toggle sits under `system`.
+    const system = changed.system;
+    if (!system || typeof system !== "object" || !("isBoss" in system)) return;
 
     const wasBoss = this.isBoss;
-    const willBeBoss = changed.isBoss;
+    const willBeBoss = system.isBoss;
     if (willBeBoss === wasBoss) return;
 
     const boss = CONFIG.SMT.bossHpMpMultiplier;
-    changed.hp ??= {};
-    changed.mp ??= {};
-    if (willBeBoss) {
-      changed.hp.value = this.hp.value * boss;
-      changed.mp.value = this.mp.value * boss;
-    } else {
-      changed.hp.value = Math.floor(this.hp.value / boss);
-      changed.mp.value = Math.floor(this.mp.value / boss);
+    const scale = v => willBeBoss ? Math.floor(v * boss) : Math.floor(v / boss);
+    for (const res of ["hp", "mp"]) {
+      system[res] ??= {};
+      // A value written in the same update is the author's own figure; leave it.
+      if (system[res].value === undefined) system[res].value = scale(this[res].value);
     }
   }
 }

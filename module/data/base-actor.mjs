@@ -153,6 +153,8 @@ export default class SMTBaseActorData extends foundry.abstract.TypeDataModel {
   get _activeBarriers() {
     const out = [];
     for (const effect of this.parent?.effects ?? []) {
+      // A disabled effect grants nothing, like every other Active Effect.
+      if (effect.disabled) continue;
       const data = effect.getFlag?.("smt-rpg", "barrier");
       if (data?.kind) out.push(data);
     }
@@ -324,6 +326,9 @@ export default class SMTBaseActorData extends foundry.abstract.TypeDataModel {
       }
     }
 
+    // Equipment bonuses are part of the stat a debuff lowers, so they land before the
+    // buff fold and its zero floor (p.96, p.100-101). Only humans wear gear.
+    this._applyEquipmentModifiers();
     this._applyBuffModifiers();
     applyCombatModifiers(this, this.parent?.effects ?? []);
 
@@ -340,6 +345,9 @@ export default class SMTBaseActorData extends foundry.abstract.TypeDataModel {
   get canLevelUp() {
     return canLevelUp(this.exp, this.level, this.expMultiplier);
   }
+
+  // Equipment power and resistance bonuses; overridden by actor types that wear gear.
+  _applyEquipmentModifiers() {}
 
   // Fold buff/debuff accumulators into combat stats (p.96). Powers/resists floor at 0.
   _applyBuffModifiers() {

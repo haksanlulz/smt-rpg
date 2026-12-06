@@ -76,7 +76,7 @@ await check("p59 mitigation precedes Endure and drain settlement", async () => {
   const target = actor(), attacker = actor(); target.system.hp.value = 10; target.system.hasEndurePassive = true;
   attacker.id = "drainer"; attacker.system.hp.value = 1;
   foundry.utils.escapeHTML = s => s;
-  foundry.applications.api = { DialogV2: { wait: async () => ({ index: 0, count: 2 }) } };
+  foundry.applications.api = { DialogV2: { wait: async () => [2] } };
   await target.applyDamage({ rawPower: 30, element: "phys", isPhysical: true, isCritical: false, attacker, drains: { hp: true, mp: false } });
   assert.equal(target.system.hp.value, 3); assert.equal(target.system.fatePoints.value, 1); assert.equal(target.system.endureUsed, undefined); assert.equal(attacker.system.hp.value, 8);
   delete foundry.applications.api;
@@ -95,7 +95,7 @@ await check("p67 instant death sets HP to zero", async () => {
 });
 await check("p65 reflected damage settles Fate and Death on the attacker", async () => {
   const target=actor(),attacker=actor();target.system.affinities.phys='repel';attacker.system.hp.value=5;attacker.system.hasEndurePassive=true;
-  foundry.applications.api={DialogV2:{wait:async()=>({index:0,count:2})}};
+  foundry.applications.api={DialogV2:{wait:async()=>[2]}};
   await target.applyDamage({rawPower:12,element:'phys',isPhysical:true,isCritical:false,attacker});
   assert.equal(attacker.system.hp.value,2);assert.equal(attacker.system.fatePoints.value,1);assert.equal(attacker.system.endureUsed,undefined);
   delete foundry.applications.api;

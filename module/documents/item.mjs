@@ -1,3 +1,5 @@
+import { isMuteSealed } from "../helpers/ailments.mjs";
+
 export default class SMTItem extends Item {
 
   // A dropped reward can be consumed, sold or transferred before a failed
@@ -68,9 +70,9 @@ export default class SMTItem extends Item {
     return this.system.buffEffect === "provoke" || (this.name ?? "").trim().toLowerCase() === "provoke";
   }
 
-  // Magic that Mute seals (p.66): spell or magical attack.
+  // Magic that Mute seals (p.66): spell or magical attack, healing/buff/debuff spells included.
   get isMagicSkill() {
-    return this.type === "skill" && CONFIG.SMT.muteBlockedSkillTypes.includes(this.system.skillType);
+    return this.type === "skill" && isMuteSealed(this.system);
   }
 
   // Focus (p.105): stores a doubling for the next basic strike or physical attack.
@@ -105,6 +107,13 @@ export default class SMTItem extends Item {
     if (this.type !== "skill") return false;
     return this.system.skillType === CONFIG.SMT.talk.approachType
       || this.system.skillType === CONFIG.SMT.talk.supportType;
+  }
+
+  // Escape skill (p.101 Trafuri: "Escapes from combat. Cannot be used during a boss
+  // fight."). Read off the printed effect so a renamed or translated copy still counts.
+  get isEscapeSkill() {
+    return this.type === "skill" && ((this.name ?? "").trim().toLowerCase() === "trafuri"
+      || /escapes from combat/i.test(this.system.effectDescription ?? ""));
   }
 
   // Approach talk skill: begins a negotiation (p.72).
@@ -142,6 +151,14 @@ export default class SMTItem extends Item {
       return;
     }
 
+    // An escape needs a combat to leave and no boss in it; refused before any cost.
+    if (this.isEscapeSkill) {
+      if (!game.combat?.started) { ui.notifications.warn(game.i18n.localize("SMT.Flee.NotInCombat")); return; }
+      if (game.combat.combatants.some(c => c.actor?.system?.isBoss)) {
+        ui.notifications.warn(game.i18n.localize("SMT.Flee.EscapeSkillBoss")); return;
+      }
+    }
+
     // Firearm skills need an equipped, loaded gun before the action's cost is spent (p.63).
     if (this.isRangedSkill && !this._readyRangedWeapon(actor)) return;
 
@@ -152,9 +169,9 @@ export default class SMTItem extends Item {
     if (!bossSkillAllowed(actor, this)) { ui.notifications.warn(game.i18n.localize("SMT.Warnings.NoahElement")); return; }
     const bossPlan = await bossSkillPlan(actor, this.name);
     if (bossPlan?.blocked) { ui.notifications.warn(game.i18n.localize("SMT.Warnings.BossUnavailable")); return; }
-    const selfEffect = !!bossPlan || this.isFocus || this.isBarrierSkill || this.isPressSkill || this.isBuffSkill || this.isProvoke
+    const selfEffect = !!bossPlan || this.isEscapeSkill || this.isFocus || this.isBarrierSkill || this.isPressSkill || this.isBuffSkill || this.isProvoke
       || ["estoma", "riberama", "liftoma", "lightoma", "foul union", "replicate", "conjuration", "aurora"].includes(this.name.toLowerCase());
-    const requiresTargets = !bossPlan && !this.isFocus && !this.isPressSkill
+    const requiresTargets = !bossPlan && !this.isFocus && !this.isPressSkill && !this.isEscapeSkill
       && !["estoma", "riberama", "liftoma", "lightoma"].includes(this.name.toLowerCase());
     if (requiresTargets) {
       const { resolveTargets, getAutoTargets } = await import("../helpers/combat.mjs");
@@ -202,6 +219,18 @@ export default class SMTItem extends Item {
       }
     }
     if (bossPlan) return executeBossSkill(bossPlan);
+
+    // The escape itself moves the whole side out of the combat, which only the GM can
+    // write; a player's client hands it over once the cost is paid.
+    if (this.isEscapeSkill) {
+      if (game.user.isGM) {
+        const { escapeSkillEscape } = await import("../helpers/flee.mjs");
+        return escapeSkillEscape(actor, this);
+      }
+      const { getTokenUuid } = await import("../helpers/combat.mjs");
+      const { runRelayed } = await import("../helpers/socket.mjs");
+      return runRelayed("escapeSkill", { actorTokenUuid: getTokenUuid(actor) ?? actor.id, itemId: this.id });
+    }
 
     const exploration = ["estoma", "riberama", "liftoma", "lightoma"].find(n => n === this.name.toLowerCase());
     if (exploration) {
@@ -317,9 +346,11 @@ export default class SMTItem extends Item {
     // actually heals by power — Patra rolls nothing (p.100).
     let heal = 0;
     if (plan.heals === "power") {
+      // Powerful Spells adds its die to "a spell or magical attack skill" (p.110),
+      // and the healing spells are spells.
       const powerResult = await actor.rollPower(
         actor.system.baseMagicalPower, this.system.power,
-        `${this.name} — ${game.i18n.localize("SMT.Power")}`
+        `${this.name} — ${game.i18n.localize("SMT.Power")}`, false, actor.system.magicalPowerBonusDice ?? ""
       );
       heal = Math.max(0, Math.floor(powerResult.total));
     }
@@ -873,6 +904,13 @@ export default class SMTItem extends Item {
       await target.update({ [`system.${sys.statIncrease}`]: Math.min(CONFIG.SMT.creation.maxStat, value + sys.statIncreaseAmount) });
     }
 
+    // Revival lands first, so a revive-and-restore item heals the character it raised.
+    if (willRevive) {
+      const newHp = sys.reviveFull ? reviveTarget.system.hp.max : 1;
+      await reviveTarget.update({ "system.hp.value": newHp, "system.deathAilment": false });
+      results.push(`${reviveTarget.name}: ${game.i18n.localize("SMT.Revived")} (${newHp} HP)`);
+    }
+
     if (willHeal) {
       if (sys.healAllAllies) {
         for (const ally of allies) {
@@ -893,12 +931,6 @@ export default class SMTItem extends Item {
         await this._applyAilmentCure(target, sys.curesAilment);
         results.push(`${target.name}: ${game.i18n.localize("SMT.AilmentCured")}`);
       }
-    }
-
-    if (willRevive) {
-      const newHp = sys.reviveFull ? reviveTarget.system.hp.max : 1;
-      await reviveTarget.update({ "system.hp.value": newHp, "system.deathAilment": false });
-      results.push(`${reviveTarget.name}: ${game.i18n.localize("SMT.Revived")} (${newHp} HP)`);
     }
 
     if (special) {
@@ -1018,6 +1050,10 @@ export default class SMTItem extends Item {
 
   // Apply HP/MP healing in a single update. Returns a per-target card line.
   async _applyHealing(target, sys) {
+    // Healing restores the living; a dead character needs revival first (p.67-68).
+    if (target.system.deathAilment || target.system.hp.value <= 0) {
+      return `${target.name}: ${game.i18n.localize("SMT.HealNoEffectDead")}`;
+    }
     let hpHealed = 0, mpHealed = 0;
     const update = {};
     if (sys.healFull || sys.healFullHP || sys.healHP > 0) {

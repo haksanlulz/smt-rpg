@@ -105,7 +105,7 @@ await check('p110 real basic strike heals Drain Attack from actual damage',async
   a.items=[{name:'Drain Attack',type:'skill',system:{skillType:'passive'}}];a.system.hp.value=10;
   a.system.strengthTN=60;a.system.basePhysicalPower=20;a.spendAction=async()=>true;
   b.system.physicalResistance=0;b.system.magicalResistance=0;b.system.categoryAffinities={};
-  b.applyDamage=SMTActor.prototype.applyDamage.bind(b);
+  b.applyDamage=SMTActor.prototype.applyDamage.bind(b);b._applyDamageNow=SMTActor.prototype._applyDamageNow.bind(b);
   const check=await performBasicStrike(a,{targets:[tokens.get(b.id)]});await finalizeAttackCheck(check);
   const attack=[...messages].find(x=>x.getFlag('smt-rpg','attackData'));await resolveAttack(attack,0,true);
   assert.equal(b.system.hp.value,75);assert.equal(a.system.hp.value,16);

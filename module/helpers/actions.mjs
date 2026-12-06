@@ -98,3 +98,13 @@ export function spendActions(ledger, { key = null, isBoss = false, cost = 1, gra
     ledger: { key, spent, granted }
   };
 }
+
+// Whether two actor references are the same combatant. Unlinked tokens of one world
+// actor share its id but each has its own uuid, so the uuid decides when both carry
+// one (p.63: every combatant gets its own turn).
+export function sameActor(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.uuid && b.uuid) return a.uuid === b.uuid;
+  return a.id === b.id;
+}

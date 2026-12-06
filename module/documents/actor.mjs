@@ -6,13 +6,14 @@ import { blocksMagatamaSwitch, magatamaLearnPlan } from "../helpers/magatama.mjs
 import {
   focusMultiplier, focusConsumed, spendUse, clearedByBoundary, ledgerKey
 } from "../helpers/uses.mjs";
-import { actionState, spendActions, turnKey } from "../helpers/actions.mjs";
-import { usesFixedPower } from "../helpers/power.mjs";
+import { actionState, spendActions, turnKey, sameActor } from "../helpers/actions.mjs";
+import { usesFixedPower, explodingPowerDice } from "../helpers/power.mjs";
 import { canUseFate } from "../helpers/fate.mjs";
 
 // Cap on any single HP delta, guarding against NaN/Infinity or corrupted flag values.
 const MAX_HP_DELTA = 1_000_000;
 const actionLocks = new WeakSet();
+const damageQueues = new Map();
 
 export default class SMTActor extends Actor {
 
@@ -71,9 +72,14 @@ export default class SMTActor extends Actor {
     const allowed = await super._preUpdate(changed, options, user);
     if (allowed === false) return false;
 
+    // An NPC switching the boss trait in this same update is measured against the
+    // maximum it is switching to (p.123), not the one it is leaving.
+    const bossToggle = this.type === "npc" ? foundry.utils.getProperty(changed, "system.isBoss") : undefined;
+    const bossScale = bossToggle === undefined || bossToggle === this.system?.isBoss ? 1
+      : bossToggle ? CONFIG.SMT.bossHpMpMultiplier : 1 / CONFIG.SMT.bossHpMpMultiplier;
     for (const res of ["hp", "mp"]) {
       const v = foundry.utils.getProperty(changed, `system.${res}.value`);
-      const max = this.system?.[res]?.max;
+      const max = Math.floor((this.system?.[res]?.max ?? NaN) * bossScale);
       if (v !== undefined && Number.isFinite(max)) {
         foundry.utils.setProperty(changed, `system.${res}.value`, Math.clamp(Math.floor(Number(v) || 0), 0, max));
       }
@@ -170,7 +176,7 @@ export default class SMTActor extends Actor {
   get #turnKey() {
     const combat = game.combat;
     if (!combat?.started) return null;
-    if (combat.combatant?.actor?.id !== this.id) return null;
+    if (!sameActor(combat.combatant?.actor, this)) return null;
     return `${combat.id ?? "combat"}:${turnKey(combat.round, combat.turn)}`;
   }
 
@@ -192,7 +198,7 @@ export default class SMTActor extends Actor {
     if (this.system.deathAilment || this.system.hp.value <= 0) return false;
     if (CONFIG.SMT.cannotActAilments.includes(this.system.ailment)) return false;
     if (this.effects.some(e => e.getFlag?.("smt-rpg", "defenseless"))) return false;
-    if (!reaction && game.combat?.started && game.combat.combatant?.actor?.id !== this.id) return false;
+    if (!reaction && game.combat?.started && !sameActor(game.combat.combatant?.actor, this)) return false;
     return true;
   }
 
@@ -218,7 +224,7 @@ export default class SMTActor extends Actor {
       ui.notifications.warn(game.i18n.localize("SMT.Combat.ResolvePending")); return false;
     }
     if (!this.canAct({ reaction: reaction || support })
-        || (support && combat?.started && (combat.combatant?.actor?.id === this.id || held.actedRound === round))
+        || (support && combat?.started && (sameActor(combat.combatant?.actor, this) || held.actedRound === round))
         || (!reaction && held.supportRound && held.supportRound === round)) {
       ui.notifications.warn(game.i18n.localize("SMT.Warnings.ActionUnavailable"));
       return false;
@@ -522,7 +528,7 @@ export default class SMTActor extends Actor {
   // and is also why it cannot simply scale the total.
   async rollPower(basePower, skillPower = 0, label = "Power Roll", isCritical = false, extraDice = "", boost = 1, focus = 1) {
     const fixed = usesFixedPower(this);
-    const formula = fixed ? String(CONFIG.SMT.fixedPower.dieValue) : extraDice ? `1d10x10 + ${extraDice}` : "1d10x10";
+    const formula = fixed ? String(CONFIG.SMT.fixedPower.dieValue) : extraDice ? `1d10x10 + ${explodingPowerDice(extraDice)}` : "1d10x10";
     let roll = new Roll(formula);
     await roll.evaluate();
     if (!fixed) {
@@ -562,7 +568,19 @@ export default class SMTActor extends Actor {
 
   // Apply an attack: affinity/resistance -> mutate HP -> post card. Handles null/drain/repel.
   // rawPower may come from a flag, so it's clamped.
-  async applyDamage({ rawPower, element, isPhysical, isCritical, attacker, skillName, dodgeFumble = false, damageMultiplier = 1, fractional = null, fpImmune = false, drains = null, resistanceOverride = null }) {
+  // Damage against one actor resolves one hit at a time: each hit reads the HP the
+  // last one left, so two rows resolved together cannot both start from the same HP
+  // and have the second write erase the first.
+  async applyDamage(args) {
+    const key = this.uuid ?? this.id;
+    const job = (damageQueues.get(key) ?? Promise.resolve()).then(() => this._applyDamageNow(args));
+    const tail = job.catch(() => {});
+    damageQueues.set(key, tail);
+    try { return await job; }
+    finally { if (damageQueues.get(key) === tail) damageQueues.delete(key); }
+  }
+
+  async _applyDamageNow({ rawPower, element, isPhysical, isCritical, attacker, skillName, dodgeFumble = false, damageMultiplier = 1, fractional = null, fpImmune = false, drains = null, resistanceOverride = null }) {
     rawPower = SMTActor.#clampHpDelta(rawPower);
 
     const printedAffinity = this.system.affinities[element] ?? "normal";
@@ -685,9 +703,15 @@ export default class SMTActor extends Actor {
       let { hpAfter: newHp } = applyDamageToHp(hpBefore, this.system.hp.max, dmgAmount);
       const update = {};
 
-      // Endure (p.110): a hit that would reduce you to 0 leaves you at 1 instead,
-      // once per combat, and never while Stoned.
-      if (newHp <= 0 && hpBefore > 0) {
+      // Endure (p.110): a hit "from an enemy" that would reduce you to 0 leaves you at
+      // 1 instead, once per combat, and never while Stoned. An ally's or your own
+      // attack is not an enemy's.
+      const fromEnemy = async () => {
+        if (!attacker || sameActor(attacker, this)) return false;
+        const { allegiance } = await import("../helpers/party.mjs");
+        return allegiance(attacker) !== allegiance(this);
+      };
+      if (newHp <= 0 && hpBefore > 0 && this.system.hasEndurePassive && await fromEnemy()) {
         const { endureApplies } = await import("../helpers/passives.mjs");
         if (endureApplies(this.system.hasEndurePassive, {
           ailment: this.system.ailment ?? "none",

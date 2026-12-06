@@ -52,11 +52,16 @@ export default class SMTCombat extends Combat {
   async resolveInitiativeTies(ids) {
     const idList = typeof ids === "string" ? [ids] : ids;
     const die = `1d${CONFIG.SMT.initiativeTieBreakDie}`;
-    const results = new Map();
+    const results = new Map(), before = new Map();
     for (const combatant of this.combatants) {
       const old = combatant.getFlag(FLAG_SCOPE, TIEBREAK_KEY);
       results.set(combatant.id, Array.isArray(old) ? [...old] : Number.isFinite(old) ? [old] : []);
+      before.set(combatant.id, JSON.stringify(results.get(combatant.id)));
     }
+    // A player may only write the combatants it owns. A tie that includes someone
+    // else's combatant is left for the GM's client to break, rather than half-written.
+    const canWrite = c => game.user?.isGM || c?.isOwner === true;
+    const skipped = new Set();
     for (const id of idList) {
       const combatant = this.combatants.get(id);
       // Only stamp combatants that actually have an initiative to tie on.
@@ -72,7 +77,12 @@ export default class SMTCombat extends Combat {
         const key = `${c.initiative}:${results.get(c.id).join(",")}`;
         const group = groups.get(key) ?? []; group.push(c.id); groups.set(key, group);
       }
-      const tied = [...groups.values()].filter(g => g.length > 1);
+      const tied = [];
+      for (const [key, group] of groups) {
+        if (group.length < 2 || skipped.has(key)) continue;
+        if (group.every(id => canWrite(this.combatants.get(id)))) tied.push(group);
+        else skipped.add(key);
+      }
       if (!tied.length) break;
       for (const group of tied) for (const id of group) {
         const combatant = this.combatants.get(id);
@@ -83,7 +93,11 @@ export default class SMTCombat extends Combat {
         results.get(id).push(roll.total);
       }
     }
-    const tieUpdates = [...results].map(([id, value]) => ({ _id: id, [`flags.${FLAG_SCOPE}.${TIEBREAK_KEY}`]: value }));
+    // Only what changed: rewriting every combatant's flag would be a permission error
+    // on a player client and a no-op write on the GM's.
+    const tieUpdates = [...results]
+      .filter(([id, value]) => JSON.stringify(value) !== before.get(id) && canWrite(this.combatants.get(id)))
+      .map(([id, value]) => ({ _id: id, [`flags.${FLAG_SCOPE}.${TIEBREAK_KEY}`]: value }));
     if (tieUpdates.length) await this.updateEmbeddedDocuments("Combatant", tieUpdates);
     return this;
   }
