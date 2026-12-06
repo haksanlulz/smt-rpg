@@ -76,3 +76,12 @@ export function supportPlan(name, state = {}) {
     penalty: ["flatter", "intimidate", "nag"].includes(key),
     bonus: key === "maidensplea" ? 20 : key === "wineparty" ? 10 : 0 };
 }
+
+// Whether an actor update records the actor ACTING (p.75: an angry demon calms once
+// it acts again). The ledger also carries the once-per-turn save lock and grid
+// movement, and end-of-combat clears it; none of those is an action.
+export function ledgerChangeIsAction(changed) {
+  const ledger = changed?.system?.actionLedger ?? changed?.["system.actionLedger"];
+  if (!ledger || typeof ledger !== "object") return false;
+  return Object.keys(ledger).some(key => key !== "saveKey" && key !== "grid" && !key.startsWith("-="));
+}

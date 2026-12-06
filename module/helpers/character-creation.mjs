@@ -7,6 +7,17 @@ const localize = key => game.i18n.localize(key);
 const escape = value => foundry.utils.escapeHTML(String(value));
 const repeatable = name => CONFIG.SMT.creation.repeatableSkills.some(value => skillKey(value) === skillKey(name));
 
+// Why a skill dropped on a sheet is refused, as a lang key, or null to allow it.
+// Re-sorting a skill the actor already has is never refused, even on a full sheet;
+// a second copy of a known skill is refused like a duplicate level-up pick (p.34).
+export function skillDropRefusal(actor, item) {
+  if (item?.type !== "skill" || item.parent === actor) return null;
+  const skills = actor.items.filter(i => i.type === "skill");
+  if (!repeatable(item.name) && skills.some(i => skillKey(i.name) === skillKey(item.name))) return "SMT.Warnings.SkillKnown";
+  if (skills.length >= CONFIG.SMT.skillCap) return "SMT.Warnings.SkillCap";
+  return null;
+}
+
 export async function chooseValue(title, choices, { optional = false } = {}) {
   if (!choices.length) return null;
   const options = (optional ? [{ value: "", label: localize("SMT.Creation.Skip") }] : [])

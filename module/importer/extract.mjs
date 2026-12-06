@@ -118,3 +118,15 @@ export async function extractPages(doc, indices, onProgress = () => {}) {
   }
   return { pages, splitTotal, rotatedTotal };
 }
+
+// Open a PDF, run `fn` on it, and destroy the loading task afterwards on success and
+// failure alike, so a refused or failed import does not keep the parsed file and its
+// worker alive.
+export async function withPdfDocument(pdfjs, data, fn) {
+  const task = pdfjs.getDocument({ data });
+  try {
+    return await fn(await task.promise);
+  } finally {
+    await task.destroy?.();
+  }
+}

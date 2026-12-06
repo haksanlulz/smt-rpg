@@ -279,14 +279,13 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
     return super._prepareSubmitData(event, form, formData);
   }
 
-  // Skill cap enforcement on drop
+  // Skill cap and duplicate enforcement on drop
   async _onDropItem(event, item) {
-    if (item.type === "skill") {
-      const currentSkills = this.document.items.filter(i => i.type === "skill");
-      if (currentSkills.length >= CONFIG.SMT.skillCap) {
-        ui.notifications.warn(game.i18n.localize("SMT.Warnings.SkillCap"));
-        return;
-      }
+    const { skillDropRefusal } = await import("../helpers/character-creation.mjs");
+    const refusal = skillDropRefusal(this.document, item);
+    if (refusal) {
+      ui.notifications.warn(game.i18n.localize(refusal));
+      return;
     }
     return super._onDropItem(event, item);
   }

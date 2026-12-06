@@ -1,9 +1,10 @@
 // Stateful negotiation, pp.72-77: demand -> payment/check -> support/Fate -> commit.
 import { SMT } from "../config.mjs";
 import { evaluatePercentile } from "./checks.mjs";
-import { talkKey, startNode, demandForNode, transitionNegotiation, classifyApproach, approachMode, supportPlan } from "./negotiation-rules.mjs";
+import { talkKey, startNode, demandForNode, transitionNegotiation, classifyApproach, approachMode, supportPlan, ledgerChangeIsAction } from "./negotiation-rules.mjs";
 import { partyState, partyHasSpecies, addDemonCard, departActors } from "./party.mjs";
 import { canUseFate } from "./fate.mjs";
+import { negotiationGearBonus } from "./gear.mjs";
 const SCOPE = "smt-rpg", FLAG = "negotiationData", locks = new Set();
 const loc = key => game.i18n.localize(key);
 const esc = text => String(text ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -62,8 +63,11 @@ async function guarded(message, fn) {
     return actors.talker && actors.target ? await fn(data, actors) : null;
   } finally { locks.delete(message.id); }
 }
+// Gear carries no quantity: each owned piece is one item (p.113-114 trades and demands
+// name gear as well as consumables).
+export const inventoryCount = item => item?.type === "gear" ? 1 : Math.max(0, Number(item?.system?.quantity) || 0);
 async function chooseInventory(actor, title, name = "") {
-  const list = [...actor.items].filter(i => ["consumable", "gear"].includes(i.type) && Number(i.system.quantity) > 0 && (!name || talkKey(i.name) === talkKey(name)));
+  const list = [...actor.items].filter(i => ["consumable", "gear"].includes(i.type) && inventoryCount(i) > 0 && (!name || talkKey(i.name) === talkKey(name)));
   if (!list.length) return null;
   if (list.length === 1) return list[0];
   const id = await foundry.applications.api.DialogV2.prompt({ window: { title: loc(title) },
@@ -72,21 +76,30 @@ async function chooseInventory(actor, title, name = "") {
   }).catch(() => null);
   return actor.items.get(id) ?? null;
 }
-export async function grantTalkItem(actor, name, quantity = 1) {
+// `source` is the item being handed over, when there is one, so a piece the
+// receiver has never owned keeps its own data instead of a pack lookup by name.
+export async function grantTalkItem(actor, name, quantity = 1, source = null) {
   const owned = actor.items.find(i => talkKey(i.name) === talkKey(name) && ["gear", "consumable"].includes(i.type));
-  if (owned) return owned.update({ "system.quantity": Number(owned.system.quantity ?? 0) + quantity });
+  if (owned && owned.type !== "gear") return owned.update({ "system.quantity": Number(owned.system.quantity ?? 0) + quantity });
   const pack = game.packs.get("world.smt-gear");
-  let data;
-  if (pack) {
+  let data = owned?.toObject() ?? source?.toObject?.();
+  if (!data && pack) {
     const row = [...await pack.getIndex()].find(i => talkKey(i.name) === talkKey(name));
     if (row) data = (await pack.getDocument(row._id)).toObject();
   }
   data ??= { name, type: "consumable", system: { consumableType: "gem" } };
-  delete data._id; data.system.quantity = quantity;
+  delete data._id;
+  // A second piece of gear is a second document, received unequipped.
+  if (data.type === "gear") {
+    data.system.equipped = false;
+    return actor.createEmbeddedDocuments("Item", Array.from({ length: Math.max(1, quantity) }, () => structuredClone(data)));
+  }
+  data.system.quantity = quantity;
   return actor.createEmbeddedDocuments("Item", [data]);
 }
 async function removeItem(item) {
-  const q = Number(item?.system.quantity) || 0;
+  if (item?.type === "gear") { await item.delete(); return true; }
+  const q = inventoryCount(item);
   if (!q) return false;
   await item.update({ "system.quantity": q - 1 }); return true;
 }
@@ -146,7 +159,7 @@ export async function startNegotiation({ talker, target, skill, skillName = "", 
     if (!tradeItem) return null;
     const { parseDropItems } = await import("./rewards.mjs");
     const names = parseDropItems(target.system.drops?.normalItems);
-    if (!names.length) names.push(...target.items.filter(i => ["gear", "consumable"].includes(i.type) && i.system.quantity > 0).map(i => i.name));
+    if (!names.length) names.push(...target.items.filter(i => ["gear", "consumable"].includes(i.type) && inventoryCount(i) > 0).map(i => i.name));
     if (!names.length) { warn("SMT.Talk.ItemMissing"); return null; }
     tradeRewardName = names.length === 1 ? names[0] : await foundry.applications.api.DialogV2.prompt({
       window: { title: loc("SMT.Talk.TradeReceive") },
@@ -173,11 +186,11 @@ export async function startNegotiation({ talker, target, skill, skillName = "", 
   }
   await prepareDemand(data, target);
   const message = await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor: talker }), content: "", flags: { [SCOPE]: { [FLAG]: data } } });
-  if (["duplicate", "demand"].includes(data.mode)) await checkNegotiation(data, talker, false);
+  if (["duplicate", "demand"].includes(data.mode)) await checkNegotiation(data, talker, false, target);
   await saveCard(message, data); return message;
 }
-async function checkNegotiation(data, talker, met) {
-  const tn = Number(talker.system.negotiationTN || 0) + data.modifier + data.bonus;
+async function checkNegotiation(data, talker, met, target = null) {
+  const tn = Number(talker.system.negotiationTN || 0) + data.modifier + data.bonus + negotiationGearBonus(talker, target);
   const result = await rollDie("1d100");
   const e = evaluatePercentile(result, tn, { cursed: !!talker.system.curseAilment, hasMight: data.mode === "demand" && data.approach === "impress" });
   data.check = { ...e, result, tn, outcome: outcomeOf(e), cursed: !!talker.system.curseAilment };
@@ -204,7 +217,7 @@ export async function payNegotiationDemand(message, met) {
     if (met && d.kind === "item") {
       const item = await chooseInventory(talker, "SMT.Talk.PayItem", d.gmChoice ? "" : d.itemName);
       if (!item || !await removeItem(item)) { warn("SMT.Talk.ItemMissing"); return null; }
-      await grantTalkItem(target, item.name);
+      await grantTalkItem(target, item.name, 1, item);
     }
     if (met && d.kind === "question") {
       if (!d.reason) {
@@ -217,7 +230,7 @@ export async function payNegotiationDemand(message, met) {
       endorsements[d.reason] = Math.max(0, Number(endorsements[d.reason]) || 0) + 1;
       await talker.update({ "system.endorsements": endorsements });
     }
-    await checkNegotiation(data, talker, d.kind === "none" ? true : !!met);
+    await checkNegotiation(data, talker, d.kind === "none" ? true : !!met, target);
     await saveCard(message, data); return data;
   });
 }
@@ -270,7 +283,7 @@ export async function confirmNegotiation(message) {
     if (!terminal) {
       data.node = data.pending.node; await prepareDemand(data, target); await saveCard(message, data); return data;
     }
-    if (data.tradeItemId && terminal === "deal" && !Number(talker.items.get(data.tradeItemId)?.system.quantity)) { warn("SMT.Talk.ItemMissing"); return null; }
+    if (data.tradeItemId && terminal === "deal" && !inventoryCount(talker.items.get(data.tradeItemId))) { warn("SMT.Talk.ItemMissing"); return null; }
     if (terminal === "deal" && data.mode === "ordinary" && !data.sudden && !data.override && partyState().cards.length >= SMT.party.cardLimit) {
       warn("SMT.Party.CapReached"); return null;
     }
@@ -283,7 +296,7 @@ export async function confirmNegotiation(message) {
       if (data.mode === "demand") {
         if (data.tradeItemId) {
           const offered = talker.items.get(data.tradeItemId);
-          await removeItem(offered); await grantTalkItem(target, offered.name);
+          await removeItem(offered); await grantTalkItem(target, offered.name, 1, offered);
         }
         const choice = talkKey(data.skillName) === "loan" ? "macca" : talkKey(data.skillName) === "trade" ? "item" : data.rewardChoice;
         if (data.tradeRewardName) await grantTalkItem(talker, data.tradeRewardName, data.check.isCritical ? 2 : 1);
@@ -432,6 +445,6 @@ async function notice(actor, text) {
 export function registerNegotiationHooks() {
   Hooks.on("updateActor", async (actor, changed) => {
     if (!game.users.activeGM?.isSelf || !actor.getFlag("smt-rpg", "talkAngry")) return;
-    if (changed.system?.actionLedger || changed["system.actionLedger"]) await actor.unsetFlag("smt-rpg", "talkAngry");
+    if (ledgerChangeIsAction(changed)) await actor.unsetFlag("smt-rpg", "talkAngry");
   });
 }

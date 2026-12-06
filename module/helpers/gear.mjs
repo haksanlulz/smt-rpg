@@ -22,6 +22,25 @@ export function effectiveEquipment(actor) {
   }
   return chosen;
 }
+// Social gear (p.118): Frost Hood and Manikin Clothes give "+10% when negotiating with"
+// their species. A numbered copy ("Manikin 2") is still that species, and a human
+// of the Manikin subclass (p.47) is a Manikin.
+const speciesOf = actor => String(actor?.system?.species || actor?.flags?.["smt-rpg"]?.sourceStatblock?.name || actor?.name || "")
+  .normalize("NFKD").replace(/\p{Diacritic}/gu, "").trim().toLowerCase();
+export function negotiationGearBonus(talker, target) {
+  if (!talker || !target || talker.type !== "human") return 0;
+  const species = speciesOf(target);
+  let bonus = 0;
+  for (const item of effectiveEquipment(talker)) {
+    const key = String(item.system.negotiationSpecies ?? "").trim().toLowerCase();
+    const value = Number(item.system.negotiationBonus) || 0;
+    if (!key || value <= 0) continue;
+    const matches = species === key || species.startsWith(`${key} `)
+      || (target.type === "human" && String(target.system?.subclass ?? "").toLowerCase() === key);
+    if (matches) bonus += value;
+  }
+  return bonus;
+}
 export async function equipGear(actor, item, equipped = !item.system.equipped, { creation = false } = {}) {
   if (equipped && !gearAllowed(actor, item)) {
     ui.notifications.warn(game.i18n.localize("SMT.Gear.Requirements"));

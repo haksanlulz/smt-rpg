@@ -18,7 +18,7 @@ import { ITEM_PAGES, GEAR_PAGE, parseGearItems, verifyGearItems } from "./gear-p
 import { CHARACTER_PAGES, parseCharacterOptions } from "./character-parse.mjs";
 import { STARTER_DEMON_PAGE, parseStarterDemons } from "./starter-parse.mjs";
 import { LEVEL_EVENT_PAGES, parseLevelEvents } from "./level-event-parse.mjs";
-import { loadPdfjs, extractPages } from "./extract.mjs";
+import { loadPdfjs, extractPages, withPdfDocument } from "./extract.mjs";
 import { replaceImportedPacks } from "./pack-write.mjs";
 import { buildDemonSystem, buildDemonSkills, loadDemonStats } from "../helpers/compendium.mjs";
 import { buildMagatamaSystem } from "../helpers/magatama-compendium.mjs";
@@ -140,8 +140,6 @@ export default class SMTImporterApp extends HandlebarsApplicationMixin(Applicati
     } catch (err) {
       throw new Error(i18n.localize("SMT.Importer.NoPdfjs"));
     }
-    const doc = await pdfjs.getDocument({ data: buffer }).promise;
-
     const indices = [];
     for (let p = GENERAL_PAGES[0]; p <= GENERAL_PAGES[1]; p++) indices.push(p + PRINTED_OFFSET);
     for (let p = BOSS_PAGES[0]; p <= BOSS_PAGES[1]; p++) indices.push(p + PRINTED_OFFSET);
@@ -155,21 +153,24 @@ export default class SMTImporterApp extends HandlebarsApplicationMixin(Applicati
     for (const p of LEVEL_EVENT_PAGES) indices.push(p + PRINTED_OFFSET);
     const maxIndex = Math.max(...indices);
 
-    // A PDF that does not even have the pages cannot be the book. Refuse before
-    // reading a single word.
-    if (doc.numPages < maxIndex + 1) {
-      throw new Error(i18n.format("SMT.Importer.WrongPdf",
-        { pages: doc.numPages, needed: maxIndex + 1 }));
-    }
-
-    await this.#setStatus(i18n.localize("SMT.Importer.Extracting"));
-    const { pages, splitTotal, rotatedTotal } = await extractPages(doc, indices, (done, total) => {
-      this.#progress(done, total);
-      if (done % 10 === 0) {
-        this.#status = i18n.format("SMT.Importer.Page", { done, total });
-        const el = this.element.querySelector(".smt-importer-status");
-        if (el) el.textContent = this.#status;
+    // The loaded document is released whether extraction succeeds or throws.
+    const { pages, splitTotal, rotatedTotal } = await withPdfDocument(pdfjs, buffer, async doc => {
+      // A PDF that does not even have the pages cannot be the book. Refuse before
+      // reading a single word.
+      if (doc.numPages < maxIndex + 1) {
+        throw new Error(i18n.format("SMT.Importer.WrongPdf",
+          { pages: doc.numPages, needed: maxIndex + 1 }));
       }
+
+      await this.#setStatus(i18n.localize("SMT.Importer.Extracting"));
+      return extractPages(doc, indices, (done, total) => {
+        this.#progress(done, total);
+        if (done % 10 === 0) {
+          this.#status = i18n.format("SMT.Importer.Page", { done, total });
+          const el = this.element.querySelector(".smt-importer-status");
+          if (el) el.textContent = this.#status;
+        }
+      });
     });
 
     await this.#setStatus(i18n.localize("SMT.Importer.Parsing"));
