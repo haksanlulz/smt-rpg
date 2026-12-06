@@ -281,10 +281,10 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
 
   // Skill cap and duplicate enforcement on drop
   async _onDropItem(event, item) {
-    const { skillDropRefusal } = await import("../helpers/character-creation.mjs");
+    const { skillDropRefusal, skillRestriction } = await import("../helpers/character-creation.mjs");
     const refusal = skillDropRefusal(this.document, item);
     if (refusal) {
-      ui.notifications.warn(game.i18n.localize(refusal));
+      ui.notifications.warn(game.i18n.format(refusal, { restriction: skillRestriction(item) }));
       return;
     }
     return super._onDropItem(event, item);

@@ -615,7 +615,9 @@ SMT.bossSkills = {
   "foul union": { bonusPerMember: 10 }, "replicate": { maxCopies: 3 }, "aurora": {}, "phase shift": {},
   "conjuration": { summons: ["Urthona", "Urizen", "Luvah", "Tharmas"] },
   "divine will": { summons: ["Ose Hallel", "Flauros Hallel"] },
-  "gather": {}, "night howls": {}, "wild laughter": {}
+  // Gather prints a count only once: the first Specter "summon[s] six other Specters"
+  // (ch5, p.214). Elsewhere the GM chooses, and the dialog starts from this figure or 1.
+  "gather": { printedCopies: { specter: 6 } }, "night howls": {}, "wild laughter": {}
 };
 
 // Stun: attack hit checks capped at <=25% (p.66).

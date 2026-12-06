@@ -543,5 +543,97 @@ await check("p.34 a dropped duplicate skill is refused; re-sorting an owned skil
   assert.match(source("module/sheets/base-actor-sheet.mjs"), /skillDropRefusal\(/);
 });
 
+// ============================================================================
+// Decisions taken on the review's open questions (2026-12-06). Each case names the
+// page the question arose from; the chosen reading is stated in the case name.
+
+// ------------------------------- p.59 / p.66-67 every part of a multi-action is an action
+await check("p.59/p.66 each further part of a multi-action costs Poison and rolls Curse", async () => {
+  const a = actor("multi"); a.system.ailment = "poison"; a.spendSkillUse = async () => true; a.canAct = () => true;
+  const agi = Object.assign(skill("Agi", { cost: { resource: "mp", value: 3 } }), { parent: a });
+  rolls.push(4);
+  assert.equal(await agi._payCostAgain(a), true);
+  assert.equal(a.system.mp.value, 47); assert.equal(a.system.hp.value, 96);
+  const c = actor("cursedMulti"); c.system.curseAilment = true; c.spendSkillUse = async () => true; c.canAct = () => true;
+  rolls.push(99);
+  await Object.assign(skill("Agi", { cost: { resource: "mp", value: 3 } }), { parent: c })._payCostAgain(c);
+  assert.ok(rolledFormulas.includes("1d100"), "Curse mishap rolled");
+});
+
+// ------------------------------- p.67 Panic rolls even when the character does nothing
+await check("p.67 a panicked combatant whose turn passes without an action rolls Panic; a dodge is not an action", async () => {
+  const ailments = await import("../module/helpers/ailments.mjs");
+  assert.equal(ailments.idlePanicCheck("panic", {}, "c:1:0"), true, "nothing spent");
+  assert.equal(ailments.idlePanicCheck("panic", { key: "c:1:0", spent: 1 }, "c:1:0"), false, "acted");
+  assert.equal(ailments.idlePanicCheck("panic", { key: "c:0:3", spent: 1 }, "c:1:0"), true, "an older turn's spend");
+  assert.equal(ailments.idlePanicCheck("sleep", {}, "c:1:0"), false);
+  assert.match(source("smt-rpg.mjs"), /idlePanicCheck\(/);
+});
+
+// ------------------------------- p.115 a failed catch costs the dodge too
+await check("p.115 a character unable to act after a failed catch cannot dodge this round", () => {
+  const a = actor("fumbler");
+  const fight = { id: "c", started: true, round: 2 };
+  assert.equal(combat.dodgeDenied(a, fight), false);
+  a.system.catchFailedRound = "c:2";
+  assert.equal(combat.dodgeDenied(a, fight), true);
+  assert.equal(combat.dodgeDenied(a, { ...fight, round: 3 }), false, "next round");
+  assert.match(source("module/helpers/combat.mjs"), /const denied = dodgeDenied\(target/);
+});
+
+// ------------------------------- p.96 printed user restrictions on a player's drop
+await check("p.96 a player cannot drop another demon's signature skill; the GM still can", () => {
+  const a = actor("Pixie2"); a.name = "Pixie";
+  const restricted = { type: "skill", name: "Hell Thrust", parent: null, system: { userRestriction: "Aciel Only" } };
+  game.user = { id: "player", isGM: false };
+  assert.equal(creation.skillDropRefusal(a, restricted), "SMT.Creation.RestrictedSkill");
+  assert.equal(creation.skillDropRefusal(a, { ...restricted, system: { userRestriction: "Pixie Only" } }), null);
+  game.user = { id: "gm", isGM: true };
+  assert.equal(creation.skillDropRefusal(a, restricted), null);
+});
+
+// ------------------------------- ch5 Gather: the GM sets the count, printed count first
+await check("ch5 Gather asks the GM how many, defaulting to the printed six for the first Specter", async () => {
+  const boss = await import("../module/helpers/boss-skills.mjs");
+  const specter = actor("specter"); specter.name = "Specter"; specter.flags.sourceStatblock = { name: "Specter" };
+  const later = actor("specter2"); later.name = "Specter (2nd Time)";
+  assert.equal(boss.printedSummonCount(specter, "gather"), 6);
+  assert.equal(boss.printedSummonCount(later, "gather"), 1);
+  let shown = null;
+  foundry.applications.api = { DialogV2: { prompt: async ({ content }) => { shown = content; return 4; } } };
+  try { assert.equal(await boss.chooseSummonCount(specter, "gather"), 4); }
+  finally { delete foundry.applications.api; }
+  assert.match(shown, /value="6"/);
+  assert.equal(await boss.chooseSummonCount(specter, "gather"), 6, "no dialog available: the printed count");
+  assert.match(source("module/helpers/boss-skills.mjs"), /plan\.copies = key === "replicate"[^\n]*chooseSummonCount\(/);
+});
+
+// ------------------------------- p.62 Release removes ailments, not Death
+await check("p.62 Release clears ailments and Curse but leaves the dead to Restore", async () => {
+  const { useHimorogi } = await import("../module/helpers/reason.mjs");
+  const sick = actor("sickR"); sick.system.ailment = "poison"; sick.system.curseAilment = true;
+  const dead = actor("deadR"); dead.system.hp.value = 0; dead.system.deathAilment = true;
+  settings.set("partyState", { memberIds: ["sickR", "deadR"], session: 1, himorogi: [{ id: "h", magatsuhi: 100, usedSession: 0 }] });
+  try { await useHimorogi("h", "release"); }
+  finally { settings.delete("partyState"); }
+  assert.equal(sick.system.ailment, "none"); assert.equal(sick.system.curseAilment, false);
+  assert.equal(dead.system.deathAilment, true);
+});
+
+// ------------------------------- p.96 one area buff, one roll
+await check("p.96 an area buff or Provoke rolls once and every target gets the same amount", async () => {
+  const a = actor("buffA"), b = actor("buffB"), caster = actor("buffCaster");
+  rolls.push(3, 8);
+  await socket.runRelayed("buffCast", { casterTokenUuid: "buffCaster", targetTokenUuids: ["buffA", "buffB"], key: "tarukaja" });
+  const value = x => Number(x.effects.find(e => e.getFlag("smt-rpg", "buff")?.effect === "tarukaja")?.changes?.[0]?.value);
+  assert.equal(value(a), 3); assert.equal(value(b), 3);
+  const p = actor("provA"), q = actor("provB");
+  rolls.length = 0; rolls.push(5, 9);
+  await socket.runRelayed("provoke", { casterTokenUuid: "buffCaster", targetTokenUuids: ["provA", "provB"] });
+  const amount = x => Number(x.effects.find(e => e.getFlag("smt-rpg", "buff")?.effect === "provoke")?.changes?.[1]?.value);
+  assert.equal(amount(p), 5); assert.equal(amount(q), 5);
+  void caster;
+});
+
 console.log(`\nsmt-rpg blind-audit-2026-12-06 tests: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

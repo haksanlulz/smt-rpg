@@ -350,10 +350,11 @@ async function dispatchRelay(action, data) {
       const { applyBuff, postBuffCard } = await import("./effects.mjs");
       const { getActorFromTokenUuid } = await combat();
       const caster = getActorFromTokenUuid(data.casterTokenUuid);
+      const shared = {};
       for (const uuid of data.targetTokenUuids) {
         const target = getActorFromTokenUuid(uuid);
         if (!target) continue;
-        const summary = await applyBuff(target, data.key, { source: caster });
+        const summary = await applyBuff(target, data.key, { source: caster, shared });
         await postBuffCard(caster, summary);
       }
       return null;
@@ -409,11 +410,11 @@ async function dispatchRelay(action, data) {
       const { applyProvoke } = await import("./effects.mjs");
       const { getActorFromTokenUuid } = await combat();
       const caster = getActorFromTokenUuid(data.casterTokenUuid);
-      const lines = [];
+      const lines = [], shared = {};
       for (const uuid of data.targetTokenUuids) {
         const foe = getActorFromTokenUuid(uuid);
         if (!foe) continue;
-        const res = await applyProvoke(foe, { source: caster });
+        const res = await applyProvoke(foe, { source: caster, shared });
         if (res?.capped) lines.push(`${foundry.utils.escapeHTML(foe.name)}: ${game.i18n.localize("SMT.Buff.Capped")}`);
         else if (res) lines.push(game.i18n.format("SMT.EffectMsg.Provoked", {
           name: foundry.utils.escapeHTML(foe.name), amount: res.amount

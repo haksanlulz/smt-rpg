@@ -79,8 +79,9 @@ export async function useHimorogi(id, effect, { target = null, message = null } 
   if (effect === "release") {
     const allies = new Map(activePartyActors().map(a => [a.uuid, a]));
     for (const c of game.combat?.combatants ?? []) if (c.actor && allegiance(c.actor, c) === "pcs") allies.set(c.actor.uuid, c.actor);
+    // Release removes ailments (p.62); revival is Restore's, so Death stays.
     for (const actor of allies.values()) await actor.update({
-      "system.ailment": "none", "system.ailmentSaveFailed": false, "system.curseAilment": false, "system.deathAilment": false
+      "system.ailment": "none", "system.ailmentSaveFailed": false, "system.curseAilment": false
     });
   }
   if (effect === "balance") {

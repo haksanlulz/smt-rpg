@@ -89,6 +89,17 @@ export function _sanitizeRiders(riders) {
   return Object.keys(out).length ? out : null;
 }
 
+// Whether a target may roll a dodge at all: an ailment that forbids it (p.66-68),
+// Defenseless (p.71), or a failed catch, which leaves the catcher "unable to act for
+// the rest of the round" (p.115). A dodge is an act in that sense, as the Freeze and
+// Restrain rows treat it.
+export function dodgeDenied(target, combat = game.combat) {
+  if (!canDodge(target.system.ailment ?? "none")) return true;
+  if (target.effects.find(e => e.getFlag("smt-rpg", "defenseless"))) return true;
+  return !!combat?.started && !!target.system.catchFailedRound
+    && target.system.catchFailedRound === `${combat.id}:${combat.round}`;
+}
+
 // Targeting
 
 // Auto-resolve targets from skill target string ("All Foes", "All Allies", etc.)
@@ -448,15 +459,14 @@ export async function resolveAttack(message, index, skipDodge = false) {
     // actions, dodging included"), which lands in the same place: no roll. The lost
     // dodge IS the mechanical cost of being ambushed, since nothing else could have
     // happened before their turn anyway.
-    const dodgeDenied = !canDodge(target.system.ailment ?? "none")
-      || !!target.effects.find(e => e.getFlag("smt-rpg", "defenseless"));
+    const denied = dodgeDenied(target);
 
     // Pinhole (p.106): "Your target treats their resistance and dodge rate as being
     // halved FOR THIS ATTACK." Per-attack arguments, never stored effects — the card
     // carries the two flags and both halvings are applied at the point of use.
     const dodgeTN = pinholeDodgeTn(target.system.dodgeTN, { halves: !!live.riders?.halvesTargetDodge });
 
-    if (!skipDodge && dodgeDenied) {
+    if (!skipDodge && denied) {
       await _postDodgeResult(attacker, target, live.skillName, "cannot");
     } else if (!skipDodge) {
       const { rollCurseMishap } = await import("./effects.mjs");

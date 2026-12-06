@@ -508,6 +508,19 @@ Hooks.on("updateCombat", async (combat, changed) => {
     }
   }
 
+  // Panic on a turn that passed with no action (p.67): resolved for the combatant
+  // whose turn just ended, before the next turn's automation.
+  const previous = combat.previous?.combatantId ? combat.combatants.get(combat.previous.combatantId)?.actor : null;
+  if (previous && _isResponsibleClient(previous)) {
+    const { idlePanicCheck } = await import("./module/helpers/ailments.mjs");
+    const { turnKey } = await import("./module/helpers/actions.mjs");
+    const key = `${combat.id ?? "combat"}:${turnKey(combat.previous.round, combat.previous.turn)}`;
+    if (idlePanicCheck(previous.system.ailment, previous.system.actionLedger, key) && previous.system.hp.value > 0) {
+      const { resolvePanicAction } = await import("./module/helpers/effects.mjs");
+      await resolvePanicAction(previous);
+    }
+  }
+
   const actor = combat.combatant?.actor;
   if (!actor) return;
   if (!_isResponsibleClient(actor)) return;

@@ -443,7 +443,12 @@ export default class SMTItem extends Item {
       update["system.useLedger"] = { ...actor.system.useLedger, [key]: (actor.system.useLedger?.[key] ?? 0) + 1 };
     }
     if (Object.keys(update).length) await actor.update(update);
-    return true;
+    // Each further part is an action of its own (p.59), so Poison's per-action HP loss
+    // and Curse's per-action mishap chance (p.66-67) apply to it like the first part.
+    const { applyPoisonDrain, rollCurseMishap } = await import("../helpers/effects.mjs");
+    await applyPoisonDrain(actor);
+    await rollCurseMishap(actor);
+    return actor.system.hp.value > 0;
   }
 
   // True when a firearm is equipped and has at least one round chambered (p.63).

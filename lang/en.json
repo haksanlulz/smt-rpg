@@ -109,6 +109,7 @@
   "SMT.Combat.PlanAttack": "{name}: base TN {tn}%. Each Fate Point adds 20 before division. Repeating an action requires at least 100% for two parts or over 200% for three; targets stay the same.",
   "SMT.Combat.NextNPC": "Next NPC action",
   "SMT.Combat.AcceptCheck": "Accept roll",
+  "SMT.Combat.SummonCount": "How many does this summon call? (0 cancels)",
   "SMT.Combat.SummonFailed": "The summoned tokens could not be placed. Their newly created actors and tokens were removed.",
   "SMT.Grid.Setting": "Advanced square-grid combat",
   "SMT.Grid.SettingHint": "Enable page 71 movement, ranges, line of sight and occupancy. Prepares the current scene; use Prepare grid on other scenes to set 2-meter squares and one-square character tokens.",

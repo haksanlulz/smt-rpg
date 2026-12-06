@@ -91,3 +91,11 @@ export function isMuteSealed(system) {
   if (CONFIG.SMT.muteBlockedSkillTypes.includes(type)) return true;
   return ["recovery", "support", "debuff"].includes(type) && system?.cost?.resource === "mp";
 }
+
+// Panic "is present even if you choose to do nothing at all" (p.67). A panicked
+// combatant whose turn passes with no action spent under that turn's key rolls once at
+// the end of the turn. A dodge is not one of the actions p.63 lists, so it never rolls.
+export function idlePanicCheck(ailment, ledger, turnKey) {
+  if (ailment !== "panic" || !turnKey) return false;
+  return !(ledger?.key === turnKey && Number(ledger.spent) > 0);
+}

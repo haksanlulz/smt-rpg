@@ -23,7 +23,7 @@ export async function bossSkillPlan(actor, name) {
       if (names.some(n => !demonStatsFor(n))) return { blocked: true };
       plan.names = names;
     } else {
-      plan.copies = key === "replicate" ? Math.max(0, CONFIG.SMT.bossSkills[key].maxCopies - copies) : 1;
+      plan.copies = key === "replicate" ? Math.max(0, CONFIG.SMT.bossSkills[key].maxCopies - copies) : await chooseSummonCount(actor, key);
       if (!plan.copies) return { blocked: true };
     }
     if (tacticalGridEnabled(scene)) {
@@ -33,6 +33,27 @@ export async function bossSkillPlan(actor, name) {
     }
   }
   return plan;
+}
+
+// The summon count the stat block prints for this caster, or 1 when it prints none.
+export function printedSummonCount(actor, key) {
+  const name = String(actor?.flags?.["smt-rpg"]?.sourceStatblock?.name ?? actor?.getFlag?.("smt-rpg", "sourceStatblock")?.name ?? actor?.name ?? "")
+    .trim().toLowerCase();
+  return Number(CONFIG.SMT.bossSkills[key]?.printedCopies?.[name]) || 1;
+}
+
+// Unnamed summons (Gather, Night Howls, Wild Laughter) print no count; the GM sets one,
+// starting from the printed figure. Without a dialog the printed figure stands.
+export async function chooseSummonCount(actor, key) {
+  const fallback = printedSummonCount(actor, key);
+  const dialog = foundry.applications.api?.DialogV2;
+  if (!dialog) return fallback;
+  const chosen = await dialog.prompt({
+    window: { title: game.i18n.localize("SMT.Combat.SummonCount") },
+    content: `<input type="number" name="count" min="0" step="1" value="${fallback}">`,
+    ok: { label: game.i18n.localize("SMT.Talk.Choose"), callback: (_event, button) => Number(button.form.elements.count.value) }
+  }).catch(() => 0);
+  return Math.max(0, Math.floor(Number(chosen) || 0));
 }
 
 export async function executeBossSkill(plan) {

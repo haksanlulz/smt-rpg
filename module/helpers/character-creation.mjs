@@ -10,12 +10,25 @@ const repeatable = name => CONFIG.SMT.creation.repeatableSkills.some(value => sk
 // Why a skill dropped on a sheet is refused, as a lang key, or null to allow it.
 // Re-sorting a skill the actor already has is never refused, even on a full sheet;
 // a second copy of a known skill is refused like a duplicate level-up pick (p.34).
+//
+// A printed user restriction ("Aciel Only", p.96) binds a player's drop; the GM may
+// still author any skill onto any sheet.
 export function skillDropRefusal(actor, item) {
   if (item?.type !== "skill" || item.parent === actor) return null;
   const skills = actor.items.filter(i => i.type === "skill");
   if (!repeatable(item.name) && skills.some(i => skillKey(i.name) === skillKey(item.name))) return "SMT.Warnings.SkillKnown";
+  if (!game.user?.isGM && !restrictionAllows(actor, item)) return "SMT.Creation.RestrictedSkill";
   if (skills.length >= CONFIG.SMT.skillCap) return "SMT.Warnings.SkillCap";
   return null;
+}
+
+// The species a skill is restricted to, or "" when it has none.
+export const skillRestriction = item => String(item?.system?.userRestriction ?? "")
+  .replace(/\s+only\b/gi, "").replace(/^fiends$/i, "fiend").trim();
+function restrictionAllows(actor, item) {
+  const restriction = skillRestriction(item);
+  return !restriction || [actor.name, actor.getFlag?.("smt-rpg", "sourceStatblock")?.name, actor.type]
+    .some(value => value && skillKey(value) === skillKey(restriction));
 }
 
 export async function chooseValue(title, choices, { optional = false } = {}) {
@@ -63,10 +76,8 @@ export async function learnChosenSkill(actor, name, { replacement, native = fals
     ui.notifications.warn(game.i18n.format("SMT.Magatama.LearnUnknown", { skills: unknown.join(", ") }));
     return [];
   }
-  const restriction = items[0]?.system.userRestriction?.replace(/\s+only\b/gi, "").replace(/^fiends$/i, "fiend").trim();
-  if (!native && restriction && ![actor.name, actor.getFlag?.("smt-rpg", "sourceStatblock")?.name, actor.type]
-    .some(value => value && skillKey(value) === skillKey(restriction))) {
-    ui.notifications.warn(game.i18n.format("SMT.Creation.RestrictedSkill", { restriction })); return [];
+  if (!native && !restrictionAllows(actor, items[0])) {
+    ui.notifications.warn(game.i18n.format("SMT.Creation.RestrictedSkill", { restriction: skillRestriction(items[0]) })); return [];
   }
   const owned = actor.items.filter(item => item.type === "skill");
   if (owned.length >= CONFIG.SMT.skillCap) {

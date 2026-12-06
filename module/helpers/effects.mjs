@@ -67,7 +67,11 @@ async function rollBuffMagnitude(stacks, source, label) {
 
 // Apply a -kaja/-nda buff (p.96): roll buffDie per new stack, honour the shared
 // per-axis cap, accumulate the signed magnitude into one ADD change per moved axis.
-export async function applyBuff(actor, key, { stacks = 1, source = null } = {}) {
+//
+// `shared` ({}), when given, makes one cast roll once: the first target's roll is kept
+// on it and reused for every later target that adds the same number of stacks (p.96:
+// one skill, one effect roll, like the healing spells' one power roll).
+export async function applyBuff(actor, key, { stacks = 1, source = null, shared = null } = {}) {
   const def = SMT.buffs[key];
   if (!actor || !def) return null;
   if (!canModifyEffects(actor)) {
@@ -87,7 +91,9 @@ export async function applyBuff(actor, key, { stacks = 1, source = null } = {}) 
     return { capped: true, key, label: def.label, sign: def.sign, targetName: actor.name };
   }
 
-  const { total: rolled, rolls } = await rollBuffMagnitude(added, source, game.i18n.localize(def.label));
+  const reuse = shared?.roll && shared.roll.added === added ? shared.roll : null;
+  const { total: rolled, rolls } = reuse ?? await rollBuffMagnitude(added, source, game.i18n.localize(def.label));
+  if (shared && !reuse) shared.roll = { added, total: rolled, rolls };
   const newStacks = prior + added;
 
   const magnitude = magnitudeOf(existing) + (rolled * def.sign);
@@ -131,7 +137,7 @@ export async function applyBuff(actor, key, { stacks = 1, source = null } = {}) 
 
 // Provoke (p.105): a foe loses 1d10 resistance but gains the same amount to BOTH physical and
 // magical power (one non-exploding roll, the "reckless" debuff). Stored as a removable smt-rpg effect.
-export async function applyProvoke(actor, { source = null } = {}) {
+export async function applyProvoke(actor, { source = null, shared = null } = {}) {
   if (!actor) return null;
   if (!canModifyEffects(actor)) {
     ui.notifications.warn(game.i18n.localize("SMT.Warnings.NoPermission"));
@@ -140,12 +146,16 @@ export async function applyProvoke(actor, { source = null } = {}) {
   // The four-application limit covers every buff and debuff (p.96), Provoke included.
   const applied = Array.from(actor.effects ?? []).filter(e => !e.disabled && e.getFlag(FLAG_SCOPE, BUFF_KEY)?.effect === "provoke").length;
   if (applied >= SMT.buffMaxStacks) return { capped: true, targetName: actor.name };
-  let roll = await new Roll("1d10").evaluate();
-  if (source) {
-    const { settleFateRoll } = await import("./fate.mjs");
-    ({roll} = await settleFateRoll(source, roll, { label: game.i18n.localize("SMT.Buff.Provoke"), formula: "1d10" }));
+  let amount = shared?.amount;
+  if (amount === undefined) {
+    let roll = await new Roll("1d10").evaluate();
+    if (source) {
+      const { settleFateRoll } = await import("./fate.mjs");
+      ({roll} = await settleFateRoll(source, roll, { label: game.i18n.localize("SMT.Buff.Provoke"), formula: "1d10" }));
+    }
+    amount = Math.max(1, Number(roll.total) || 1);
+    if (shared) shared.amount = amount;
   }
-  const amount = Math.max(1, Number(roll.total) || 1);
   const label = game.i18n.localize("SMT.Buff.Provoke");
   await actor.createEmbeddedDocuments("ActiveEffect", [{
     name: `${label} (−${amount} resist / +${amount} power)`,
