@@ -201,12 +201,13 @@ function ok(cond, label) { eq(!!cond, true, label); }
 
 // Combat-end rewards (p.46, p.48)
 {
-  // sanitizeRewardValue: floor, clamp [0, max], non-finite -> 0.
+  // p.48 specifies no reward cap. Reject invalid numbers, retain safe amounts.
   eq(sanitizeRewardValue(12.9), 12, "reward value floors");
   eq(sanitizeRewardValue(-5), 0, "negative reward clamps to 0");
   eq(sanitizeRewardValue(NaN), 0, "NaN reward collapses to 0");
   eq(sanitizeRewardValue(Infinity), 0, "non-finite reward collapses to 0 (matches the chat/HP guards)");
-  eq(sanitizeRewardValue(5e9), SMT.rewards.maxValue, "oversized finite reward clamps to max");
+  eq(sanitizeRewardValue(5e9), 5e9, "large safe reward retains the book amount");
+  eq(sanitizeRewardValue(Number.MAX_SAFE_INTEGER + 1), 0, "unsafe input is rejected");
 
   // expMultiplierForGap (p.48 "Notice"): 1 below the 10-level threshold; doubles
   // once per full 10 levels of gap at or above it.

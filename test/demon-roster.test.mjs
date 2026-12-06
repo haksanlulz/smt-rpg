@@ -85,16 +85,17 @@ const fusable = roster.filter(d => !d.boss);
     if (!pool.length) continue;
     for (let lvl = 1; lvl <= 99; lvl += 7) {
       const got = resultDemonFor(clan, lvl);
-      const want = pool.find(d => d.level >= lvl) ?? pool[pool.length - 1];
+      const want = pool.find(d => d.level >= lvl);
+      if (!want) { eq(got, null, `no result exists above the clan ceiling (${clan}, ${lvl})`); continue; }
       if (!got) { failed++; failures.push(`resultDemonFor(${clan}, ${lvl}) returned null`); continue; }
       ok(got.clan === clan, `result stays in the requested clan (${clan}, ${lvl})`);
       eq(got.name, want.name, `lowest demon at or above the level (${clan}, ${lvl})`);
     }
   }
 
-  // Above the clan ceiling there is nothing higher; the top demon is the result.
+  // p.80 requires a demon at or above the target; above the ceiling is invalid.
   const top = deity[deity.length - 1];
-  eq(resultDemonFor("deity", 99)?.level, top.level, "above the ceiling yields the highest demon in the clan");
+  eq(resultDemonFor("deity", 99), null, "above the ceiling yields no result");
 }
 
 // --- exception demons (p.80) ----------------------------------------------
@@ -165,6 +166,8 @@ const fusable = roster.filter(d => !d.boss);
       attempted++;
       const level = computeFusionLevel(a.level, b.level);
       const result = resultDemonFor(clan, level);
+      const expected = fusable.filter(d => d.clan === clan && d.level >= level && !isExceptionDemon(d.name)).sort((a, b) => a.level - b.level)[0];
+      eq(result?.name ?? null, expected?.name ?? null, `${a.name} x ${b.name}: exact at-or-above oracle`);
       if (!result) continue;          // result clan may have no fusable members
       resolved++;
       ok(result.clan === clan, `${a.name} x ${b.name}: named demon is in the result clan`);
@@ -173,7 +176,7 @@ const fusable = roster.filter(d => !d.boss);
     }
   }
   ok(attempted >= 100, `cross-clan pairs exercised (${attempted} >= 100)`);
-  ok(resolved >= attempted * 0.9, `pairs naming a demon (${resolved}/${attempted})`);
+  ok(resolved > 0, `valid pairs name imported demons (${resolved}/${attempted})`);
 }
 
 console.log(`\nsmt-rpg demon-roster tests: ${passed} passed, ${failed} failed`);

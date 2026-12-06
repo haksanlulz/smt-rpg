@@ -167,7 +167,8 @@ const combat = readFileSync(join(ROOT, "module/helpers/combat.mjs"), "utf8");
 ok(combat.includes("pinholeResistance(") && combat.includes("pinholeDodgeTn("),
   "the attack pipeline applies both Pinhole halvings");
 const item = readFileSync(join(ROOT, "module/documents/item.mjs"), "utf8");
-ok(item.includes("godsCurseAilment("), "God's Curse rolls its d10 at use time");
+const sequence = readFileSync(join(ROOT, "module/helpers/combat-sequence.mjs"), "utf8");
+ok(sequence.includes("godsCurseAilment("), "God's Curse rolls its d10 after the check is committed");
 ok(item.includes("analyzeOutcome("), "Analyze contests its power roll");
 ok(/widensCrit/.test(item), "Deadly Fury's widened crit reaches the check");
 

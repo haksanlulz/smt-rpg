@@ -82,6 +82,11 @@ const MUTATIONS = [
       s + '\nexport function ghost(m) { return m.getFlag("smt-rpg", "flagWithNoWriter"); }\n')
   },
   {
+    rung: "C8b spread flag writer", expect: "C8b",
+    apply: (d) => edit(d, "module/helpers/rewards.mjs", s =>
+      s.replace("rewardLootReceipt: receipt", "wrongRewardLootReceipt: receipt"))
+  },
+  {
     rung: "C9b orphan spec", expect: "C9b",
     apply: (d) => edit(d, "GAUNTLET.md", s =>
       s + "\n### SPEC an-orphan-spec-with-no-check\n```\nGiven nothing\nWhen nothing\nThen nothing\n```\n")

@@ -1,0 +1,15 @@
+import assert from "node:assert/strict";
+import { loadCharacterOptions } from "../module/helpers/character-options.mjs";
+let saved = {}, fetches = 0, writes = 0;
+const imported = { subclasses: { fixture: { skills: [] } }, extraSkills: [], starterDemons: [] };
+globalThis.game = { user: { isGM: true }, settings: { get: () => saved, set: async (s,k,v) => { saved=v; writes++; } } };
+globalThis.fetch = async () => { fetches++; return { ok: true, json: async () => ({ options: structuredClone(imported) }) }; };
+assert.deepEqual(await loadCharacterOptions(), imported);
+assert.equal(writes, 1);
+assert.deepEqual(await loadCharacterOptions(), imported);
+assert.equal(fetches, 1, "persisted browser import wins over local data");
+saved={}; game.user.isGM=false;
+await loadCharacterOptions(); assert.equal(fetches,1,"players cannot race world metadata writes");
+game.user.isGM=true; globalThis.fetch=async()=>({ok:false});
+assert.deepEqual(await loadCharacterOptions(),{});
+console.log("Character options source: 4 checks passed");

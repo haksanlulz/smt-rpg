@@ -263,6 +263,15 @@ const HBS_SRC = new Map(HBS.map(f => [f, readFileSync(f, "utf8")]));
     for (const m of src.matchAll(/\[\s*([A-Za-z_$][\w$]*)\s*\]\s*:\s*\{\s*\[\s*([A-Za-z_$][\w$]*)\s*\]\s*:/g)) {
       if (lookup(m[1]) === "smt-rpg") writes.add(lookup(m[2]));
     }
+    // Creation payloads may preserve existing flags with a spread before adding
+    // named keys. Inspect flat scope objects property-by-property; a spread's
+    // referenced identifiers are not themselves flag writers.
+    for (const scope of src.matchAll(/(?:\[\s*([A-Za-z_$][\w$]*)\s*\]|(["']smt-rpg["']))\s*:\s*\{([^{}]*)\}/g)) {
+      if (lookup(scope[1] ?? scope[2]) !== "smt-rpg") continue;
+      for (const key of scope[3].matchAll(/(?:^|,)\s*(?:([A-Za-z_$][\w$]*)|["']([A-Za-z0-9_]+)["']|\[\s*([A-Za-z_$][\w$]*)\s*\])\s*:/g)) {
+        writes.add(key[1] ?? key[2] ?? lookup(key[3]));
+      }
+    }
   }
   ok(reads.size >= 3, `C8a flag reads found (${reads.size} >= 3)`);
   eq([...reads].filter(k => !writes.has(k)).sort(), [], "C8b every smt-rpg flag read has a writer somewhere");

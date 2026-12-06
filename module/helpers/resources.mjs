@@ -20,3 +20,12 @@ export function resolveResourceMax({ stat, level, multiplier, override } = {}) {
   const mult = Number(multiplier) || 0;
   return Math.max(1, Math.floor((s + lvl) * mult));
 }
+
+// An imported arithmetic exception preserves the printed discrepancy, while
+// ordinary growth and newly learned multiplier passives continue to function.
+// A different hand-authored maximum, or a boss's HP/MP, remains absolute.
+export function printedGrowthOverride({ override, printed, printedBase, currentBase, enabled } = {}) {
+  if (!enabled || !Number.isFinite(printed) || !Number.isFinite(printedBase)
+      || !Number.isFinite(currentBase) || override <= 0 || override !== printed) return override;
+  return Math.max(1, Math.floor(currentBase + printed - printedBase));
+}

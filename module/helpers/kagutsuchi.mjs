@@ -15,12 +15,15 @@
 // advances on its own — the track is state the GM owns, and the automatic +1 is scoped
 // to the two events the book names.
 //
-// ─── The parenthetical numbers on the printed chart are NOT mechanics ─────────
-// p.301 prints "Phase 0 (1) / Phase 1 (2) / Phase 3 (3) / Phase 5 (4) / Phase 7 (5) /
-// Phase 8 (6) / Phase 9 (7) / Phase 11 (8) / Phase 13 (9) / Phase 15 (0)". Ten labels
-// against sixteen phases, and no rule anywhere reads them — they index the moon artwork
-// on the chart. They are named here so a later reader does not mistake the gap for
-// something this file dropped.
+// p.56: the parenthesized d10 faces select a random phase outside fixed progression.
+export const randomPhase = roll => CONFIG.SMT.kagutsuchi.randomPhases[(roll === 0 ? 10 : roll) - 1] ?? null;
+export async function randomizeKagutsuchi() {
+  if (!game.user.isGM) return null;
+  const roll = await new Roll("1d10").evaluate();
+  const phase = randomPhase(roll.total);
+  await game.settings.set("smt-rpg", "kagutsuchiPhase", phase);
+  return phase;
+}
 
 // How many steps the advance crosses phase 0. Starting ON New and moving away is not
 // "passing" it; landing on it is, and so is a full 16-step cycle back to it.
@@ -119,7 +122,22 @@ export async function advanceKagutsuchi(steps = 1, { reason = "scene" } = {}) {
     })}</p>${isFull(to) ? `<p><em>${game.i18n.localize("SMT.Kagutsuchi.FullNotice")}</em></p>` : ""}</div>`
   });
 
-  for (let i = 0; i < passings; i++) await runNewPassingCheck();
+  // Poison outside combat: "for each Kagutsuchi phase (i.e., each scene), you lose 1d10
+  // HP" (p.66). One drain per step moved, for each poisoned party member.
+  const { advancePartyCycle, activePartyActors } = await import("./party.mjs");
+  if (!game.combat?.started) {
+    const { applyPoisonDrain } = await import("./effects.mjs");
+    const moved = Number.isFinite(steps) && steps > 0 ? Math.floor(steps) : 0;
+    for (let i = 0; i < moved; i++) {
+      for (const actor of activePartyActors()) await applyPoisonDrain(actor);
+    }
+  }
+  for (let i = 0; i < passings; i++) {
+    await advancePartyCycle();
+    const { clearExplorationEffects } = await import("./exploration-effects.mjs");
+    await clearExplorationEffects();
+    if (game.settings.get("smt-rpg", "dungeonMode")) await runNewPassingCheck();
+  }
   return { from, to, passings };
 }
 
@@ -128,9 +146,9 @@ export async function advanceKagutsuchi(steps = 1, { reason = "scene" } = {}) {
 // neither ("the party encounters enemy demons", "something beneficial happens") in terms
 // any system could resolve. Rolling is the automatable half; what happens is the GM's.
 export async function runNewPassingCheck() {
-  const { combatantSide, outcomeFromCheck } = await import("./encounter.mjs");
-
-  const pcs = game.actors.filter(a => a.hasPlayerOwner && combatantSide(a) === "pcs");
+  const { outcomeFromCheck } = await import("./encounter.mjs");
+  const { activePartyActors } = await import("./party.mjs");
+  const pcs = activePartyActors();
   if (!pcs.length) return null;
 
   const results = [];

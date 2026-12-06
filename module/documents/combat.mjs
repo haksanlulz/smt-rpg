@@ -1,25 +1,104 @@
 // SMTCombat: initiative tie-break via a stored die-off (p.63), since core breaks ties by name/id.
+import { settleFateRoll } from "../helpers/fate.mjs";
+import { evaluateInitiativeRoll } from "../helpers/power.mjs";
 
 const FLAG_SCOPE = "smt-rpg";
 const TIEBREAK_KEY = "initiativeTieBreak";
 
 export default class SMTCombat extends Combat {
 
+  // Foundry awaits this only on the deleting client. Reward receipts must be
+  // persisted while the Combat exists; a post-delete hook is too late. A failed
+  // payout leaves the document and its pending plan available for a safe retry.
+  async _preDelete(options, user) {
+    const allowed = await super._preDelete(options, user);
+    if (allowed === false) return false;
+    if (game.user.isGM) {
+      const { finishCombatRewardsBeforeDelete } = await import("../helpers/rewards.mjs");
+      await finishCombatRewardsBeforeDelete(this, { autoGrant: game.settings.get("smt-rpg", "autoGrantRewards") });
+    }
+    return allowed;
+  }
+
   // Roll initiative, then stamp each combatant with a flat tie-break die (p.63).
   async rollInitiative(ids, options = {}) {
-    await super.rollInitiative(ids, options);
+    const idList = typeof ids === "string" ? [ids] : ids;
+    const updates = [], messages = [];
+    // Core commits initiative immediately after evaluation. Settle p.59 Fate
+    // first, then preserve its updateTurn and hidden-message behavior.
+    for (const id of idList) {
+      const combatant = this.combatants.get(id);
+      if (!combatant?.isOwner) continue;
+      const roll = await evaluateInitiativeRoll(combatant.actor, combatant.getInitiativeRoll(options.formula ?? null));
+      updates.push({ _id: id, initiative: roll.total });
+      const message = await roll.toMessage(foundry.utils.mergeObject({
+        speaker: ChatMessage.getSpeaker({ actor: combatant.actor, token: combatant.token, alias: combatant.name }),
+        flavor: game.i18n.format("COMBAT.RollsInitiative", { name: foundry.utils.escapeHTML(combatant.name) }),
+        flags: { core: { initiativeRoll: true } }
+      }, options.messageOptions ?? {}), { create: false, messageMode: options.messageMode ?? (combatant.hidden ? "gm" : undefined) });
+      if (messages.length) message.sound = null;
+      messages.push(message);
+    }
+    if (updates.length) {
+      await this.updateEmbeddedDocuments("Combatant", updates, { turnEvents: false,
+        ...(options.updateTurn === false ? { combatTurn: this.turn } : {}) });
+      await ChatMessage.create(messages);
+    }
+    return this.resolveInitiativeTies(idList);
+  }
 
+  // Encounter ambush/back-attack batches already evaluated their main rolls.
+  // Resolve only the p.63 die-off here, preserving those results and modifiers.
+  async resolveInitiativeTies(ids) {
     const idList = typeof ids === "string" ? [ids] : ids;
     const die = `1d${CONFIG.SMT.initiativeTieBreakDie}`;
-    const updates = [];
+    const results = new Map(), before = new Map();
+    for (const combatant of this.combatants) {
+      const old = combatant.getFlag(FLAG_SCOPE, TIEBREAK_KEY);
+      results.set(combatant.id, Array.isArray(old) ? [...old] : Number.isFinite(old) ? [old] : []);
+      before.set(combatant.id, JSON.stringify(results.get(combatant.id)));
+    }
+    // A player may only write the combatants it owns. A tie that includes someone
+    // else's combatant is left for the GM's client to break, rather than half-written.
+    const canWrite = c => game.user?.isGM || c?.isOwner === true;
+    const skipped = new Set();
     for (const id of idList) {
       const combatant = this.combatants.get(id);
       // Only stamp combatants that actually have an initiative to tie on.
       if (!combatant || combatant.initiative === null) continue;
-      const roll = await new Roll(die).evaluate();
-      updates.push({ _id: id, [`flags.${FLAG_SCOPE}.${TIEBREAK_KEY}`]: roll.total });
+      results.set(id, []);
     }
-    if (updates.length) await this.updateEmbeddedDocuments("Combatant", updates);
+    // A second tie is still a tie: repeat the die-off within just that tied group.
+    // Store the roll history so comparisons preserve already-resolved groups.
+    while (true) {
+      const groups = new Map();
+      for (const c of this.combatants) {
+        if (!Number.isFinite(c.initiative)) continue;
+        const key = `${c.initiative}:${results.get(c.id).join(",")}`;
+        const group = groups.get(key) ?? []; group.push(c.id); groups.set(key, group);
+      }
+      const tied = [];
+      for (const [key, group] of groups) {
+        if (group.length < 2 || skipped.has(key)) continue;
+        if (group.every(id => canWrite(this.combatants.get(id)))) tied.push(group);
+        else skipped.add(key);
+      }
+      if (!tied.length) break;
+      for (const group of tied) for (const id of group) {
+        const combatant = this.combatants.get(id);
+        let roll = await new Roll(die).evaluate();
+        ({ roll } = await settleFateRoll(combatant.actor, roll, {
+          formula: die, label: game.i18n.localize("SMT.Combat.InitiativeTie")
+        }));
+        results.get(id).push(roll.total);
+      }
+    }
+    // Only what changed: rewriting every combatant's flag would be a permission error
+    // on a player client and a no-op write on the GM's.
+    const tieUpdates = [...results]
+      .filter(([id, value]) => JSON.stringify(value) !== before.get(id) && canWrite(this.combatants.get(id)))
+      .map(([id, value]) => ({ _id: id, [`flags.${FLAG_SCOPE}.${TIEBREAK_KEY}`]: value }));
+    if (tieUpdates.length) await this.updateEmbeddedDocuments("Combatant", tieUpdates);
     return this;
   }
 
@@ -30,11 +109,13 @@ export default class SMTCombat extends Combat {
     const ib = Number.isFinite(b.initiative) ? b.initiative : -Infinity;
     if (ia !== ib) return ib - ia;
 
-    const ta = Number(a.getFlag(FLAG_SCOPE, TIEBREAK_KEY));
-    const tb = Number(b.getFlag(FLAG_SCOPE, TIEBREAK_KEY));
-    const va = Number.isFinite(ta) ? ta : -Infinity;
-    const vb = Number.isFinite(tb) ? tb : -Infinity;
-    if (va !== vb) return vb - va;
+    const asRolls = value => Array.isArray(value) ? value : Number.isFinite(value) ? [value] : [];
+    const ta = asRolls(a.getFlag(FLAG_SCOPE, TIEBREAK_KEY));
+    const tb = asRolls(b.getFlag(FLAG_SCOPE, TIEBREAK_KEY));
+    for (let i = 0; i < Math.max(ta.length, tb.length); i++) {
+      const va = ta[i] ?? -Infinity, vb = tb[i] ?? -Infinity;
+      if (va !== vb) return vb - va;
+    }
 
     return super._sortCombatants(a, b);
   }

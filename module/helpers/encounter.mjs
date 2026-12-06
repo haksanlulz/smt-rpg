@@ -18,6 +18,8 @@
 // aggressor +1d10 initiative; they differ in what happens to the victim, and modelling
 // them as separate booleans is how the shared clause drifts.
 
+import { allegiance, activePartyActors } from "./party.mjs";
+import { evaluateInitiativeRoll } from "./power.mjs";
 export const ENCOUNTER_OUTCOMES = ["critical", "success", "failure", "autoFail", "fumble"];
 
 // What one PC's Luck check contributes (p.70): Critical +2, Success +1, Failure -1,
@@ -123,13 +125,29 @@ export function combatantSide(actor) {
   return actor?.hasPlayerOwner ? "pcs" : "demons";
 }
 
+// p.110 passives refer to awareness/notice checks, not the encounter-total chart.
+export async function noticeCheck(actor, { stat = "luck", ambush = false } = {}) {
+  if (!Object.hasOwn(CONFIG.SMT.stats, stat)) return null;
+  const { resolvePassiveEffect } = await import("./passives.mjs");
+  let bonus = 0;
+  for (const item of actor.items) {
+    const effect = resolvePassiveEffect(item, CONFIG.SMT.passiveEffects)?.entry;
+    if (effect?.kind === "noticeTn" || (ambush && effect?.kind === "awarenessTn")) bonus += Number(effect.value) || 0;
+  }
+  return actor.rollPercentile((actor.system[stat + "TN"] ?? 0) + bonus,
+    game.i18n.localize(ambush ? "SMT.Encounter.Awareness" : "SMT.Encounter.Notice"));
+}
+
 // Map a percentile result to the chart's outcome vocabulary. The evaluator already
 // distinguishes all five; this only renames them, and exists so the mapping lives next
 // to the table it feeds rather than inline at the call site.
-export function outcomeFromCheck({ isFumble = false, isCritical = false, isSuccess = false, result = 0 } = {}) {
+// The check's own cssClass is the authority when present: Curse widens the auto-fail
+// band (p.67), which only the check itself knows about.
+export function outcomeFromCheck({ isFumble = false, isCritical = false, isSuccess = false, result = 0, cssClass } = {}) {
   if (isFumble) return "fumble";
   if (isCritical) return "critical";
   if (isSuccess) return "success";
+  if (cssClass === "auto-fail") return "autoFail";
   return result >= CONFIG.SMT.check.autoFailMin ? "autoFail" : "failure";
 }
 
@@ -145,7 +163,8 @@ export async function runEncounterCheck(combat, { pcsPrepared = false, demonsPre
   if (!combat || !game.user.isGM) return null;
 
   const tnShift = surpriseTnModifier({ pcsPrepared, demonsPrepared });
-  const pcs = combat.combatants.filter(c => c.actor && combatantSide(c.actor) === "pcs");
+  const activeIds = new Set(activePartyActors().map(a => a.id));
+  const pcs = combat.combatants.filter(c => c.actor && activeIds.has(c.actor.id));
   if (!pcs.length) {
     ui.notifications.warn(game.i18n.localize("SMT.Encounter.NoPCs"));
     return null;
@@ -189,14 +208,13 @@ export async function applyEncounterEffect(combat, effect) {
   for (const combatant of combat.combatants) {
     const actor = combatant.actor;
     if (!actor) continue;
-    const side = combatantSide(actor);
+    const side = allegiance(actor, combatant);
 
     // Initiative: the aggressor adds a die, a back-attacked side loses its roll
     // entirely (p.71). Rolled here rather than left to the tracker, because the
     // treatment has to be in place before anyone acts.
     const treatment = initiativeTreatment(effect, side);
-    const roll = new Roll(treatment.formula, actor.getRollData());
-    await roll.evaluate();
+    const roll = await evaluateInitiativeRoll(actor, treatment.formula);
     await combat.updateEmbeddedDocuments("Combatant", [{ _id: combatant.id, initiative: roll.total }]);
 
     if (defenseless(effect, side)) {
@@ -214,5 +232,7 @@ export async function applyEncounterEffect(combat, effect) {
       touched++;
     }
   }
+  // p.63's die-off applies after every side's p.71 initiative is known.
+  await combat.resolveInitiativeTies(combat.combatants.map(c => c.id));
   return touched;
 }

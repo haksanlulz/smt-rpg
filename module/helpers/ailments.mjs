@@ -81,3 +81,21 @@ export function incomingDamageMultiplier(ailment, element) {
   if (ailment === "fly") return SMT.fly.damageMultiplier;
   return 1;
 }
+
+// Whether Mute seals a skill (p.66: "spells or magic attack skills"). The Spell Skills
+// list (p.97-102) carries the healing, buff and debuff spells as well as the attack
+// spells; the importer types those recovery/support/debuff, so an MP-costed skill of
+// those types is a spell too. HP-costed physical and firearm skills stay usable.
+export function isMuteSealed(system) {
+  const type = system?.skillType;
+  if (CONFIG.SMT.muteBlockedSkillTypes.includes(type)) return true;
+  return ["recovery", "support", "debuff"].includes(type) && system?.cost?.resource === "mp";
+}
+
+// Panic "is present even if you choose to do nothing at all" (p.67). A panicked
+// combatant whose turn passes with no action spent under that turn's key rolls once at
+// the end of the turn. A dodge is not one of the actions p.63 lists, so it never rolls.
+export function idlePanicCheck(ailment, ledger, turnKey) {
+  if (ailment !== "panic" || !turnKey) return false;
+  return !(ledger?.key === turnKey && Number(ledger.spent) > 0);
+}

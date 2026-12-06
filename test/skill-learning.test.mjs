@@ -108,8 +108,8 @@ eq(magatamaLearnPlan({ skillList: [{ learnLevel: 3 }], level: 10 }).learn, [],
 // ---------------------------------------------------------- the builder (pure)
 
 eq(targetsFrom("Deal Fire damage to 1 target."), "1", "a single-target effect reads as 1");
-eq(targetsFrom("Deal Fire damage to all targets."), "All", "an all-target effect reads as All");
-eq(targetsFrom("Deal Phys damage to all enemies."), "All", "...including 'all enemies'");
+eq(targetsFrom("Deal Fire damage to all targets."), "All Foes", "an all-target attack selects foes (p96)");
+eq(targetsFrom("Deal Phys damage to all enemies."), "All Foes", "...including 'all enemies'");
 eq(targetsFrom("Deal Fire damage to 1 target.", "3"),
   "3", "the stat-block column wins over the sentence when present");
 
@@ -141,8 +141,8 @@ eq(built.power, 10, "power is the ch4 potency");
 eq(built.element, "ice", "element maps to the schema's key");
 eq(built.skillType, "magical-attack", "type comes from the stat block");
 eq(built.ailment, { type: "freeze", rate: 20 }, "the ailment is read out of the effect text");
-eq(built.tn, 55, "a stat-block TN is carried");
-eq(built.customTN, true, "...and marked custom, or the sheet would derive over it");
+eq(built.tn, undefined, "a transferable skill does not carry another demon's fixed TN");
+eq(built.customTN, undefined, "the owner's current statistic supplies the TN");
 eq(built.inheritanceType, "Mouth", "the inherit trait comes from the stat block");
 
 // A name the ch4 list omits still builds, because the stat blocks print it.
@@ -152,7 +152,7 @@ const corpusOnly = buildSkillSystem({
 });
 eq(corpusOnly.cost, { value: 45, resource: "mp" }, "a corpus-only skill takes its cost from the stat block");
 eq(corpusOnly.power, 30, "...and its power");
-eq(corpusOnly.targets, "All", "...and its targets");
+eq(corpusOnly.targets, "All Foes", "...and its hostile target scope");
 
 // A passive costs nothing, and must not inherit the MP default.
 eq(buildSkillSystem({ name: "P", listed: { kind: "passive", effect: "Increase HP multiplier by 1." } }).cost,
@@ -242,9 +242,7 @@ for (const s of skills) {
 }
 
 // The point of the whole unit: every Magatama, at its own top learn level, hands its
-// fiend a set of real skills. Two talk skills have no definition in the ch4 list and are
-// named here rather than allowed to look like a parse failure.
-const TALK_NOT_IMPORTED = new Set(["Jive Talk", "Stone Hunt"]);
+// fiend a set of real skills, including the separately printed talk tables.
 for (const m of magatama) {
   const top = Math.max(...m.skills.map(s => s.learnLv));
   const plan = magatamaLearnPlan({
@@ -254,7 +252,6 @@ for (const m of magatama) {
   });
   eq(plan.learn.length, m.skills.length, `${m.name}: all ${m.skills.length} skills owed at level ${top}`);
   for (const s of plan.learn) {
-    if (TALK_NOT_IMPORTED.has(s.skillName)) continue;
     const entry = entryFor(s.skillName);
     ok(entry.listed || entry.corpus, `${m.name}: ${s.skillName} has a definition`);
     const system = buildSkillSystem(entry);
@@ -263,16 +260,18 @@ for (const m of magatama) {
   }
 }
 
-// Exactly ONE Magatama skill has no definition anywhere. Both talk skills are missing
-// from the ch4 import — that table is not read — but Stone Hunt is printed on a stat
-// block and so still resolves; Jive Talk is on neither. A second name appearing here
-// means the ch4 import lost a table rather than the book omitting a skill.
+// No exceptions: Jive Talk must resolve from the talk table, and Stone Hunt's
+// full table record must supersede its abbreviated stat-block printing.
 const unresolved = magatama.flatMap(m => m.skills.map(s => s.name))
   .filter(n => !listedBy.has(skillKey(n)) && !corpusBy.has(skillKey(n)));
-eq([...new Set(unresolved)].sort(), ["Jive Talk"],
-  "Jive Talk is the only Magatama skill with no definition in either printing");
-ok(!listedBy.has(skillKey("Stone Hunt")) && corpusBy.has(skillKey("Stone Hunt")),
-  "Stone Hunt is absent from the ch4 import but recovered from the stat blocks");
+eq([...new Set(unresolved)].sort(), [], "every Magatama skill has a definition");
+for (const name of ["Jive Talk", "Stone Hunt"]) {
+  const entry = entryFor(name);
+  eq(entry.listed?.kind, "talk", `${name} is defined by the talk table`);
+  const system = buildSkillSystem(entry);
+  eq(system.skillType, SMT.talk.approachType, `${name} is an approach skill`);
+  eq(system.talk?.modifier, 20, `${name} keeps its printed negotiation modifier`);
+}
 
 console.log(`\nsmt-rpg skill-learning tests: ${passed} passed, ${failed} failed`);
 if (failed) {

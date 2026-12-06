@@ -84,6 +84,7 @@ export function parseMagatamaGrant(text) {
 
 // Build the Item `system` payload for one imported entry. Pure.
 export function buildMagatamaSystem(entry) {
+  if (entry?.system) return { system: structuredClone(entry.system), grant: { elements: {}, categories: {}, unparsed: [] } };
   const grant = parseMagatamaGrant(entry?.grant);
   const system = {
     statBonuses: { ...(entry?.statBonuses ?? {}) },
@@ -91,7 +92,10 @@ export function buildMagatamaSystem(entry) {
     categoryAffinities: { ...grant.categories },
     skillList: (entry?.skills ?? []).map(s => ({ skillName: s.name, learnLevel: s.learnLv })),
     acquisition: entry?.acquisition ?? "",
-    isStarter: !!entry?.isStarter
+    isStarter: !!entry?.isStarter,
+    price: entry?.buy ?? null,
+    sellPrice: entry?.sell ?? null,
+    priceQuantity: 1
     // `description` is deliberately left unset: it holds prose, and no prose is
     // imported. The p.39-41 paragraphs are read for their affinity clause alone.
   };
@@ -100,12 +104,26 @@ export function buildMagatamaSystem(entry) {
 
 // Load the imported Magatama. Returns null (never throws) when the file is absent,
 // which is the normal state of a fresh clone.
-export async function loadMagatamaStats() {
+export async function loadMagatamaStats({ refresh = false } = {}) {
+  if (refresh) { _cache = undefined; _loading = undefined; }
   if (_cache !== undefined) return _cache;
   if (_loading) return _loading;
 
   _loading = (async () => {
     try {
+      const pack = globalThis.game?.packs?.get("world.smt-magatama");
+      if (pack) {
+        const documents = await pack.getDocuments();
+        const entries = documents.filter(doc => doc.type === "magatama").map(doc => {
+          const { name, system } = doc.toObject();
+          return { name, system, isStarter: system.isStarter, acquisition: system.acquisition,
+            skills: system.skillList.map(s => ({ name: s.skillName, learnLv: s.learnLevel })) };
+        });
+        if (entries.length) {
+          _cache = new Map(entries.map(entry => [entry.name.toLowerCase(), entry]));
+          return _cache;
+        }
+      }
       const res = await fetch(DATA_PATH);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const payload = await res.json();

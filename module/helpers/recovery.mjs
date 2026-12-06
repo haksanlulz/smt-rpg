@@ -15,7 +15,8 @@
 
 // Which ailments a cure spec clears.
 //   "none" / empty  -> []
-//   "all"           -> every common ailment the book lists (p.68)
+//   "all"           -> every common ailment the book lists (p.68) except Fly, which
+//                       "only ends once combat ends" (p.66); Prayer (p.104) names the exception
 //   anything else    -> whitespace- or comma-separated keys; unknown keys are DROPPED
 //                       rather than passed through, so a typo cures nothing instead of
 //                       silently becoming a key the ailment slot will never hold.
@@ -23,7 +24,7 @@ export function curedAilments(spec) {
   const known = Object.keys(CONFIG.SMT.ailments);
   const raw = String(spec ?? "").trim().toLowerCase();
   if (!raw || raw === "none") return [];
-  if (raw === "all") return known.filter(a => !CONFIG.SMT.specialAilments.includes(a));
+  if (raw === "all") return known.filter(a => !CONFIG.SMT.specialAilments.includes(a) && a !== "fly");
 
   const seen = new Set();
   for (const token of raw.split(/[\s,]+/)) {

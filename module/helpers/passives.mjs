@@ -146,6 +146,18 @@ export function affinityOverrides(skills, registry) {
   return out;
 }
 
+// Some stat blocks print category changers rather than an element changer
+// (Setanta's Magic Null, p.152). They use the separate p.65 affinity axis.
+export function categoryAffinityOverrides(skills, registry) {
+  const out = {};
+  for (const skill of skills ?? []) {
+    const entry = resolvePassiveEffect(skill, registry)?.entry;
+    if (entry?.kind !== "categoryAffinityChange" || !entry.category) continue;
+    out[entry.category] = betterAffinity(out[entry.category] ?? "normal", entry.rating);
+  }
+  return out;
+}
+
 // The best counterattack passive a character holds (p.110). Counter, Retaliate and
 // Avenge are one power-up chain, so they do not stack — the highest multiplier wins.
 // Returns { id, multiplier } or null.
@@ -185,7 +197,10 @@ export function drainOnStrike(skills, registry, { hpDealt = 0, isBasicStrike = f
   if (!isBasicStrike) return 0;
   const dealt = Number.isFinite(hpDealt) && hpDealt > 0 ? Math.floor(hpDealt) : 0;
   if (!dealt) return 0;
+  return Math.floor(dealt * drainStrikeFraction(skills, registry));
+}
 
+export function drainStrikeFraction(skills, registry) {
   // Duplicates do not compound, per the Amplify group's "similar abilities do not
   // stack" — the best fraction wins, exactly like counterEffect's chain.
   let best = 0;
@@ -194,7 +209,7 @@ export function drainOnStrike(skills, registry, { hpDealt = 0, isBasicStrike = f
     if (resolved?.entry?.kind !== "drainOnStrike") continue;
     best = Math.max(best, Number(resolved.entry.value) || 0);
   }
-  return Math.floor(dealt * best);
+  return best;
 }
 
 // Attack All (p.110): "Basic strikes always target all enemies. This effect does not

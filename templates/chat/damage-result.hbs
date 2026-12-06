@@ -1,5 +1,6 @@
 <div class="smt-roll damage {{affinity}}">
   <h3>{{skillName}} — {{targetName}}</h3>
+  {{#if fateMitigation}}<p>{{fateMitigation}}</p>{{/if}}
 
   {{#if isNull}}
     <div class="roll-outcome null">{{localize "SMT.Damage.Null"}}</div>

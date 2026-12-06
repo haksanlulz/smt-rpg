@@ -94,28 +94,31 @@ export function calculateDamage({
   if (dodgeFumble) afterAffinity *= 2;
   const skipResistance = isCritical || dodgeFumble;
 
+  // `finalMultiplier` is Retaliate/Avenge (p.110), which say "Damage dealt is
+  // doubled/tripled" — the damage, not the power — and the attacker's Poison halving
+  // (p.66). It is therefore the LAST step, after resistance has already come off,
+  // unlike the crit multiplier (p.59), which the book applies to total power before
+  // affinity. A drained or repelled hit is the same damage turned around, so it
+  // scales the same way.
+  const counterScale = Number.isFinite(finalMultiplier) && finalMultiplier >= 0 ? finalMultiplier : 1;
+
   if (outcome.absolute === "drain") {
     result.isDrain = true;
     result.afterAffinity = afterAffinity;
-    result.drainedAmount = _applyResistance(afterAffinity, resistance, skipResistance);
+    result.drainedAmount = Math.floor(_applyResistance(afterAffinity, resistance, skipResistance) * counterScale);
     return result;
   }
   if (outcome.absolute === "repel") {
     result.isRepel = true;
     result.afterAffinity = afterAffinity;
     // Attacker's resistance applies on reflect (p.65).
-    result.reflectedDamage = _applyResistance(afterAffinity, attackerResistance, skipResistance);
+    result.reflectedDamage = Math.floor(_applyResistance(afterAffinity, attackerResistance, skipResistance) * counterScale);
     return result;
   }
 
   result.afterAffinity = afterAffinity;
   result.resistanceApplied = skipResistance ? 0 : resistance;
 
-  // `finalMultiplier` is Retaliate/Avenge (p.110), which say "Damage dealt is
-  // doubled/tripled" — the damage, not the power. It is therefore the LAST step,
-  // after resistance has already come off, unlike the crit multiplier (p.59), which
-  // the book applies to total power before affinity.
-  const counterScale = Number.isFinite(finalMultiplier) && finalMultiplier >= 0 ? finalMultiplier : 1;
   result.finalDamage = Math.floor(_applyResistance(afterAffinity, resistance, skipResistance) * counterScale);
 
   return result;
@@ -151,18 +154,15 @@ export function halveDamageResult({ hpBefore, hpNow, hpMax, currentDamage, divis
 }
 
 // Fractional-HP attacks (p.102-103): the target's CURRENT HP decides the outcome.
-// Returns the HP the target ends on. Rounding is the book's silence, resolved UP —
-// "reduced to half" of 1 HP stays 1 rather than becoming a kill, because the skills
-// that kill say "reduced to 1 HP" in as many words and nothing else should do it by
-// rounding. [inferred — the book prints no rounding rule]
+// Returns the HP the target ends on, rounded down by the general p.53 rule.
 export function fractionalEnd(hpBefore, kind, pct = 20) {
   const hp = _sanitize(hpBefore);
   if (hp <= 0) return 0;
   switch (kind) {
-    case "half": return Math.ceil(hp / 2);
+    case "half": return Math.floor(hp / 2);
     case "toPercent": {
       const p = Number.isFinite(pct) ? Math.min(Math.max(Math.floor(pct), 1), 99) : 20;
-      return Math.min(Math.ceil((hp * p) / 100), hp);
+      return Math.min(Math.floor((hp * p) / 100), hp);
     }
     case "toOne": return 1;
     default: return hp;
@@ -191,8 +191,10 @@ export function killConditionMet(condition, targetAilmentBefore) {
 // Drain skills (p.103): the caster recovers what the target ACTUALLY lost, per the
 // p.98 worked example (recovery measured after resistance, and an overkill drains
 // only the HP that was there). MP has no overkill concept beyond its floor at 0.
+// Life Drain drains HP "and an equal amount of MP", so when both drain the MP figure
+// is the HP actually drained, not the full damage.
 export function drainAmounts({ hpDealt = 0, mpBefore = 0, finalDamage = 0, drainsHP = false, drainsMP = false }) {
   const hpDrained = drainsHP ? _sanitize(hpDealt) : 0;
-  const mpDrained = drainsMP ? Math.min(_sanitize(mpBefore), _sanitize(finalDamage)) : 0;
+  const mpDrained = drainsMP ? Math.min(_sanitize(mpBefore), drainsHP ? hpDrained : _sanitize(finalDamage)) : 0;
   return { hpDrained, mpDrained };
 }

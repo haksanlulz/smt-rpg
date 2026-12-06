@@ -100,7 +100,7 @@ if (!existsSync(DATA)) {
     }
   }
 
-  ok(skillCount >= 1000, `skills built across the corpus (${skillCount} >= 1000)`);
+  ok(skillCount >= 450, `eligible initial skills built across the corpus (${skillCount} >= 450; future levels retained separately)`);
   eq(bad.slice(0, 10), [], `every built skill satisfies the schema (${bad.length} violations)`);
 
   // Basic Strike is the innate attack every actor already has.

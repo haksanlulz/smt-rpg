@@ -16,6 +16,45 @@
       </select>
     </div>
 
+    {{#if isTalkSkill}}
+    <div class="form-group">
+      <label>{{localize "SMT.Talk.Modifier"}}</label>
+      <input type="number" name="system.talk.modifier" value="{{system.talk.modifier}}" />
+    </div>
+    <table>
+      <caption>{{localize "SMT.Talk.ImpressType"}}</caption>
+      <thead>
+        <tr>
+          <th>{{localize "SMT.Talk.Speaker"}}</th>
+          <th>{{localize "SMT.Talk.Subject"}}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{#each system.talk.impress}}
+        <tr><td>{{speaker}}</td><td>{{subject}}</td></tr>
+        {{else}}
+        <tr><td colspan="2">{{localize "SMT.None"}}</td></tr>
+        {{/each}}
+      </tbody>
+    </table>
+    <table>
+      <caption>{{localize "SMT.Talk.OffendType"}}</caption>
+      <thead>
+        <tr>
+          <th>{{localize "SMT.Talk.Speaker"}}</th>
+          <th>{{localize "SMT.Talk.Subject"}}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{#each system.talk.offend}}
+        <tr><td>{{speaker}}</td><td>{{subject}}</td></tr>
+        {{else}}
+        <tr><td colspan="2">{{localize "SMT.None"}}</td></tr>
+        {{/each}}
+      </tbody>
+    </table>
+    {{/if}}
+
     <div class="form-row">
       <div class="form-group">
         <label>{{localize "SMT.Cost"}}</label>

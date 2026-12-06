@@ -211,8 +211,7 @@ const entry = readFileSync(join(ROOT, "smt-rpg.mjs"), "utf8");
 ok(/barriersPersistAfterCombat/.test(entry),
   "combat-end clearing is a homebrew toggle, not a hardcoded call");
 ok(/"barriersPersistAfterCombat",\s*\{[\s\S]{0,200}?default:\s*false/.test(entry),
-  "ESCAPE: it DEFAULTS to clearing — the book gives Tetraja no duration at all, so "
-  + "persisting by default would carry a free nullify into every later fight forever");
+  "the homebrew extension of timed barriers is disabled by default");
 ok(/if \(!game\.settings\.get\("smt-rpg", "barriersPersistAfterCombat"\)\) await clearBarriers/.test(entry),
   "…and the toggle gates the clear rather than merely existing");
 
@@ -226,7 +225,7 @@ const actor = readFileSync(join(ROOT, "module/documents/actor.mjs"), "utf8");
 // assertion green. Found by the 2026-08-15 assertion audit.
 ok(/await consumeBarrierCharge\(this,/.test(actor),
   "the damage pipeline is what spends the charge — nothing else sees a nullified hit");
-ok(/result\.isNull[\s\S]{0,200}?await consumeBarrierCharge/.test(actor),
+ok(/result\.isNull && \["light", "dark"\]\.includes\(element\)[\s\S]{0,500}?await consumeBarrierCharge/.test(actor),
   "ESCAPE: …and it is gated on the hit having been NULLIFIED — spending Tetraja on a "
   + "hit it did not stop is the failure the baseAffinities snapshot exists to prevent");
 

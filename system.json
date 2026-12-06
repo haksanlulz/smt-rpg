@@ -17,6 +17,7 @@
     }
   ],
   "esmodules": ["smt-rpg.mjs"],
+  "socket": true,
   "styles": ["styles/smt-rpg.css"],
   "languages": [
     {

@@ -387,6 +387,7 @@ class Importer:
 
 MAGATAMA_PAGE = 42                     # the whole table, printed rotated 90 degrees
 MAGATAMA_PROSE = (39, 41)              # the per-Magatama paragraphs, inclusive
+MAGATAMA_PRICE_PAGE = 115
 PROSE_COLUMN_SPLIT = 265.0             # the p.39-41 two-column gutter (x 240-270)
 
 # Field labels run down the RIGHT of the rotated table, one per band. A bare digit in
@@ -574,6 +575,25 @@ class MagatamaImporter:
         for d in entries:
             d["grant"] = grants.get(d["name"], "")
             d["isStarter"] = d.get("acquisition", "").lower() == "starter"
+        ws = self.words(MAGATAMA_PRICE_PAGE + PRINTED_OFFSET)
+        names = sorted(((y, w) for x, y, w in ws if 290 <= x < 350 and 100 <= y < 330))
+        prices = []
+        for y, name in names:
+            def amount(x):
+                return num(next((w for wx, wy, w in ws if abs(wx - x) <= 4 and abs(wy - y) <= 3), ""))
+            buy, sell = amount(364), amount(434)
+            if buy is None or sell is None or buy < 0 or sell < 0:
+                errs.append(f"p.115: invalid purchase/sale price for {name}")
+            else:
+                prices.append({"name": name, "buy": buy, "sell": sell})
+        if len(prices) != 14:
+            errs.append(f"p.115: expected 14 Magatama prices, got {len(prices)}")
+        for price in prices:
+            entry = next((d for d in entries if d["name"] == price["name"]), None)
+            if entry is None:
+                errs.append(f"p.115: unknown Magatama {price['name']}")
+            else:
+                entry["buy"], entry["sell"] = price["buy"], price["sell"]
         return entries, errs, ignored
 
 
@@ -601,8 +621,8 @@ def extract_grant(paragraph):
     return best
 
 
-SKILL_PAGES = (97, 110)                # the skill list proper; talk (p.112) and gear
-                                       # (p.115+) are different tables and not skills
+SKILL_PAGES = (97, 110)                # combat and passive skill tables
+TALK_PAGES = (112, 113)                # alternating metadata / full-width effect rows
 # Every column set the skill list uses, keyed by the cost resource it declares. The
 # shape IS the resource: spells print an MP column, physical skills an HP one, and
 # passives cost nothing and print neither.
@@ -777,6 +797,8 @@ class SkillListImporter:
         spends_all = cost.lower() == "all"
         if spends_all:
             cost = "0"
+        if (cell[1] or "").strip() in (DASH, "-"):
+            cost = "0"
         # Potency is the one cell the book leaves as a dash on purpose: the instant-kill
         # and pure-ailment skills (Hama, Mudo, Marin Karin) deal no damage at all, so a
         # dash is a real value and rejecting it dropped whole tables. `clean` has already
@@ -797,7 +819,76 @@ class SkillListImporter:
             row["noDamage"] = True            # printed as a dash, not as a zero
         if spends_all:
             row["spendsAll"] = True
+        note = clean(cell[5])
+        if note:
+            row["note"] = note
         return row
+
+    def page_talk_skills(self, printed):
+        """Talk metadata is bounded by the full-width effect lines, not a name-centred
+        band: a name may sit halfway between two speaker/subject profile pairs."""
+        rows = self.rows(self.words(printed + PRINTED_OFFSET))
+        headers = [(y, items) for y, items in rows
+                   if [w for _x, w in items] == ["Name", "Mod", "Use"]]
+        skills, junk = [], []
+        for hy, labels in headers:
+            sub = next(((y, items) for y, items in rows if hy < y < hy + 20
+                        and [w for _x, w in items] == ["Speaker", "Subject", "Speaker", "Subject"]), None)
+            if sub is None:
+                junk.append(f"p.{printed}: talk column header incomplete")
+                continue
+            cols = labels + sub[1]
+            name_x, mod_x, use_x, impress_x, subject_x, offend_x, offended_x = [x for x, _w in cols]
+            next_group = next((y for y, items in rows if y > sub[0]
+                               and len(items) > 1 and items[0][1] in ("Approach", "Support")
+                               and items[1][1] == "Group"), float("inf"))
+            next_header = next((y for y, _items in headers if y > hy), float("inf"))
+            stop = min(next_group, next_header)
+            body = [(y, items) for y, items in rows if sub[0] < y < stop]
+
+            def left_aligned(items):
+                return bool(items) and abs(items[0][0] - name_x) <= SKILL_COL_TOL
+
+            anchors = [(y, items) for y, items in body
+                       if any(abs(x - mod_x) <= SKILL_COL_TOL and re.fullmatch(r"\d+%", w)
+                              for x, w in items)
+                       and any(abs(x - use_x) <= SKILL_COL_TOL and w in ("Approach", "Appraoch", "Support")
+                               for x, w in items)]
+            for ai, (y, items) in enumerate(anchors):
+                next_y = anchors[ai + 1][0] if ai + 1 < len(anchors) else stop
+                effects = [(by, words) for by, words in body if y < by < next_y and left_aligned(words)]
+                effect_start = effects[0][0] if effects else next_y
+                previous_rows = [by for by, words in body if by < y and left_aligned(words)]
+                previous = previous_rows[-1] if previous_rows else sub[0]
+                profiles = [(by, words) for by, words in body if previous < by < effect_start]
+
+                def pairs(start, subject, end):
+                    out = []
+                    for _by, words in profiles:
+                        group = [(x, w) for x, w in words
+                                 if start - SKILL_COL_TOL <= x < end - SKILL_COL_TOL]
+                        if not group:
+                            continue
+                        joined = clean(" ".join(w for _x, w in group))
+                        # The printed comparisons merge the speaker and subject cells.
+                        if re.match(r"^Level (higher|lower) than\b", joined):
+                            out.append({"speaker": joined, "subject": ""})
+                        else:
+                            out.append({
+                                "speaker": clean(" ".join(w for x, w in group if x < subject - SKILL_COL_TOL)),
+                                "subject": clean(" ".join(w for x, w in group if x >= subject - SKILL_COL_TOL))})
+                    return out
+
+                name = clean(" ".join(w for x, w in items if x < mod_x - SKILL_COL_TOL))
+                use = next(w for x, w in items if abs(x - use_x) <= SKILL_COL_TOL)
+                modifier = num(next(w for x, w in items if abs(x - mod_x) <= SKILL_COL_TOL))
+                skills.append({"name": title_case(name), "kind": "talk",
+                               "use": "support" if use == "Support" else "approach", "modifier": modifier,
+                               "impress": pairs(impress_x, subject_x, offend_x),
+                               "offend": pairs(offend_x, offended_x, float("inf")),
+                               "effect": clean(" ".join(w for _by, words in effects for _x, w in words)),
+                               "page": printed})
+        return skills, junk
 
     def run(self):
         skills, junk = [], []
@@ -805,14 +896,12 @@ class SkillListImporter:
             s, j = self.page_skills(printed)
             skills.extend(s)
             junk.extend(j)
+        for printed in range(TALK_PAGES[0], TALK_PAGES[1] + 1):
+            s, j = self.page_talk_skills(printed)
+            skills.extend(s)
+            junk.extend(j)
         return skills, junk
 
-
-# Talk skills (p.112-113) are a different table with a different schema -- a
-# negotiation modifier plus impress/offend speaker and subject types -- and are NOT
-# imported here. Two Magatama teach one, so they are named rather than left to look
-# like a parse failure.
-TALK_SKILLS_NOT_IMPORTED = {"Jive Talk", "Stone Hunt"}
 
 # The book spells two skills differently between the p.42 Magatama table and the ch4
 # list. Spacing folds out on its own; the vowel does not, so it is recorded here with
@@ -851,11 +940,34 @@ def verify_skills(skills, demons, magatama, junk):
     if len(by_key) < 200:
         errs.append(f"expected at least 200 distinct skills in the ch4 list, got {len(by_key)}")
 
+    talk = [s for s in by_key.values() if s["kind"] == "talk"]
+    if len(talk) != 26:
+        errs.append(f"expected 26 distinct talk skills, got {len(talk)}")
+    for page, count in ((112, 14), (113, 12)):
+        got = sum(1 for s in talk if s["page"] == page)
+        if got != count:
+            errs.append(f"p.{page}: expected {count} talk skills, got {got}")
+    for use, count in (("approach", 16), ("support", 10)):
+        got = sum(1 for s in talk if s.get("use") == use)
+        if got != count:
+            errs.append(f"expected {count} {use} talk skills, got {got}")
+
     for s in skills:
         if re.fullmatch(r"\d+", s["name"]) or "Order #" in s["name"]:
             errs.append(f"p.{s['page']}: page furniture imported as a skill: {s['name']!r}")
         if s["kind"] == "active" and not 0 <= s["potency"] <= 999:
             errs.append(f"{s['name']}: potency {s['potency']} out of range")
+        if s["kind"] == "talk":
+            def valid_pairs(pairs):
+                return isinstance(pairs, list) and all(
+                    isinstance(p, dict) and isinstance(p.get("speaker"), str)
+                    and isinstance(p.get("subject"), str) and (p["speaker"] or p["subject"])
+                    for p in pairs)
+            if (not isinstance(s.get("name"), str) or not s["name"].strip()
+                    or s.get("use") not in ("approach", "support") or s.get("modifier") != 20
+                    or not isinstance(s.get("effect"), str) or not s["effect"].strip()
+                    or not valid_pairs(s.get("impress")) or not valid_pairs(s.get("offend"))):
+                errs.append(f"{s['name']}: malformed talk skill fields")
 
     # Cross-printing check. A column landing one place right, or a row read off its
     # neighbour, breaks agreement immediately -- and silently, otherwise.
@@ -903,8 +1015,7 @@ def verify_skills(skills, demons, magatama, junk):
     # the parse, and the runtime falls back to the corpus for exactly these. Reported
     # so the omission stays visible instead of being absorbed silently.
     in_corpus = {skill_key(row["name"]) for d in demons for row in d.get("skills", [])}
-    unknown = [n for n in wanted
-               if skill_key(n) not in by_key and n not in TALK_SKILLS_NOT_IMPORTED]
+    unknown = [n for n in wanted if skill_key(n) not in by_key]
     omitted = sorted(n for n in unknown if skill_key(n) in in_corpus)
     missing = sorted(n for n in unknown if skill_key(n) not in in_corpus)
     if missing:
@@ -913,14 +1024,6 @@ def verify_skills(skills, demons, magatama, junk):
     if omitted:
         warns.append(f"{len(omitted)} Magatama skill(s) the ch4 list omits but the stat "
                      f"blocks print (resolved from the corpus): " + ", ".join(omitted))
-    skipped_talk = sorted(n for n in wanted if n in TALK_SKILLS_NOT_IMPORTED)
-    if skipped_talk:
-        recovered = [n for n in skipped_talk if skill_key(n) in in_corpus]
-        absent = [n for n in skipped_talk if skill_key(n) not in in_corpus]
-        warns.append("talk skills are a different table and are NOT imported from ch4: "
-                     + ", ".join(skipped_talk)
-                     + (f" ({', '.join(recovered)} still resolves from a stat block)" if recovered else "")
-                     + (f" - NO definition anywhere for {', '.join(absent)}" if absent else ""))
 
     for j in junk[:8]:
         warns.append(f"row skipped as not-a-skill: {j}")
@@ -1292,6 +1395,101 @@ def verify(demons):
     return errs, warns
 
 
+class CharacterOptionsImporter(MagatamaImporter):
+    """Local character choices; parity-paired with character/starter-parse.mjs."""
+
+    def run(self):
+        options = {"subclasses": {}, "humanStarterSkills": [], "extraSkills": [], "extraSkillTable": []}
+        errs = []
+        stat_names = ["strength", "magic", "vitality", "agility", "luck"]
+        for page in (47, 48):
+            lines = [line for line in self.prose_lines(page + PRINTED_OFFSET)
+                     if not re.search(r"Order #|^0\d\d$", line)]
+            starts = [i for i, line in enumerate(lines) if re.fullmatch(r"[A-Z][a-z]+", line)
+                      and i + 1 < len(lines) and re.match(r"Description\s*:", lines[i + 1])]
+            for i, start in enumerate(starts):
+                name = lines[start]
+                body = " ".join(lines[start + 1:starts[i + 1] if i + 1 < len(starts) else len(lines)])
+                stats = {}
+                for stat in stat_names:
+                    match = re.search(rf"{stat}\s*:?\s*(\d+)", body, re.I)
+                    if match:
+                        stats[stat] = int(match[1])
+                match = re.search(r"Items\s*:\s*([\s\S]*?)Skill Acquisition\s*:", body)
+                items_text = match[1] if match else ""
+                items = [s.strip() for s in re.sub(r"\([^)]*\)", "", items_text).split(",") if s.strip()]
+                skills = [{"level": int(m[1]), "name": m[2].strip()} for m in
+                          re.finditer(r"LV\s*(\d+)\s*:\s*([^•]+?)(?=\s*•|CHARACTER ADVANCEMENT|$)", body)]
+                bullets = re.search(r"x(\d+) Bullets", items_text, re.I)
+                options["subclasses"][name.lower()] = {
+                    "name": name, "stats": stats,
+                    "items": [item for item in items if "Additional Contact" not in item], "skills": skills,
+                    "extraContacts": 1 if "Additional Contact" in items_text else 0,
+                    "bullets": int(bullets[1]) if bullets else 0}
+                if len(stats) != 5 or not skills:
+                    errs.append(f"Incomplete subclass: {name}")
+        human = self.prose_lines(46 + PRINTED_OFFSET)
+        start = next((i for i, line in enumerate(human) if "Class Starting Skills" in line), -1)
+        end = next((i for i, line in enumerate(human) if i > start and re.search(r"1\. SUBCLASS", line)), len(human))
+        for line in human[start + 1:end]:
+            match = re.match(r"^([A-Za-z][A-Za-z ]+?)(?:\s*\(Talk Skill\))?\s*:", line)
+            if match:
+                options["humanStarterSkills"].append(match[1].strip())
+        words = self.words(35 + PRINTED_OFFSET)
+        rows = sorted([(x, y, text) for x, y, text in words if 60 < x < 90 and 90 < y < 250 and re.fullmatch(r"\d", text)], key=lambda w: w[1])
+        for _, y, face in rows:
+            cells = [[], []]
+            for x, wy, text in words:
+                if abs(y - wy) <= 3 and 90 <= x < 265:
+                    cells[0 if x < 170 else 1].append((x, text))
+            skills = [" ".join(text for _, text in sorted(cell, key=lambda w: w[0])) for cell in cells]
+            options["extraSkillTable"].append({"roll": int(face) or 10, "skills": skills})
+            options["extraSkills"].extend(s for s in skills if s)
+        if len(options["subclasses"]) != 8:
+            errs.append("Expected eight human subclasses")
+        if len(options["humanStarterSkills"]) != 3:
+            errs.append("Expected three human starting skills")
+        if len(options["extraSkillTable"]) != 10 or len(options["extraSkills"]) != 20:
+            errs.append("Expected ten paired extra-skill rows")
+        options["starterDemons"], starter_errs = self.starters()
+        return options, errs + starter_errs
+
+    def starters(self):
+        lines = [re.sub(r"\s+:", ":", line) for line in self.prose_lines(44 + PRINTED_OFFSET)
+                 if not re.search(r"Order #|^0\d\d$", line)]
+        anchors = [i - 1 for i, line in enumerate(lines) if re.match(r"Clan:\s+", line)]
+        demons, errs = [], []
+        for i, start in enumerate(anchors):
+            name = lines[start]
+            body = " ".join(lines[start + 1:anchors[i + 1] if i + 1 < len(anchors) else len(lines)])
+            match = re.search(r"Stats:\s*([\s\S]*?)Affinities:", body)
+            stats_text = match[1] if match else ""
+            stats, favored = {}, ""
+            for stat in ("strength", "magic", "vitality", "agility", "luck"):
+                match = re.search(rf"{stat}\s*:?\s*(\d+)(\s*\(\*\))?", stats_text, re.I)
+                if match:
+                    stats[stat] = int(match[1])
+                    if match[2]:
+                        favored = stat
+            clan = re.search(r"^Clan:\s*(\w+)", body)
+            affinity = re.search(r"Affinities:\s*([\s\S]*?)Skill Acquisition:", body)
+            acquisition = body.split("Skill Acquisition:")[-1]
+            skills = [{"name": m[2].strip(), "learnLv": int(m[1])} for m in
+                      re.finditer(r"LV\s*(\d+)\s*:\s*([^•]+?)(?=\s*•|\s*LV\d+\s*:|$)", acquisition)]
+            evolution = re.search(r"When LV\s*(\d+)[\s\S]*?party level is\s*(\d+)[\s\S]*?evolve to\s*([^()]+)\(LV\d+\)", body, re.I)
+            demon = {"name": name, "level": 1, "clan": clan[1].lower() if clan else "",
+                     "stats": stats, "favoredStat": favored, "affinities": affinity[1].strip() if affinity else "",
+                     "skills": skills, "starter": True}
+            if evolution:
+                demon["evolvePath"] = {"demonName": evolution[3].strip(), "level": int(evolution[1]), "partyLevel": int(evolution[2])}
+            if not name or not clan or not affinity or len(stats) != 5 or not favored or not skills:
+                errs.append(f"p44: incomplete starter demon {name}")
+            demons.append(demon)
+        if len(demons) != 6:
+            errs.append(f"p44: expected 6 starter demons, got {len(demons)}")
+        return demons, errs
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1300,6 +1498,7 @@ def main():
     ap.add_argument("--out-magatama", default="data-local/magatama-stats.json")
     ap.add_argument("--out-skills", default="data-local/skill-stats.json")
     ap.add_argument("--out-gear", default="data-local/gear-stats.json")
+    ap.add_argument("--out-character", default="data-local/character-options.json")
     ap.add_argument("--dump-words", action="store_true",
                     help="also write data-local/word-dump.json: the raw word lists this "
                          "importer parsed, per pdf page index. The in-Foundry importer's "
@@ -1320,8 +1519,13 @@ def main():
             (GENERAL_PAGES[0] + PRINTED_OFFSET, GENERAL_PAGES[1] + PRINTED_OFFSET),
             (BOSS_PAGES[0] + PRINTED_OFFSET, BOSS_PAGES[1] + PRINTED_OFFSET),
             (MAGATAMA_PROSE[0] + PRINTED_OFFSET, MAGATAMA_PAGE + PRINTED_OFFSET),
+            (MAGATAMA_PRICE_PAGE + PRINTED_OFFSET, MAGATAMA_PRICE_PAGE + PRINTED_OFFSET),
             (SKILL_PAGES[0] + PRINTED_OFFSET, SKILL_PAGES[1] + PRINTED_OFFSET),
+            (TALK_PAGES[0] + PRINTED_OFFSET, TALK_PAGES[1] + PRINTED_OFFSET),
             (ITEM_PAGES[0] + PRINTED_OFFSET, GEAR_PAGE + PRINTED_OFFSET),
+            (35 + PRINTED_OFFSET, 35 + PRINTED_OFFSET),
+            (44 + PRINTED_OFFSET, 44 + PRINTED_OFFSET),
+            (46 + PRINTED_OFFSET, 48 + PRINTED_OFFSET),
         ]
         pages = {}
         for lo, hi in ranges:
@@ -1436,6 +1640,11 @@ def main():
 
     write_json(args.out_gear, {"source": "Tokyo Conception Ch.4 p.116-118",
                                "consumables": consumables, "gear": gear})
+
+    options, option_errs = CharacterOptionsImporter(importer.doc).run()
+    if option_errs and not args.force:
+        sys.exit("Character options refused: " + "; ".join(option_errs))
+    write_json(args.out_character, {"source": "Tokyo Conception Ch.2", "options": options})
 
 
 def write_json(path, payload):

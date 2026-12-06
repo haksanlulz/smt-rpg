@@ -12,6 +12,7 @@ export default class SMTItemSheet extends HandlebarsApplicationMixin(ItemSheetV2
     position: { width: 520, height: 480 },
     actions: {
       editImage: SMTItemSheet.#onEditImage,
+      equipOwnedItem: SMTItemSheet.#onEquipOwnedItem,
       addSkillRow: SMTItemSheet.#onAddSkillRow,
       removeSkillRow: SMTItemSheet.#onRemoveSkillRow
     },
@@ -28,6 +29,12 @@ export default class SMTItemSheet extends HandlebarsApplicationMixin(ItemSheetV2
       template: "systems/smt-rpg/templates/item/skill-sheet.hbs"
     }
   };
+
+  static async #onEquipOwnedItem() {
+    if (!this.document.parent) return;
+    const { equipGear } = await import("../helpers/gear.mjs");
+    await equipGear(this.document.parent, this.document);
+  }
 
   // Template per item type.
   _configureRenderParts(options) {
@@ -61,6 +68,7 @@ export default class SMTItemSheet extends HandlebarsApplicationMixin(ItemSheetV2
       system: this.document.system,
       source: this.document.toObject().system,
       editable: this.isEditable,
+      humanGearOwner: this.document.parent?.type === "human",
 
       // Common dropdown choices
       elementChoices: SMT.elements,
@@ -72,15 +80,19 @@ export default class SMTItemSheet extends HandlebarsApplicationMixin(ItemSheetV2
       passiveEffectChoices: SMT.passiveEffectChoices,
       gearTypeChoices: SMT.gearTypes,
       consumableTypeChoices: SMT.consumableTypes,
+      itemSpecialEffectChoices: SMT.itemSpecialEffects,
       ailmentChoices: SMT.ailments,
       statKeys: ["strength", "magic", "vitality", "agility", "luck"]
     };
+
+    context.isTalkSkill = this.document.type === "skill"
+      && [SMT.talk.approachType, SMT.talk.supportType].includes(this.document.system.skillType);
 
     // Consumable-specific display flags
     if (this.document.type === "consumable") {
       const ct = this.document.system.consumableType;
       context.showHealing = ct === "medicine" || ct === "gem" || ct === "bead";
-      context.showAttack = ct === "rock";
+      context.showAttack = ct === "rock" || ct === "grenade";
     }
 
     // Magatama-specific affinity entries

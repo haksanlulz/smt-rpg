@@ -1,4 +1,4 @@
-const { SchemaField, NumberField, StringField, BooleanField } = foundry.data.fields;
+const { SchemaField, NumberField, StringField, BooleanField, ArrayField } = foundry.data.fields;
 
 export default class SkillData extends foundry.abstract.TypeDataModel {
 
@@ -14,6 +14,13 @@ export default class SkillData extends foundry.abstract.TypeDataModel {
         resource: new StringField({ initial: "mp", choices: ["hp", "mp", "none"] })
       }),
       autoSuccess: new BooleanField({ initial: false }),
+      noDamage: new BooleanField({ initial: false }),
+      spendsAll: new BooleanField({ initial: false }),
+      noMultiAction: new BooleanField({ initial: false }),
+      bossOnly: new BooleanField({ initial: false }),
+      bossMinLevel: new NumberField({ integer: true, min: 0, initial: 0 }),
+      userRestriction: new StringField({ initial: "" }),
+      weakensPhys: new BooleanField({ initial: false }),
       customTN: new BooleanField({ initial: false }),
       tn: new NumberField({ integer: true, min: 0, initial: 0 }),
       checkStat: new StringField({
@@ -30,6 +37,19 @@ export default class SkillData extends foundry.abstract.TypeDataModel {
         choices: Object.keys(CONFIG.SMT.elements)
       }),
       effectDescription: new StringField({ initial: "" }),
+      // Talk tables (p.112-113): preserve paired conditions, including multi-row
+      // and merged cells. Their interpretation remains with the existing talk flow.
+      talk: new SchemaField({
+        modifier: new NumberField({ integer: true, initial: CONFIG.SMT.negotiation.talkBonus }),
+        impress: new ArrayField(new SchemaField({
+          speaker: new StringField({ initial: "" }),
+          subject: new StringField({ initial: "" })
+        })),
+        offend: new ArrayField(new SchemaField({
+          speaker: new StringField({ initial: "" }),
+          subject: new StringField({ initial: "" })
+        }))
+      }),
       ailment: new SchemaField({
         type: new StringField({ initial: "none" }),
         rate: new NumberField({ integer: true, min: 0, max: 100, initial: 0 })
@@ -44,6 +64,7 @@ export default class SkillData extends foundry.abstract.TypeDataModel {
       // helpers/recovery.mjs recoveryPlan(). Names mirror ConsumableData deliberately,
       // since the two paths express the same book effects.
       healFull: new BooleanField({ initial: false }),
+      healMPFull: new BooleanField({ initial: false }),
       // "none" | CONFIG.SMT.skillCureAll | a whitespace- or comma-separated list of
       // ailment keys (Patra is "restrain sleep panic"). Parsed by curedAilments().
       curesAilment: new StringField({ initial: "none" }),

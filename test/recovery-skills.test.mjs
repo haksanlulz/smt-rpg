@@ -79,7 +79,8 @@ function ok(cond, label) { eq(!!cond, true, label); }
   eq(curedAilments("death"), [], "Death is not an ailment a cure clears — that is revival");
   ok(!curedAilments("all").includes("curse"), "'all' does not reach Curse");
   ok(!curedAilments("all").includes("death"), "'all' does not reach Death");
-  eq(curedAilments("all").length, 11, "'all' covers the eleven common ailments (p.68)");
+  eq(curedAilments("all").length, 10, "'all' covers the common ailments but Fly (p.68, p.104)");
+  ok(!curedAilments("all").includes("fly"), "'all' leaves Fly, which ends only with combat (p.66)");
 }
 
 // --- does this cure clear what the target is carrying? ----------------------

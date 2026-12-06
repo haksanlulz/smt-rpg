@@ -4,18 +4,28 @@ import { SMT } from "../config.mjs";
 
 const FLAG_SCOPE = "smt-rpg";
 const PAID_KEY = "rewardsPaid";
+const PARTICIPANTS_KEY = "rewardParticipants";
+const PENDING_KEY = "rewardPending";
+const PAYMENTS_KEY = "rewardPayments";
+const LOOT_KEY = "rewardLootPayments";
 
 // Reward recipients; npc is the foe sheet and never gets paid.
 const RECIPIENT_TYPES = ["human", "fiend", "demon"];
 
 // In-flight guard (keyed by combat id) closing the await window the persisted
 // rewardsPaid flag leaves open between the auto-hook and manual-tracker payouts.
-const _inFlight = new Set();
+const _inFlight = new Map();
 
-// Clamp a reward to [0, maxValue], floored.
+// Floor nonnegative source amounts. No printed rule caps rewards at a million.
 export function sanitizeRewardValue(value) {
   if (!Number.isFinite(value)) return 0;
-  return Math.clamp(Math.floor(value), 0, CONFIG.SMT.rewards.maxValue);
+  const amount = Math.max(0, Math.floor(value));
+  return Number.isSafeInteger(amount) ? amount : 0;
+}
+
+function checkedTotal(value) {
+  if (!Number.isSafeInteger(value) || value < 0) throw new RangeError("SMT.Rewards.UnsafeTotal");
+  return value;
 }
 
 // EXP multiplier for a foe `gap` levels above the party (p.48): factor^floor(gap/step).
@@ -31,7 +41,7 @@ export function expForDefeat(baseExp, foeLevel, partyLevel) {
   const base = sanitizeRewardValue(baseExp);
   if (base <= 0) return 0;
   const gap = (Number(foeLevel) || 0) - (Number(partyLevel) || 0);
-  return sanitizeRewardValue(base * expMultiplierForGap(gap));
+  return checkedTotal(base * expMultiplierForGap(gap));
 }
 
 // Party level for the gap bonus (p.48): highest recipient level.
@@ -63,14 +73,22 @@ export function sanitizeDropName(name) {
     .slice(0, 100);
 }
 
-// Parse a drops string (comma/newline separated) into clean, deduped names.
+// Printed placeholders and annotated absence remain on the source stat block;
+// they are not names of loot the system may manufacture.
+const unresolvedDrop = name => /^(?:none\b|drop items$|\?+$)/i.test(name);
+function dropNotes(value) {
+  return String(value ?? "").split(/[,\n]/).map(sanitizeDropName)
+    .filter(name => unresolvedDrop(name) && name.toLowerCase() !== "none");
+}
+
+// Parse one foe's drops (comma/newline separated) into clean, deduped names.
 export function parseDropItems(dropsString) {
   if (typeof dropsString !== "string" || !dropsString.trim()) return [];
   const seen = new Set();
   const out = [];
   for (const raw of dropsString.split(/[,\n]/)) {
     const name = sanitizeDropName(raw);
-    if (!name) continue;
+    if (!name || unresolvedDrop(name)) continue;
     const key = name.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -104,13 +122,24 @@ function _isExcludedFoeDisposition(disposition) {
   return CONFIG.SMT.rewards.excludedFoeDispositions.some(name => D[name] === disposition);
 }
 
+// Participation is a PC identity, not the complement of the defeated-foe list.
+// A charmed PC remains a recipient; an undefeated enemy is never a recipient.
+function _isParticipatingPC(combatant) {
+  const actor = combatant.actor;
+  if (!actor || !RECIPIENT_TYPES.includes(actor.type)) return false;
+  const members = game.settings?.get("smt-rpg", "partyState")?.memberIds ?? [];
+  if (actor.hasPlayerOwner || members.includes(actor.id) || actor.getFlag?.(FLAG_SCOPE, "characterInitialized")) return true;
+  const disposition = combatant.token?.disposition ?? actor.prototypeToken?.disposition;
+  return ["human", "fiend"].includes(actor.type) && disposition !== foundry.CONST.TOKEN_DISPOSITIONS.HOSTILE;
+}
+
 // Defeated foes (p.48): distinct combatants at 0 HP OR flagged Defeated in the tracker, minus friendly casualties.
 export function harvestFoes(combat) {
   const foes = [];
   const seen = new Set();
   for (const combatant of combat?.combatants ?? []) {
     const actor = combatant.actor;
-    if (!actor || seen.has(actor.id)) continue;
+    if (!actor || seen.has(combatant.id) || _isParticipatingPC(combatant)) continue;
     // Downed = 0 HP OR the combat tracker's Defeated flag (skull). Either qualifies for rewards.
     const downed = (Number(actor.system?.hp?.value) || 0) <= 0 || combatant.isDefeated === true;
     if (!downed) continue;
@@ -118,26 +147,41 @@ export function harvestFoes(combat) {
       ?? actor.prototypeToken?.disposition
       ?? foundry.CONST.TOKEN_DISPOSITIONS.HOSTILE;
     if (_isExcludedFoeDisposition(disposition)) continue;
-    seen.add(actor.id);
-    foes.push(actor);
+    seen.add(combatant.id);
+    // Synthetic token actors may share a base Actor id. The combatant, not the
+    // base document, identifies this particular defeated enemy and its payout.
+    foes.push({ id: combatant.id, uuid: combatant.uuid, actorId: actor.id, name: actor.name, system: actor.system });
   }
   return foes;
 }
 
-// Recipients (p.48): distinct RECIPIENT_TYPES combatants that aren't foes; downed kept.
+// Recipients (p.69): distinct participating PCs; downed PCs are kept.
 export function rewardRecipients(combat, foes) {
-  const foeIds = new Set(foes.map(f => f.id));
   const recipients = [];
   const seen = new Set();
   for (const combatant of combat?.combatants ?? []) {
     const actor = combatant.actor;
     if (!actor || seen.has(actor.id)) continue;
-    if (foeIds.has(actor.id)) continue;
-    if (!RECIPIENT_TYPES.includes(actor.type)) continue;
+    if (!_isParticipatingPC(combatant)) continue;
+    seen.add(actor.id);
+    recipients.push(actor);
+  }
+  // A PC who fled still participated (p.69). Departure removes the combatant,
+  // so retain its document reference for the eventual combat-end payout.
+  for (const uuid of combat?.getFlag?.(FLAG_SCOPE, PARTICIPANTS_KEY) ?? []) {
+    const actor = globalThis.fromUuidSync?.(uuid) ?? game.actors?.get(uuid.replace(/^Actor\./, ""));
+    if (!actor || seen.has(actor.id)) continue;
     seen.add(actor.id);
     recipients.push(actor);
   }
   return recipients;
+}
+
+export async function recordRewardParticipants(combat) {
+  if (!game.user.isGM || !combat) return;
+  const prior = combat.getFlag(FLAG_SCOPE, PARTICIPANTS_KEY) ?? [];
+  const participants = [...combat.combatants].filter(_isParticipatingPC).map(c => c.actor.uuid ?? `Actor.${c.actor.id}`);
+  await combat.setFlag(FLAG_SCOPE, PARTICIPANTS_KEY, [...new Set([...prior, ...participants])]);
 }
 
 // Total EXP/macca/loot of the foes (p.46, p.48); EXP summed in full, not divided.
@@ -145,7 +189,6 @@ export function tallyFoeRewards(foes, partyLevel) {
   let exp = 0;
   let macca = 0;
   const items = [];
-  const seenItems = new Set();
   const breakdown = [];
 
   for (const foe of foes ?? []) {
@@ -155,44 +198,134 @@ export function tallyFoeRewards(foes, partyLevel) {
     exp += foeExp;
     macca += foeMacca;
 
-    for (const name of parseDropItems(drops.normalItems)) {
-      const key = name.toLowerCase();
-      if (seenItems.has(key)) continue;
-      seenItems.add(key);
-      items.push(name);
-    }
-    breakdown.push({ name: foe.name, level: Number(foe.system?.level) || 0, exp: foeExp, macca: foeMacca });
+    items.push(...parseDropItems(drops.normalItems));
+    breakdown.push({ name: foe.name, level: Number(foe.system?.level) || 0, exp: foeExp, macca: foeMacca,
+      dropNote: dropNotes(drops.normalItems).join(", ") });
   }
 
   return {
-    exp: sanitizeRewardValue(exp),
-    macca: sanitizeRewardValue(macca),
+    exp: checkedTotal(exp),
+    macca: checkedTotal(macca),
     items,
     breakdown
   };
 }
 
-// Add EXP + macca share to one actor (p.48), clamped.
-async function _grantToActor(actor, exp, maccaShare) {
+// Stage every balance before writing any recipient, including safe-number checks.
+function _actorRewardUpdate(actor, exp, maccaShare) {
   const update = {};
   if (exp > 0) {
-    update["system.exp"] = sanitizeRewardValue((Number(actor.system.exp) || 0) + exp);
+    const banked = Number(actor.system.exp);
+    update["system.exp"] = checkedTotal(Math.max(0, Number.isFinite(banked) ? Math.floor(banked) : 0) + exp);
   }
   if (maccaShare > 0) {
-    update["system.macca"] = sanitizeRewardValue((Number(actor.system.macca) || 0) + maccaShare);
+    const banked = Number(actor.system.macca);
+    update["system.macca"] = checkedTotal(Math.max(0, Number.isFinite(banked) ? Math.floor(banked) : 0) + maccaShare);
   }
-  if (Object.keys(update).length) await actor.update(update);
+  return update;
 }
 
-// Create looted items on a recipient as generic consumables (p.46).
-async function _grantLootToActor(actor, names) {
-  if (!names?.length) return;
-  const itemData = names.map(name => ({
-    name,
-    type: "consumable",
-    flags: { [FLAG_SCOPE]: { combatLoot: true } }
-  }));
-  await actor.createEmbeddedDocuments("Item", itemData);
+// Read all imported definitions before the first reward write. A pack I/O error
+// must not leave paid currency with an unpaid ledger, or a blank healing item.
+async function _resolveLootPayloads(names) {
+  const key = name => String(name ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+  const rank = pack => pack.collection === "world.smt-gear" ? 0 : pack.collection === "world.smt-magatama" ? 1 : 2;
+  const packs = [...(game.packs?.values() ?? [])].filter(p => p.documentName === "Item" && p.visible !== false)
+    .sort((a,b) => rank(a)-rank(b) || a.collection.localeCompare(b.collection));
+  const indexes = new Map(), definitions = new Map(), payloads = [];
+  for (const name of names) {
+    if (!definitions.has(name)) {
+      const magatama = /^magatama\s*\(([^)]+)\)$/i.exec(name);
+      const wanted = key(magatama?.[1] ?? name);
+      let payload = null;
+      for (const pack of packs) {
+        if (!indexes.has(pack.collection)) indexes.set(pack.collection, await pack.getIndex({ fields: ["type"] }));
+        const row = [...indexes.get(pack.collection).values()].find(r => key(r.name) === wanted
+          && (magatama ? r.type === "magatama" : ["consumable", "gear", "magatama"].includes(r.type)));
+        if (!row) continue;
+        const source = (await pack.getDocument(row._id))?.toObject();
+        if (!source || source.type !== row.type || key(source.name) !== wanted) throw new Error(`Invalid loot document ${pack.collection}.${row._id}`);
+        payload = { name: source.name, type: source.type, system: source.system, flags: source.flags ?? {} };
+        if (source.img) payload.img = source.img;
+        if (source.effects) payload.effects = source.effects.map(({ _id, _stats, ...effect }) => effect);
+        payload = structuredClone(payload);
+        if (payload.type === "gear") payload.system.equipped = false;
+        if (payload.type === "magatama") payload.system.ingested = false;
+        break;
+      }
+      // Gems and hand-authored treasures need no executable mechanic. The raw
+      // name stays usable even in a world with no supplied PDF or matching pack.
+      payload ??= { name, type: "consumable", flags: {} };
+      payload.flags[FLAG_SCOPE] = { ...payload.flags[FLAG_SCOPE], combatLoot: true };
+      definitions.set(name, payload);
+    }
+    payloads.push(structuredClone(definitions.get(name)));
+  }
+  return payloads;
+}
+
+const receipts = (actor, key) => {
+  const value = actor.getFlag?.(FLAG_SCOPE, key);
+  return Array.isArray(value) ? value : [];
+};
+
+// Foundry cannot atomically update several Actors and a Combat. Keep a durable
+// plan, and put each balance receipt in the SAME update as its EXP/macca. A retry
+// can then finish a failed payout, including a lost server acknowledgement.
+async function _finishRewardPayout(combat, plan) {
+  const paid = new Set(combat.getFlag(FLAG_SCOPE, PAID_KEY) ?? []);
+  if (plan.foes.every(foe => paid.has(foe.id))) {
+    await combat.setFlag(FLAG_SCOPE, PENDING_KEY, null);
+    return;
+  }
+  const actors = plan.recipients.map(ref => {
+    const actor = [...combat.combatants].find(c => (c.actor?.uuid ?? `Actor.${c.actor?.id}`) === ref.uuid)?.actor
+      ?? globalThis.fromUuidSync?.(ref.uuid) ?? game.actors?.get(ref.id);
+    if (!actor) throw new Error(`Reward recipient unavailable: ${ref.uuid}`);
+    return actor;
+  });
+  // Validate every not-yet-paid balance before writing the first one.
+  const updates = actors.filter(actor => !receipts(actor, PAYMENTS_KEY).includes(plan.id))
+    .map(actor => [actor, { ..._actorRewardUpdate(actor, plan.exp, plan.macca),
+      [`flags.${FLAG_SCOPE}.${PAYMENTS_KEY}`]: [...receipts(actor, PAYMENTS_KEY), plan.id] }]);
+  for (const [actor, update] of updates) await actor.update(update);
+
+  for (const actor of actors.filter(actor => plan.holders.includes(actor.id))) {
+    const prior = receipts(actor, LOOT_KEY), received = new Set(prior);
+    const collectReceipts = () => {
+      for (const [receipt, retired] of Object.entries(actor.getFlag?.(FLAG_SCOPE, "rewardLootRetired") ?? {})) {
+        if (retired && receipt.startsWith(`${plan.id}:`)) received.add(receipt);
+      }
+      for (const item of actor.items?.values() ?? []) {
+        const receipt = item.getFlag?.(FLAG_SCOPE, "rewardLootReceipt") ?? item.flags?.[FLAG_SCOPE]?.rewardLootReceipt;
+        if (typeof receipt === "string" && receipt.startsWith(`${plan.id}:`)) received.add(receipt);
+      }
+    };
+    collectReceipts();
+    const missing = plan.loot.map((source, index) => {
+      const receipt = `${plan.id}:${index}`;
+      if (received.has(receipt)) return null;
+      const data = structuredClone(source);
+      data.flags = { ...data.flags, [FLAG_SCOPE]: { ...data.flags?.[FLAG_SCOPE], rewardLootReceipt: receipt } };
+      return data;
+    }).filter(Boolean);
+    let creationError;
+    try {
+      if (missing.length) await actor.createEmbeddedDocuments("Item", missing);
+    } catch (error) { creationError = error; }
+    // Record partial successes too. Persisted holder receipts survive use or sale
+    // of the granted Item while a later ledger write is being recovered.
+    collectReceipts();
+    if (received.size !== prior.length) await actor.update({ [`flags.${FLAG_SCOPE}.${LOOT_KEY}`]: [...received] });
+    if (creationError) throw creationError;
+    if (plan.loot.some((_source, index) => !received.has(`${plan.id}:${index}`))) throw new Error("Incomplete reward loot creation");
+  }
+  const { gatherMagatsuhi } = await import("./reason.mjs");
+  await gatherMagatsuhi(combat, plan.foes);
+  await combat.setFlag(FLAG_SCOPE, PAID_KEY, [...new Set([...paid, ...plan.foes.map(foe => foe.id)])]);
+  await combat.setFlag(FLAG_SCOPE, PENDING_KEY, null);
+  // A failed chat render occurs after the durable paid ledger, never before it.
+  await postRewardCard(plan.card);
 }
 
 // Pay out whatever is currently marked defeated (p.46, p.48). GM-only.
@@ -211,7 +344,7 @@ async function _grantLootToActor(actor, names) {
 // or by mistake, and always get exactly what is owed. Nothing is refused and nothing is
 // double-granted. If the GM genuinely wants to re-pay a foe, clearing the flag is one
 // line in a macro — but that is their call to make, not this function's to prevent.
-export async function grantCombatRewards(combat, { notifyEmpty = false } = {}) {
+export async function grantCombatRewards(combat, { notifyEmpty = false, resumeOnly = false } = {}) {
   if (!canGrantRewards()) {
     ui.notifications.warn(game.i18n.localize("SMT.Warnings.RewardsGM"));
     return false;
@@ -219,15 +352,22 @@ export async function grantCombatRewards(combat, { notifyEmpty = false } = {}) {
   if (!combat) return false;
 
   if (_inFlight.has(combat.id)) return false;
-  _inFlight.add(combat.id);
+  let resolvePayment, rejectPayment;
+  const payment = new Promise((resolve, reject) => { resolvePayment = resolve; rejectPayment = reject; });
+  payment.catch(() => {}); // A manual caller receives the original error below.
+  _inFlight.set(combat.id, payment);
   try {
+    const pending = combat.getFlag(FLAG_SCOPE, PENDING_KEY);
+    const resumed = !!pending?.id;
+    if (resumed) await _finishRewardPayout(combat, pending);
+    if (resumeOnly) return resumed;
     const alreadyPaid = new Set(combat.getFlag(FLAG_SCOPE, PAID_KEY) ?? []);
-    const foes = harvestFoes(combat).filter(f => !alreadyPaid.has(f.id));
+    const foes = harvestFoes(combat).filter(f => !alreadyPaid.has(f.id) && !alreadyPaid.has(f.actorId));
     const recipients = rewardRecipients(combat, foes);
 
     if (!foes.length) {
-      if (notifyEmpty) ui.notifications.info(game.i18n.localize("SMT.Rewards.NothingNew"));
-      return false;
+      if (notifyEmpty && !resumed) ui.notifications.info(game.i18n.localize("SMT.Rewards.NothingNew"));
+      return resumed;
     }
     if (!recipients.length) {
       if (notifyEmpty) ui.notifications.warn(game.i18n.localize("SMT.Warnings.RewardsNoRecipients"));
@@ -237,7 +377,8 @@ export async function grantCombatRewards(combat, { notifyEmpty = false } = {}) {
     const partyLevel = partyLevelOf(recipients.map(r => r.system?.level));
     const tally = tallyFoeRewards(foes, partyLevel);
 
-    if (tally.exp <= 0 && tally.macca <= 0 && !tally.items.length) {
+    const hasRewards = tally.exp > 0 || tally.macca > 0 || tally.items.length > 0;
+    if (!hasRewards && !tally.breakdown.some(f => f.dropNote)) {
       // Nothing owed. Record NOTHING — stamping here is what made a mis-click fatal.
       if (notifyEmpty) ui.notifications.info(game.i18n.localize("SMT.Rewards.Nothing"));
       return false;
@@ -249,18 +390,8 @@ export async function grantCombatRewards(combat, { notifyEmpty = false } = {}) {
     // Lowest-id recipient is the party stash for shared-mode loot.
     const sortedRecipients = [...recipients].sort((a, b) => a.id.localeCompare(b.id));
     const lootHolders = mode === "per-pc" ? sortedRecipients : sortedRecipients.slice(0, 1);
-
-    for (const actor of sortedRecipients) {
-      await _grantToActor(actor, tally.exp, perRecipientMacca);
-    }
-    if (tally.items.length) {
-      for (const holder of lootHolders) await _grantLootToActor(holder, tally.items);
-    }
-
-    // Record these foes before posting so a card-render failure can't re-pay them.
-    await combat.setFlag(FLAG_SCOPE, PAID_KEY, [...alreadyPaid, ...foes.map(f => f.id)]);
-
-    await postRewardCard({
+    const lootPayloads = await _resolveLootPayloads(tally.items);
+    const card = {
       foes: tally.breakdown,
       recipients: recipients.map(r => r.name),
       exp: tally.exp,
@@ -269,7 +400,17 @@ export async function grantCombatRewards(combat, { notifyEmpty = false } = {}) {
       mode,
       items: tally.items,
       lootHolders: lootHolders.map(h => h.name)
-    });
+    };
+    if (hasRewards) {
+      // Snapshot only the source fields Magatsuhi needs, not a live DataModel.
+      const plan = { id: foundry.utils.randomID(),
+        foes: foes.map(foe => ({ id: foe.id, uuid: foe.uuid, system: { drops: { exp: foe.system.drops?.exp ?? 0 } } })),
+        recipients: sortedRecipients.map(actor => ({ id: actor.id, uuid: actor.uuid ?? `Actor.${actor.id}` })),
+        holders: lootHolders.map(actor => actor.id), exp: tally.exp, macca: perRecipientMacca, loot: lootPayloads, card };
+      for (const actor of sortedRecipients) _actorRewardUpdate(actor, tally.exp, perRecipientMacca);
+      await combat.setFlag(FLAG_SCOPE, PENDING_KEY, plan);
+      await _finishRewardPayout(combat, plan);
+    } else await postRewardCard(card);
 
     if (CONFIG.SMT.debug) console.log("smt-rpg | Combat Rewards", {
       foes: tally.breakdown, recipients: recipients.map(r => r.name),
@@ -277,10 +418,24 @@ export async function grantCombatRewards(combat, { notifyEmpty = false } = {}) {
       maccaPerRecipient: perRecipientMacca, mode, items: tally.items
     });
 
-    return true;
+    return hasRewards;
+  } catch (error) {
+    rejectPayment(error);
+    if (error.message === "SMT.Rewards.UnsafeTotal") {
+      globalThis.ui?.notifications?.warn(game.i18n.localize(error.message));
+    }
+    throw error;
   } finally {
+    resolvePayment();
     _inFlight.delete(combat.id);
   }
+}
+
+// Deletion must wait for any manual payout and preserve unfinished manual plans
+// even when automatic rewards are disabled. Only auto mode harvests new foes.
+export async function finishCombatRewardsBeforeDelete(combat, { autoGrant = false } = {}) {
+  while (_inFlight.has(combat.id)) await _inFlight.get(combat.id);
+  return grantCombatRewards(combat, { resumeOnly: !autoGrant });
 }
 
 // Post the reward summary card (p.46, p.48).

@@ -24,6 +24,7 @@ Or install manually: put this folder at `Data/systems/smt-rpg/` (copy or symlink
 - Ailments: infliction rates, start-of-turn recovery/effects, and Vitality saves. Death and Curse stack alongside the normal ailment slot.
 - Buffs and debuffs (-kaja/-nda, Dekaja/Dekunda), Concentrate, and Defend, via Active Effects and the token HUD.
 - Demon fusion, negotiation and recruitment, combat-end rewards, and level-up.
+- Optional level-up gifts, Magatama rampages and demon skill power-up/change (pp.89–93). Import the rulebook again to load these tables, then enable each rule in system settings. A connected GM resolves the event with the player.
 
 Initiative is `1d10x10 + agility`, grid is 2m, HP and MP are the token bars.
 

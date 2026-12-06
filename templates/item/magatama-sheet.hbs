@@ -7,6 +7,11 @@
   </header>
 
   <section class="sheet-body">
+    <div class="form-row">
+      <div class="form-group"><label>{{localize "SMT.Shop.PurchasePrice"}}</label><input type="number" name="system.price" value="{{system.price}}" min="0" /></div>
+      <div class="form-group"><label>{{localize "SMT.Shop.SalePrice"}}</label><input type="number" name="system.sellPrice" value="{{system.sellPrice}}" min="0" /></div>
+    </div>
+    <p class="hint">{{localize "SMT.Shop.BlankPrice"}}</p>
     <div class="form-group">
       <label>{{localize "SMT.Acquisition"}}</label>
       <input type="text" name="system.acquisition" value="{{system.acquisition}}" />

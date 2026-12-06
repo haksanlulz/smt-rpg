@@ -6,10 +6,14 @@ import { blocksMagatamaSwitch, magatamaLearnPlan } from "../helpers/magatama.mjs
 import {
   focusMultiplier, focusConsumed, spendUse, clearedByBoundary, ledgerKey
 } from "../helpers/uses.mjs";
-import { actionState, spendActions, turnKey } from "../helpers/actions.mjs";
+import { actionState, spendActions, turnKey, sameActor } from "../helpers/actions.mjs";
+import { usesFixedPower, explodingPowerDice } from "../helpers/power.mjs";
+import { canUseFate } from "../helpers/fate.mjs";
 
 // Cap on any single HP delta, guarding against NaN/Infinity or corrupted flag values.
 const MAX_HP_DELTA = 1_000_000;
+const actionLocks = new WeakSet();
+const damageQueues = new Map();
 
 export default class SMTActor extends Actor {
 
@@ -68,15 +72,26 @@ export default class SMTActor extends Actor {
     const allowed = await super._preUpdate(changed, options, user);
     if (allowed === false) return false;
 
+    // An NPC switching the boss trait in this same update is measured against the
+    // maximum it is switching to (p.123), not the one it is leaving.
+    const bossToggle = this.type === "npc" ? foundry.utils.getProperty(changed, "system.isBoss") : undefined;
+    const bossScale = bossToggle === undefined || bossToggle === this.system?.isBoss ? 1
+      : bossToggle ? CONFIG.SMT.bossHpMpMultiplier : 1 / CONFIG.SMT.bossHpMpMultiplier;
     for (const res of ["hp", "mp"]) {
       const v = foundry.utils.getProperty(changed, `system.${res}.value`);
-      const max = this.system?.[res]?.max;
+      const max = Math.floor((this.system?.[res]?.max ?? NaN) * bossScale);
       if (v !== undefined && Number.isFinite(max)) {
         foundry.utils.setProperty(changed, `system.${res}.value`, Math.clamp(Math.floor(Number(v) || 0), 0, max));
       }
     }
 
     if (this.type === "fiend") {
+      const active = foundry.utils.getProperty(changed, "system.activeMagatama");
+      if (active && active !== this.system.activeMagatama && !this.items.get(active)?.system.ingested) {
+        ui.notifications.warn(game.i18n.localize("SMT.Magatama.MustIngest"));
+        if (changed.system) delete changed.system.activeMagatama;
+        delete changed["system.activeMagatama"];
+      }
       const inCombat = !!game.combat?.started
         && game.combat.combatants.some(c => c.actor?.id === this.id);
       if (blocksMagatamaSwitch({
@@ -125,13 +140,14 @@ export default class SMTActor extends Actor {
   // Spend one use of a limited skill (p.96), or refuse. The ledger counts uses per
   // period per skill name; `copies` is how many of that skill the actor holds, because
   // p.110 says Luck Smiles and Once a Snake grant an extra use per copy learned.
-  async spendSkillUse(skill) {
+  async spendSkillUse(skill, { dryRun = false } = {}) {
     const limit = skill?.system?.useLimit;
     if (!limit || limit.period === "none") return true;
 
     const key = ledgerKey(limit.period, skill.name);
     const ledger = foundry.utils.deepClone(this.system.useLedger ?? {});
-    const copies = this.items.filter(i => i.type === "skill" && i.name === skill.name).length;
+    const repeatable = ["luck smiles", "once a snake"].includes(String(skill.name).trim().toLowerCase());
+    const copies = repeatable ? this.items.filter(i => i.type === "skill" && i.name === skill.name).length : 1;
     const result = spendUse({
       period: limit.period, count: limit.count, copies, spent: ledger[key] ?? 0
     });
@@ -143,6 +159,7 @@ export default class SMTActor extends Actor {
       }));
       return false;
     }
+    if (dryRun) return true;
     ledger[key] = result.spent;
     await this.update({ "system.useLedger": ledger });
     if (CONFIG.SMT.debug) console.log("smt-rpg | Use limit", { skill: skill.name, ...result, copies });
@@ -159,12 +176,14 @@ export default class SMTActor extends Actor {
   get #turnKey() {
     const combat = game.combat;
     if (!combat?.started) return null;
-    if (combat.combatant?.actor?.id !== this.id) return null;
-    return turnKey(combat.round, combat.turn);
+    if (!sameActor(combat.combatant?.actor, this)) return null;
+    return `${combat.id ?? "combat"}:${turnKey(combat.round, combat.turn)}`;
   }
 
   // Actions left this turn: `{ total, spent, granted, remaining, tracked }`.
   actionState() {
+    const round = game.combat?.started ? `${game.combat.id ?? "combat"}:${game.combat.round}` : null;
+    if (round && this.system.actionLedger?.supportRound === round) return { total: 1, spent: 1, granted: 0, remaining: 0, tracked: true };
     return actionState(this.system.actionLedger, {
       key: this.#turnKey,
       isBoss: !!this.system.isBoss
@@ -173,11 +192,53 @@ export default class SMTActor extends Actor {
 
   // Spend one action, optionally banking a press skill's grant (p.96). Refuses and
   // warns when the turn's budget is out. Returns true when the action was taken.
-  async spendAction({ grants = 0, label = "" } = {}) {
+  canAct({ reaction = false } = {}) {
+    if (game.combat?.started && this.system.catchFailedRound === `${game.combat.id}:${game.combat.round}`) return false;
+    if (this.system.ailment === "charm" && !game.user.isGM) return false;
+    if (this.system.deathAilment || this.system.hp.value <= 0) return false;
+    if (CONFIG.SMT.cannotActAilments.includes(this.system.ailment)) return false;
+    if (this.effects.some(e => e.getFlag?.("smt-rpg", "defenseless"))) return false;
+    if (!reaction && game.combat?.started && !sameActor(game.combat.combatant?.actor, this)) return false;
+    return true;
+  }
+
+  async spendAction(options = {}) {
+    if (actionLocks.has(this)) return false;
+    actionLocks.add(this);
+    try { return await this._spendAction(options); }
+    finally { actionLocks.delete(this); }
+  }
+
+  async _spendAction({ grants = 0, label = "", skill = null, support = false, reaction = false, dryRun = false, fateCost = 0 } = {}) {
+    const { canTakeGridAction } = await import("../helpers/tactical-grid.mjs");
+    if (!reaction && !support && !canTakeGridAction(this)) {
+      ui.notifications.warn(game.i18n.localize("SMT.Grid.FinishFirst")); return false;
+    }
+    const combat = game.combat;
+    const round = combat?.started ? `${combat.id ?? "combat"}:${combat.round}` : null;
+    const held = this.system.actionLedger ?? {};
+    if (!reaction && !support && [...(game.messages ?? [])].some(m => {
+      const check = m.getFlag?.("smt-rpg", "checkData");
+      return check?.deferred && !check.sequence?.done && (check.actorTokenUuid === this.id || this.getActiveTokens().some(t => t.document.uuid === check.actorTokenUuid));
+    })) {
+      ui.notifications.warn(game.i18n.localize("SMT.Combat.ResolvePending")); return false;
+    }
+    if (!this.canAct({ reaction: reaction || support })
+        || (support && combat?.started && (sameActor(combat.combatant?.actor, this) || held.actedRound === round))
+        || (!reaction && held.supportRound && held.supportRound === round)) {
+      ui.notifications.warn(game.i18n.localize("SMT.Warnings.ActionUnavailable"));
+      return false;
+    }
+    const cost = skill?.system?.cost;
+    if (cost && cost.resource !== "none" && cost.value > (this.system[cost.resource]?.value ?? 0)) {
+      ui.notifications.warn(game.i18n.format("SMT.Warnings.InsufficientResource", { resource: cost.resource.toUpperCase(), cost: cost.value }));
+      return false;
+    }
+    if (skill && !(await this.spendSkillUse(skill, { dryRun: true }))) return false;
     const result = spendActions(this.system.actionLedger, {
-      key: this.#turnKey,
+      key: reaction || support ? null : this.#turnKey,
       isBoss: !!this.system.isBoss,
-      grants
+      grants: 0
     });
 
     if (!result.allowed) {
@@ -187,7 +248,37 @@ export default class SMTActor extends Actor {
       }));
       return false;
     }
-    if (result.ledger) await this.update({ "system.actionLedger": result.ledger });
+    // A remote item request can wait on a GM ruling. Check the current pool
+    // under the action lock and pay Fate in the same update as the action.
+    if (!Number.isInteger(fateCost) || fateCost < 0) return false;
+    if (fateCost > 0 && (!canUseFate(this) || fateCost > (this.system.fatePoints?.value ?? 0))) {
+      ui.notifications.warn(game.i18n.format("SMT.Warnings.InsufficientResource", { resource: game.i18n.localize("SMT.Fate"), cost: fateCost }));
+      return false;
+    }
+    if (dryRun) return true;
+    const update = {};
+    if (fateCost) update["system.fatePoints.value"] = this.system.fatePoints.value - fateCost;
+    if (!reaction && round) update["system.actionLedger"] = {
+      ...(result.ledger ?? held), actedRound: round, ...(support ? { supportRound: round } : {})
+    };
+    const resources = {};
+    const limit = skill?.system?.useLimit;
+    if (limit && limit.period !== "none") {
+      const key = ledgerKey(limit.period, skill.name);
+      resources["system.useLedger"] = { ...this.system.useLedger, [key]: (this.system.useLedger?.[key] ?? 0) + 1 };
+    }
+    if (Object.keys(update).length) await this.update(update);
+    const { applyPoisonDrain, rollCurseMishap, resolvePanicAction } = await import("../helpers/effects.mjs");
+    if (!reaction) await applyPoisonDrain(this);
+    await rollCurseMishap(this);
+    if (this.system.hp.value <= 0) return false;
+    if (this.system.ailment === "panic" && await resolvePanicAction(this)) return false;
+    if (cost && cost.resource !== "none" && cost.value > 0) {
+      if (this.system[cost.resource].value < cost.value) return false;
+      resources[`system.${cost.resource}.value`] = this.system[cost.resource].value - cost.value;
+    }
+    if (result.ledger && grants > 0) resources["system.actionLedger"] = { ...this.system.actionLedger, granted: result.ledger.granted + grants };
+    if (Object.keys(resources).length) await this.update(resources);
     if (CONFIG.SMT.debug) console.log("smt-rpg | Action budget", { actor: this.name, label, grants, ...result });
     return true;
   }
@@ -196,7 +287,10 @@ export default class SMTActor extends Actor {
   // ledger harmless mid-fight, so this is housekeeping rather than the reset itself.
   async clearActionBudget() {
     if (foundry.utils.isEmpty(this.system.actionLedger ?? {})) return;
-    await this.update({ "system.actionLedger": {} });
+    // ObjectField updates merge; replacing system with recursive:false also
+    // discards unrelated actor data. Delete only this ledger's stored keys.
+    await this.update(Object.fromEntries(Object.keys(this.system.actionLedger)
+      .map(key => [`system.actionLedger.-=${key}`, null])));
   }
 
   // Clear the ledger entries a boundary retires. "round" and "combat" fire from the
@@ -205,40 +299,82 @@ export default class SMTActor extends Actor {
     const ledger = this.system.useLedger ?? {};
     const drop = clearedByBoundary(ledger, boundary);
     if (!drop.length) return 0;
-    const next = foundry.utils.deepClone(ledger);
-    for (const key of drop) delete next[key];
-    await this.update({ "system.useLedger": next });
+    await this.update(Object.fromEntries(drop.map(key => [`system.useLedger.-=${key}`, null])));
     return drop.length;
   }
 
-  // Advance one level when enough EXP is banked (p.48). Gated; reuses setLevel's
-  // EXP-reset + full-heal path. Stat/skill choices stay the player's to apply (p.49).
-  async levelUp() {
+  // Ordinary advancement preserves accumulated EXP. Only transformations use
+  // setLevel's explicit EXP reset (p.49).
+  async levelUp(options = {}) {
+    if (this._levelUpBusy) return null;
+    this._levelUpBusy = true;
+    const previousLevel = this.system.level;
+    let result;
+    try { result = await this.#advanceLevel(options); }
+    finally { this._levelUpBusy = false; }
+    // Evolution may itself perform ordinary catch-up level-ups (p.49). Start
+    // that separate transaction after releasing this advancement's lock.
+    const { hasPendingLevelEvent } = await import("../helpers/level-events.mjs");
+    if (result && this.system.level > previousLevel && options.offerEvolution !== false
+        && !hasPendingLevelEvent(this)) await this.#offerEvolution();
+    return result;
+  }
+
+  async #advanceLevel({ stat, classSkill, extraSkill } = {}) {
     if (!(game.user.isGM || this.canUserModify(game.user, "update"))) {
       ui.notifications.warn(game.i18n.localize("SMT.Warnings.NoPermission"));
       return null;
+    }
+    const { levelEventsEnabled, levelEventsReady, hasPendingLevelEvent, requestLevelEvent } = await import("../helpers/level-events.mjs");
+    const events = levelEventsEnabled(this);
+    if (events && !levelEventsReady(this)) return null;
+    if (hasPendingLevelEvent(this)) {
+      await requestLevelEvent(this); return this;
     }
     if (!this.system.canLevelUp) {
       ui.notifications.info(game.i18n.localize("SMT.LevelUp.NotReady"));
       return null;
     }
-    const actor = await this.setLevel(this.system.level + 1);
-    if (actor) {
-      await actor.#applyStatGrowth();
-      await actor.learnMagatamaSkills();
+    const growth = await this.#applyStatGrowth({ stat, apply: false });
+    if (!growth) return null;
+    const updates = { "system.level": this.system.level + 1 };
+    if (growth.stat) updates[`system.${growth.stat}`] = Math.min(40, (this._source?.system?.[growth.stat] ?? this.system[growth.stat]) + 1);
+    await this.update(updates);
+    const priorSkills = new Set(this.items.filter(item => item.type === "skill").map(item => item.id));
+    const { learnLevelSkills } = await import("../helpers/character-creation.mjs");
+    await learnLevelSkills(this, { classSkill, extraSkill });
+    // Recalculate maxima after both growth and newly learned passive skills.
+    await this.update({ "system.hp.value": this.system.hp.max, "system.mp.value": this.system.mp.max });
+    if (events) {
+      const prior = this.getFlag("smt-rpg", "levelEventState") ?? {};
+      await this.setFlag("smt-rpg", "levelEventState", { id: foundry.utils.randomID(), level: this.system.level,
+        pending: true, power: !!prior.power, change: !!prior.change,
+        gift: null, rampage: null, replacement: null,
+        learnedSkill: this.items.some(item => item.type === "skill" && !priorSkills.has(item.id)) });
+      if (!await requestLevelEvent(this)) return this;
     }
-    return actor;
+    return this;
   }
 
-  // Skills a fiend's active Magatama teaches at its level (p.42). Until 2026-07-31 the
-  // p.42 progression existed nowhere: a fiend equipped Marogareh and simply never got
-  // Hell Thrust at 4, because nothing consumed the Magatama's skill list.
-  //
-  // Safe to call at any time, not only on level-up: the plan is computed from the
-  // CURRENT level against what is already owned, so switching Magatama out of combat
-  // (p.39) grants the new one's earned skills rather than only its future ones.
-  async learnMagatamaSkills({ notify = true } = {}) {
+  async #offerEvolution() {
+    if (game.user.isGM && this.type === "demon" && this.system.evolvePath?.demonName) {
+      const { loadDemonStats } = await import("../helpers/compendium.mjs");
+      await loadDemonStats();
+      const { evolutionAvailable } = await import("../helpers/transformations.mjs");
+      if (evolutionAvailable(this) || evolutionAvailable(this, { starterException: true })) {
+        const { showEvolutionDialog } = await import("../helpers/transformation-ui.mjs");
+        await showEvolutionDialog(this);
+      }
+    }
+  }
+
+  // Explicit construction-only backlog helper (p.34). Advancement selects one
+  // eligible skill across all ingested Magatama via learnLevelSkills (p.49).
+  async learnMagatamaSkills({ notify = true, creation = false } = {}) {
     if (this.type !== "fiend") return [];
+    // Backlog acquisition is a construction rule, not a free award on a switch.
+    // Ordinary level-up calls learnLevelSkills and chooses at most one (pp.34,49).
+    if (!creation) return [];
     const magatama = this.items.get(this.system.activeMagatama);
     if (!magatama) return [];
 
@@ -249,9 +385,8 @@ export default class SMTActor extends Actor {
     });
     if (!plan.learn.length && !plan.blocked.length) return [];
 
-    const { loadSkillStats, buildSkillItems } = await import("../helpers/skill-compendium.mjs");
-    await loadSkillStats();
-    const { items, unknown } = buildSkillItems(plan.learn.map(s => s.skillName));
+    const { resolveSkillItems } = await import("../helpers/skill-learning.mjs");
+    const { items, unknown } = await resolveSkillItems(plan.learn.map(s => s.skillName));
     const created = items.length
       ? await this.createEmbeddedDocuments("Item", items)
       : [];
@@ -296,7 +431,7 @@ export default class SMTActor extends Actor {
   //
   // Faces 9 and 0 hand the point back even for a demon, so those post the same
   // prompt rather than being applied silently.
-  async #applyStatGrowth() {
+  async #applyStatGrowth({ stat, apply = true } = {}) {
     const isDemon = this.type === "demon";
     let growth = { stat: null, playerChoice: true };
     let roll = null;
@@ -304,18 +439,31 @@ export default class SMTActor extends Actor {
     if (isDemon) {
       roll = new Roll(CONFIG.SMT.advancement.statGrowth.die);
       await roll.evaluate();
+      const { settleFateRoll } = await import("../helpers/fate.mjs");
+      ({ roll } = await settleFateRoll(this, roll, {
+        label: game.i18n.localize("SMT.LevelUp.StatGrowth"), formula: CONFIG.SMT.advancement.statGrowth.die
+      }));
       growth = statGrowthFor(roll.total, this.system.favoredStat);
     }
 
-    if (growth.stat) {
-      await this.update({ [`system.${growth.stat}`]: (this.system[growth.stat] ?? 0) + 1 });
+    const available = Object.keys(CONFIG.SMT.stats).filter(key => (this._source?.system?.[key] ?? this.system[key]) < 40);
+    if (growth.playerChoice || !available.includes(growth.stat)) {
+      if (!available.length) return { stat: null, playerChoice: false };
+      const { chooseValue } = await import("../helpers/character-creation.mjs");
+      const chosen = stat === undefined ? await chooseValue("SMT.LevelUp.StatChoice",
+        available.map(key => ({ value: key, label: game.i18n.localize(CONFIG.SMT.stats[key]) }))) : stat;
+      if (!available.includes(chosen)) return null;
+      growth = { stat: chosen, playerChoice: true };
+    }
+    if (growth.stat && apply) {
+      await this.update({ [`system.${growth.stat}`]: (this._source?.system?.[growth.stat] ?? this.system[growth.stat]) + 1 });
     }
 
     const statLabel = growth.stat
       ? game.i18n.localize(CONFIG.SMT.stats[growth.stat])
       : "";
     const content = growth.stat
-      ? game.i18n.format("SMT.LevelUp.StatRolled", { roll: roll.total, stat: statLabel })
+      ? game.i18n.format("SMT.LevelUp.StatRolled", { roll: roll?.total ?? "—", stat: statLabel })
       : game.i18n.localize("SMT.LevelUp.StatChoice");
 
     await ChatMessage.create({
@@ -328,13 +476,18 @@ export default class SMTActor extends Actor {
       actor: this.name, type: this.type, roll: roll?.total ?? null,
       favoredStat: this.system.favoredStat, applied: growth.stat
     });
+    return growth;
   }
 
 
   // Roll 1d100 vs tn, post the card, return the outcome.
-  async rollPercentile(tn, label, { hasMight = false } = {}) {
-    const roll = new Roll("1d100");
+  async rollPercentile(tn, label, { hasMight = false, deferEffects = false } = {}) {
+    let roll = new Roll("1d100");
     await roll.evaluate();
+    if (!deferEffects) {
+      const { settleFateRoll } = await import("../helpers/fate.mjs");
+      ({ roll, tn } = await settleFateRoll(this, roll, { label, tn, hasMight }));
+    }
     const result = roll.total;
 
     // A Curse widens this actor's auto-fail band to 86-99 (p.57, p.67).
@@ -358,7 +511,7 @@ export default class SMTActor extends Actor {
 
     // p.57: a fumble also inflicts Curse. The rule is stated for
     // checks in general, not just attacks, so it belongs on the shared roll.
-    if (evaluated.isFumble && !this.system.curseAilment) {
+    if (evaluated.isFumble && !deferEffects && !this.system.curseAilment) {
       await this.update({ "system.curseAilment": true });
       await ChatMessage.create({
         speaker: ChatMessage.getSpeaker({ actor: this }),
@@ -374,8 +527,14 @@ export default class SMTActor extends Actor {
   // power + potency BEFORE the power roll is added, which is what the book specifies
   // and is also why it cannot simply scale the total.
   async rollPower(basePower, skillPower = 0, label = "Power Roll", isCritical = false, extraDice = "", boost = 1, focus = 1) {
-    const roll = new Roll(extraDice ? `1d10x10 + ${extraDice}` : "1d10x10");
+    const fixed = usesFixedPower(this);
+    const formula = fixed ? String(CONFIG.SMT.fixedPower.dieValue) : extraDice ? `1d10x10 + ${explodingPowerDice(extraDice)}` : "1d10x10";
+    let roll = new Roll(formula);
     await roll.evaluate();
+    if (!fixed) {
+      const { settleFateRoll } = await import("../helpers/fate.mjs");
+      ({ roll } = await settleFateRoll(this, roll, { label, formula }));
+    }
     const boosted = Math.floor((basePower + skillPower) * (Number.isFinite(boost) && boost > 0 ? boost : 1));
     let total = boosted + roll.total;
     if (isCritical) total *= 2;
@@ -409,10 +568,24 @@ export default class SMTActor extends Actor {
 
   // Apply an attack: affinity/resistance -> mutate HP -> post card. Handles null/drain/repel.
   // rawPower may come from a flag, so it's clamped.
-  async applyDamage({ rawPower, element, isPhysical, isCritical, attacker, skillName, dodgeFumble = false, damageMultiplier = 1, fractional = null, fpImmune = false, drains = null, resistanceOverride = null }) {
+  // Damage against one actor resolves one hit at a time: each hit reads the HP the
+  // last one left, so two rows resolved together cannot both start from the same HP
+  // and have the second write erase the first.
+  async applyDamage(args) {
+    const key = this.uuid ?? this.id;
+    const job = (damageQueues.get(key) ?? Promise.resolve()).then(() => this._applyDamageNow(args));
+    const tail = job.catch(() => {});
+    damageQueues.set(key, tail);
+    try { return await job; }
+    finally { if (damageQueues.get(key) === tail) damageQueues.delete(key); }
+  }
+
+  async _applyDamageNow({ rawPower, element, isPhysical, isCritical, attacker, skillName, dodgeFumble = false, damageMultiplier = 1, fractional = null, fpImmune = false, drains = null, resistanceOverride = null }) {
     rawPower = SMTActor.#clampHpDelta(rawPower);
 
-    const affinity = this.system.affinities[element] ?? "normal";
+    const printedAffinity = this.system.affinities[element] ?? "normal";
+    const affinity = this.system.ailment === "freeze" && element === "phys"
+      && ["strong", "null", "drain", "repel"].includes(printedAffinity) ? "normal" : printedAffinity;
     // `resistanceOverride` is Pinhole (p.106), which halves the target's resistance
     // "for this attack". Resolved by the caller and passed as a number so there is
     // exactly one resistance input here, rather than a flag this has to interpret.
@@ -434,19 +607,29 @@ export default class SMTActor extends Actor {
     const result = calculateDamage({
       rawPower, affinity, resistance, isCritical, dodgeFumble, attackerResistance,
       magicAffinity, ailmentAffinity, isPhysicalAttack: isPhysical, incomingMultiplier,
-      finalMultiplier: damageMultiplier
+      finalMultiplier: damageMultiplier * (attacker?.system?.ailment === "poison" ? CONFIG.SMT.poison.outgoingMultiplier : 1)
     });
 
-    // Fractional-HP attacks (p.102-103): the target's current HP decides the number.
-    // The affinity ABSOLUTES still gate — Null Light stops Thunderclap outright, and
-    // a Repel reflects nothing because there is no power to reflect — but weak/strong
-    // multipliers and resistance do not apply to a fraction. [inferred — the book
-    // states the fraction and says nothing about scaling it]
+    // Direct HP reduction specifies its final pool, not a power value (p.102).
+    // The book does not resolve its interaction with the p.65 damage absolutes.
+    if (fractional && (result.isNull || result.isDrain || result.isRepel)) {
+      const { adjudicateFractionalAffinity } = await import("../helpers/fractional-affinity.mjs");
+      const absolute = result.isRepel ? "repel" : result.isDrain ? "drain" : "null";
+      const apply = await adjudicateFractionalAffinity(this, { affinity: absolute, skillName });
+      result.isNull = !apply; result.isDrain = false; result.isRepel = false;
+      result.drainedAmount = 0; result.reflectedDamage = 0;
+    }
     if (fractional && !result.isNull && !result.isDrain && !result.isRepel) {
       const end = fractionalEnd(this.system.hp.value, fractional.kind, fractional.pct);
       result.finalDamage = Math.max(this.system.hp.value - end, 0);
       result.afterAffinity = result.finalDamage;
       result.resistanceApplied = 0;
+    }
+    if (!result.isNull && !result.isDrain && !result.isRepel && result.finalDamage > 0) {
+      const { mitigateIncomingDamage } = await import("../helpers/damage-mitigation.mjs");
+      const mitigation = await mitigateIncomingDamage(this, result.finalDamage, { fpImmune });
+      result.finalDamage = mitigation.damage;
+      if (mitigation.spent) result.fateMitigation = game.i18n.format("SMT.Combat.FateSpent", mitigation);
     }
     let hpBefore = null;
 
@@ -475,7 +658,8 @@ export default class SMTActor extends Actor {
     // whether it was the barrier that did it — the merged rating alone cannot, because
     // a target who prints Null Light looks identical to one wearing the barrier.
     // `baseAffinities` is the pre-barrier snapshot derived data keeps for exactly this.
-    if (result.isNull) {
+    if (result.isNull && ["light", "dark"].includes(element) && affinity === "null"
+        && (isPhysical || !["null", "drain", "repel"].includes(magicAffinity))) {
       const { consumeBarrierCharge } = await import("../helpers/effects.mjs");
       await consumeBarrierCharge(this, {
         baseRating: this.system.baseAffinities?.[element] ?? "normal",
@@ -490,13 +674,27 @@ export default class SMTActor extends Actor {
       await this.update({ "system.hp.value": newHp });
     } else if (result.isRepel) {
       if (attacker) {
-        const reflectAmount = SMTActor.#clampHpDelta(result.reflectedDamage);
-        const attackerHp = Math.max(attacker.system.hp.value - reflectAmount, 0);
+        const { mitigateIncomingDamage } = await import("../helpers/damage-mitigation.mjs");
+        const mitigation = await mitigateIncomingDamage(attacker, SMTActor.#clampHpDelta(result.reflectedDamage), { fpImmune });
+        const reflectAmount = mitigation.damage;
+        let attackerHp = Math.max(attacker.system.hp.value - reflectAmount, 0);
+        const update = {};
+        if (mitigation.spent) chatData.fateMitigation = game.i18n.format("SMT.Combat.FateSpent", mitigation);
+        if (attackerHp <= 0 && attacker.system.hp.value > 0) {
+          const { endureApplies } = await import("../helpers/passives.mjs");
+          if (endureApplies(attacker.system.hasEndurePassive, { ailment: attacker.system.ailment ?? "none", alreadyUsed: !!attacker.system.endureUsed })) {
+            attackerHp = CONFIG.SMT.endure.survivesAt; update["system.endureUsed"] = true;
+            chatData.endured = game.i18n.format("SMT.Endure.Survived", { name: attacker.name });
+          }
+        }
         chatData.reflectedAmount = attacker.system.hp.value - attackerHp;
         chatData.attackerName = attacker.name;
-        await attacker.update({ "system.hp.value": attackerHp });
+        update["system.hp.value"] = attackerHp;
+        if (attackerHp <= 0) update["system.deathAilment"] = true;
+        if (reflectAmount > 0 && CONFIG.SMT.wakeOnDamageAilments.includes(attacker.system.ailment)) update["system.ailment"] = "none";
+        await attacker.update(update);
       }
-    } else if (!result.isNull && result.finalDamage > 0) {
+    } else if (!result.isNull && result.finalDamage > 0 && !(drains?.mp && !drains?.hp)) {
       // HP at the moment the hit lands. Stashed on the flag below so the FP halve
       // resolves from it rather than from the post-hit HP — an overkilled hit floors
       // at 0, so the difference is otherwise unrecoverable (GAUNTLET.md §6).
@@ -505,9 +703,15 @@ export default class SMTActor extends Actor {
       let { hpAfter: newHp } = applyDamageToHp(hpBefore, this.system.hp.max, dmgAmount);
       const update = {};
 
-      // Endure (p.110): a hit that would reduce you to 0 leaves you at 1 instead,
-      // once per combat, and never while Stoned.
-      if (newHp <= 0 && hpBefore > 0) {
+      // Endure (p.110): a hit "from an enemy" that would reduce you to 0 leaves you at
+      // 1 instead, once per combat, and never while Stoned. An ally's or your own
+      // attack is not an enemy's.
+      const fromEnemy = async () => {
+        if (!attacker || sameActor(attacker, this)) return false;
+        const { allegiance } = await import("../helpers/party.mjs");
+        return allegiance(attacker) !== allegiance(this);
+      };
+      if (newHp <= 0 && hpBefore > 0 && this.system.hasEndurePassive && await fromEnemy()) {
         const { endureApplies } = await import("../helpers/passives.mjs");
         if (endureApplies(this.system.hasEndurePassive, {
           ailment: this.system.ailment ?? "none",
@@ -519,6 +723,7 @@ export default class SMTActor extends Actor {
         }
       }
       update["system.hp.value"] = newHp;
+      if (newHp <= 0) update["system.deathAilment"] = true;
       // Damage wakes Sleep etc. (p.66); folded into the same write.
       if (CONFIG.SMT.wakeOnDamageAilments.includes(this.system.ailment)) {
         const ailmentLabel = game.i18n.localize(CONFIG.SMT.ailments[this.system.ailment] ?? this.system.ailment);
@@ -582,7 +787,7 @@ export default class SMTActor extends Actor {
         currentDamage: result.finalDamage,
         hpBefore,
         fpImmune: !!fpImmune,
-        resolved: false
+        resolved: true
       });
     }
 

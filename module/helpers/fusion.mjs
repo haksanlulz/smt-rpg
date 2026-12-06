@@ -1,12 +1,9 @@
 // Demon fusion engine (p.79-82). Pure rules maths up top (unit-testable, no
-// document access — see test/run-tests.mjs); performFusion is the GM-gated
-// orchestration. Ingredients are left intact — fusion yields a card to manifest.
+// document access); performFusion consumes the ingredient cards on the GM.
 
 import { SMT } from "../config.mjs";
-import { expThresholdForLevel } from "./advancement.mjs";
-import { demonStatsFor, buildDemonSystem, buildDemonSkills } from "./compendium.mjs";
+import { buildDemonSystem, buildDemonSkills } from "./compendium.mjs";
 
-const FLAG_SCOPE = "smt-rpg";
 
 // Pure fusion maths
 
@@ -45,12 +42,12 @@ export function elementClanFor(clanA, clanB) {
 // all return null and NEVER throw. Commutative (canonicalised to clanOrder) and
 // case-insensitive, mirroring elementClanFor. The chart diagonal is same-clan's job
 // (elementClanFor), so a===b is null here.
-export function crossClanFusion(clanA, clanB) {
+export function crossClanFusion(clanA, clanB, { cursed = false } = {}) {
   const a = String(clanA ?? "").trim().toLowerCase();
   const b = String(clanB ?? "").trim().toLowerCase();
   if (!a || !b || a === b) return null;
 
-  const normalChart = CONFIG.SMT?.fusion?.normalChart;
+  const normalChart = CONFIG.SMT?.fusion?.[cursed ? "cursedChart" : "normalChart"];
   const order = normalChart?.clanOrder;
   const chart = normalChart?.chart;
   if (!Array.isArray(order) || !chart) return null;
@@ -95,10 +92,10 @@ export function rankShiftFusion(clanA, clanB) {
 
 // The fusion pool: general demons only. The p.213-235 boss list is not fusable
 // (p.123 -- bosses that later join the pool are already among the general demons).
-function _fusionPool(clan) {
+function _fusionPool(clan, roster = CONFIG.SMT?.demons ?? []) {
   const c = String(clan ?? "").trim().toLowerCase();
   if (!c) return [];
-  return (CONFIG.SMT?.demons ?? [])
+  return roster
     .filter(d => !d.boss && d.clan === c)
     .sort((a, b) => a.level - b.level);
 }
@@ -107,15 +104,16 @@ function _fusionPool(clan) {
 // the new clan closest to that number and no less than". Exception demons cannot be
 // created, so they are stepped over -- a rank higher normally, a rank lower on a Rank
 // Down. Fail-closed: unknown/blank clan, a boss-only clan, or a bad level returns null.
-export function resultDemonFor(clan, level, { rankDown = false } = {}) {
+export function resultDemonFor(clan, level, { rankDown = false, roster } = {}) {
   const target = Number(level);
   if (!Number.isFinite(target)) return null;
 
-  const pool = _fusionPool(clan);
+  const pool = _fusionPool(clan, roster);
   if (!pool.length) return null;
 
   const startIndex = pool.findIndex(d => d.level >= target);
-  let i = startIndex < 0 ? pool.length - 1 : startIndex;
+  if (startIndex < 0) return null;
+  let i = startIndex;
 
   // Step past exception demons in the ruled direction, without falling off either end.
   const step = rankDown ? -1 : 1;
@@ -123,9 +121,7 @@ export function resultDemonFor(clan, level, { rankDown = false } = {}) {
   while (guard-- > 0 && isExceptionDemon(pool[i].name)) {
     const next = i + step;
     if (next < 0 || next >= pool.length) {
-      // No room in the ruled direction; take the nearest non-exception the other way.
-      const back = pool.filter(d => !isExceptionDemon(d.name));
-      return back.length ? (rankDown ? back[0] : back[back.length - 1]) : null;
+      return null;
     }
     i = next;
   }
@@ -140,7 +136,7 @@ export function resultDemonFor(clan, level, { rankDown = false } = {}) {
 // direction (p.81). Exception demons are stepped over. Fail-closed at both ends of
 // the clan: nothing above the ceiling or below the floor returns null rather than
 // silently clamping back onto the ingredient's own rank.
-export function rankShiftResult(clan, level, direction, { cursed = false } = {}) {
+export function rankShiftResult(clan, level, direction, { cursed = false, roster } = {}) {
   const target = Number(level);
   if (!Number.isFinite(target)) return null;
 
@@ -151,7 +147,7 @@ export function rankShiftResult(clan, level, direction, { cursed = false } = {})
   // Element clans are an ingredient side, never a result clan (p.81).
   if (String(clan ?? "").trim().toLowerCase() in (CONFIG.SMT?.fusion?.elementClans ?? {})) return null;
 
-  const pool = _fusionPool(clan).filter(d => !isExceptionDemon(d.name));
+  const pool = _fusionPool(clan, roster).filter(d => !isExceptionDemon(d.name));
   if (!pool.length) return null;
 
   if (dir === "up") return pool.find(d => d.level > target) ?? null;
@@ -161,9 +157,51 @@ export function rankShiftResult(clan, level, direction, { cursed = false } = {})
 
 // Whether a demon name is on the p.80 exception list (cannot be normally fused).
 export function isExceptionDemon(name) {
-  const n = String(name ?? "").trim().toLowerCase();
+  const n = fusionKey(name);
   if (!n) return false;
-  return CONFIG.SMT.fusion.exceptionDemons.includes(n);
+  return CONFIG.SMT.fusion.exceptionDemons.some(value => fusionKey(value) === n);
+}
+
+export const fusionKey = value => String(value ?? "").normalize("NFKD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+export const demonSpecies = demon => demon?.system?.species || demon?.species || demon?.name || "";
+export function elementKey(demon) {
+  const clan = demon?.system?.clan ?? demon?.clan;
+  if (clan in CONFIG.SMT.fusion.elementClans) return clan;
+  if (clan !== "element") return null;
+  const species = fusionKey(demonSpecies(demon)).replace("eryths", "erthys");
+  return species in CONFIG.SMT.fusion.elementClans ? species : null;
+}
+export function mitamaResultFor(elementA, elementB) {
+  return CONFIG.SMT.fusion.mitamaRecipes[[elementA, elementB].sort().join("+")] ?? null;
+}
+export function specialFusionResult(demons, normalResult = "") {
+  const names = demons.map(d => fusionKey(demonSpecies(d))).sort();
+  return CONFIG.SMT.fusion.specialRecipes.find(recipe => recipe.ingredients
+    ? recipe.ingredients.length === names.length && recipe.ingredients.map(fusionKey).sort().every((n, i) => n === names[i])
+    : demons.length === 3 && fusionKey(recipe.normalResult) === fusionKey(normalResult)
+      && (demons[2].system?.clan ?? demons[2].clan) === recipe.sacrificeClan) ?? null;
+}
+
+// p.85 restrictions are additional to printed inheritance types. Wings are a
+// visual property, so the GM confirms the supplied illustration in the dialog.
+export function specialInheritanceAllowed(skill, result, { mitama = false, hasWings = false } = {}) {
+  // A boss-only skill (p.96) needs a boss result at the printed level, whatever the
+  // fusion route, since using it needs the same.
+  if (skill.system?.bossOnly) {
+    const isBoss = !!(result.isBoss ?? result.system?.isBoss);
+    const level = Number(result.level ?? result.system?.level) || 0;
+    if (!isBoss || level < (Number(skill.system.bossMinLevel) || 0)) return false;
+  }
+  if (mitama) return true;
+  const key = fusionKey(skill.name);
+  const behavior = result.behavior ?? result.system?.behavior ?? {};
+  if (key === "maidensplea") return /female|woman|girl/i.test(behavior.gender ?? "") && !/granny|witch/i.test(Object.values(behavior).join(" "));
+  if (key === "wingbuffet") return hasWings;
+  const restriction = skill.system?.userRestriction;
+  if (!restriction) return true;
+  // Broader behavior restrictions are resolved above; the remaining named
+  // species restriction is read from the imported skill, never guessed.
+  return fusionKey(restriction.replace(/\s+Only\b/gi, "")) === fusionKey(demonSpecies(result));
 }
 
 // Pick inherited skills (p.80): at most `count`, total capped at skillCap counting
@@ -207,162 +245,11 @@ export function canFuse() {
   return game.user.isGM;
 }
 
-// Build the `system` payload for a fused demon (p.79-82). Stats are the per-stat
-// average, affinities follow the higher-level ingredient, EXP is the floor for the
-// new level (p.48). Returns plain data — no Actor created.
-export function buildFusedSystem(demonA, demonB, { level, expMultiplier = 1.3 } = {}) {
-  const a = demonA.system;
-  const b = demonB.system;
-  const newLevel = level ?? computeFusionLevel(a.level, b.level);
-
-  const stats = {};
-  for (const stat of ["strength", "magic", "vitality", "agility", "luck"]) {
-    const av = Number(a[stat]) || 0;
-    const bv = Number(b[stat]) || 0;
-    stats[stat] = Math.clamp(Math.round((av + bv) / 2), 0, CONFIG.SMT.statCap);
-  }
-
-  // Higher-level ingredient wins (ties → first). Read _source so a transient
-  // override on a prepared value doesn't bleed into stored affinities.
-  const dominant = (Number(b.level) || 0) > (Number(a.level) || 0) ? demonB : demonA;
-  const affinities = foundry.utils.deepClone(dominant._source.system.affinities ?? {});
-  const ailmentAffinities = foundry.utils.deepClone(dominant._source.system.ailmentAffinities ?? {});
-
-  return {
-    ...stats,
-    level: newLevel,
-    exp: expThresholdForLevel(newLevel, expMultiplier), // floor for the level (p.48)
-    hp: { value: 9_999_999 }, // clamped to derived max on first prepare
-    mp: { value: 9_999_999 },
-    affinities,
-    ailmentAffinities
-  };
-}
-
-// Normally fuse two demon actors into a new one (p.79-82). GM-only. Caller supplies
-// name + clan (cross-clan from the Fusion Chart; same-clan defaults to the Element
-// clan). Ingredients are left intact.
-export async function performFusion({ demonA, demonB, resultName, resultClan, resultInheritance = "", inheritSkills = null, cursed = false }) {
-  if (!canFuse()) {
-    ui.notifications.warn(game.i18n.localize("SMT.Warnings.FusionGM"));
-    return null;
-  }
-  if (!demonA || !demonB || demonA === demonB) {
-    ui.notifications.warn(game.i18n.localize("SMT.Warnings.FusionTwoDemons"));
-    return null;
-  }
-  if (demonA.type !== "demon" || demonB.type !== "demon") {
-    ui.notifications.warn(game.i18n.localize("SMT.Warnings.FusionDemonsOnly"));
-    return null;
-  }
-
-  // Result clan precedence (p.81-82): a GM-supplied clan always wins; else same-clan yields
-  // the Element clan (elementClanFor); else the cross-clan Normal Fusion Chart auto-resolves
-  // it. crossClanFusion is fail-closed, so on null we degrade to the prior GM-pick fallback
-  // (the first ingredient's clan) rather than crashing.
-  const gmClan = String(resultClan ?? "").trim();
-  const sameClanElement = elementClanFor(demonA.system.clan, demonB.system.clan);
-  // Rank Up/Down (p.81): exactly one Element ingredient. The result clan is the
-  // NON-Element demon's clan and the result is picked relative to that demon's own
-  // level, so this needs the ingredient, not a computed fusion level. Element clans
-  // are absent from the p.82 chart entirely, so this can never collide with it.
-  const shiftDir = rankShiftFusion(demonA.system.clan, demonB.system.clan);
-  const elementClans = CONFIG.SMT?.fusion?.elementClans ?? {};
-  const nonElement = shiftDir
-    ? (demonA.system.clan in elementClans ? demonB : demonA)
-    : null;
-  const crossClan = crossClanFusion(demonA.system.clan, demonB.system.clan);
-
-  const clan = gmClan
-    || sameClanElement
-    || (nonElement ? nonElement.system.clan : null)
-    || crossClan
-    || demonA.system.clan
-    || "fairy";
-  // How the clan was decided, for the card note.
-  const clanSource = gmClan ? "gm"
-    : sameClanElement ? "element"
-    : shiftDir ? "rankshift"
-    : crossClan ? "cross"
-    : "fallback";
-
-  let system = buildFusedSystem(demonA, demonB);
-  system.clan = clan;
-
-  // Name the actual demon. Rank shift resolves off the non-Element ingredient's level
-  // (p.81); everything else off the computed fusion level (p.80). Both step over
-  // exception demons. A GM-supplied name still wins; on null we keep the generic name
-  // and leave the computed level alone.
-  const named = String(resultName ?? "").trim();
-  const rosterResult = named ? null
-    : (shiftDir && !gmClan && !sameClanElement)
-      ? rankShiftResult(nonElement.system.clan, nonElement.system.level, shiftDir, { cursed })
-      : resultDemonFor(clan, system.level);
-  const name = named || rosterResult?.name || game.i18n.localize("SMT.Fusion.DefaultName");
-  if (rosterResult) system.level = rosterResult.level;
-
-  // GM selection if provided, else every ingredient skill in order. Fresh card, so
-  // initialCount/Names are empty.
-  const ingredientSkills = inheritSkills ?? [
-    ...demonA.items.filter(i => i.type === "skill"),
-    ...demonB.items.filter(i => i.type === "skill")
-  ];
-  const combinedTotal = demonA.items.filter(i => i.type === "skill").length
-    + demonB.items.filter(i => i.type === "skill").length;
-  const allowed = inheritedSkillCount(combinedTotal);
-  const candidateData = ingredientSkills.map(i => ({ name: i.name, inheritanceType: i.system?.inheritanceType ?? "", item: i }));
-  const chosen = selectInheritedSkills(candidateData, {
-    count: allowed,
-    resultInheritance,
-    initialCount: 0,
-    initialNames: []
-  });
-
-  // If the chart named a demon the compendium knows, the result IS that demon:
-  // its printed stats, affinities and own skills, with inheritance filling the
-  // slots left under the cap of 8 (p.80). Averaging the ingredients was only ever
-  // a stand-in for not knowing which demon the fusion produced.
-  const statBlock = rosterResult ? demonStatsFor(rosterResult.name) : null;
-  const fromBook = buildFusionResult({
-    stats: statBlock,
-    ingredientSkills: chosen.map(c => c.item ?? c),
-    allowed,
-    resultInheritance
-  });
-  if (fromBook) {
-    system = fromBook.system;
-    system.clan = clan;
-  }
-
-  const actor = await Actor.create({
-    name,
-    type: "demon",
-    system,
-    items: fromBook ? fromBook.items : [],
-    flags: { [FLAG_SCOPE]: { fusedFrom: [demonA.name, demonB.name] } }
-  });
-  if (!actor) return null;
-
-  // Only the fallback path adds items here — buildFusionResult already placed the
-  // demon's own skills plus the inherited ones, so re-adding would duplicate them
-  // and blow past the cap of 8.
-  if (!fromBook && chosen.length) {
-    const itemData = chosen.map(c => c.item.toObject());
-    await actor.createEmbeddedDocuments("Item", itemData);
-  }
-
-  await postFusionCard({
-    demonA, demonB, actor,
-    clan,
-    clanSource,
-    level: system.level,
-    isException: isExceptionDemon(name),
-    inheritedNames: chosen.map(c => c.name),
-    allowed,
-    combinedTotal
-  });
-
-  return actor;
+// The production path requires party cards and an imported, chart-valid result.
+// No averaged-stat or free-name fallback exists.
+export async function performFusion(options) {
+  const { fusePartyDemons } = await import("./transformations.mjs");
+  return fusePartyDemons(options);
 }
 
 export async function postFusionCard({ demonA, demonB, actor, clan, clanSource, level, isException, inheritedNames, allowed, combinedTotal }) {
@@ -402,8 +289,7 @@ export async function postFusionCard({ demonA, demonB, actor, clan, clanSource, 
 // adding more inherited skills." So the demon's own skills are placed first and
 // inheritance takes only the slots that remain.
 //
-// Returns null when the stat block is unknown, so the caller can fall back to the
-// ingredient-averaging path rather than producing a demon with no stats at all.
+// Returns null when the stat block is unknown. Callers must refuse that fusion.
 export function buildFusionResult({ stats, ingredientSkills = [], allowed = 0, resultInheritance = "" }) {
   if (!stats) return null;
 
@@ -444,137 +330,7 @@ export function buildFusionResult({ stats, ingredientSkills = [], allowed = 0, r
   };
 }
 
-// GM fusion dialog (p.79): pick two demons + a result name with a live level/clan/
-// inheritance preview, then fuse. Pre-fills two controlled demon tokens if present.
 export async function openFusionDialog() {
-  if (!canFuse()) {
-    ui.notifications.warn(game.i18n.localize("SMT.Warnings.FusionGM"));
-    return null;
-  }
-
-  const demons = game.actors.filter(a => a.type === "demon").sort((a, b) => a.name.localeCompare(b.name));
-  if (demons.length < 2) {
-    ui.notifications.warn(game.i18n.localize("SMT.Warnings.FusionNeedDemons"));
-    return null;
-  }
-
-  // Pre-fill from controlled demon tokens when two are at hand.
-  const picked = (canvas?.tokens?.controlled ?? [])
-    .map(t => t.actor)
-    .filter(a => a?.type === "demon");
-  const preA = picked[0]?.id ?? demons[0].id;
-  const preB = picked[1]?.id ?? demons[1].id;
-
-  const esc = foundry.utils.escapeHTML;
-  const optionsFor = (selId) => demons
-    .map(d => `<option value="${d.id}"${d.id === selId ? " selected" : ""}>${esc(d.name)} (LV ${Number(d.system.level) || 0} ${esc(game.i18n.localize(SMT.demonClans[d.system.clan] ?? d.system.clan ?? ""))})</option>`)
-    .join("");
-
-  const clanOptions = `<option value="">${esc(game.i18n.localize("SMT.Fusion.AutoClan"))}</option>`
-    + Object.entries(SMT.demonClans).map(([k, v]) => `<option value="${k}">${esc(game.i18n.localize(v))}</option>`).join("")
-    + Object.entries(SMT.fusion.elementClans).map(([k, v]) => `<option value="${k}">${esc(game.i18n.localize(v))}</option>`).join("");
-
-  const content = `
-    <div class="smt-fusion-dialog">
-      <p class="hint">${game.i18n.localize("SMT.Fusion.DialogHint")}</p>
-      <div class="form-group"><label>${game.i18n.localize("SMT.Fusion.IngredientA")}</label>
-        <select name="demonA">${optionsFor(preA)}</select></div>
-      <div class="form-group"><label>${game.i18n.localize("SMT.Fusion.IngredientB")}</label>
-        <select name="demonB">${optionsFor(preB)}</select></div>
-      <div class="form-group"><label>${game.i18n.localize("SMT.Fusion.ResultName")}</label>
-        <input type="text" name="resultName" placeholder="${esc(game.i18n.localize("SMT.Fusion.DefaultName"))}" /></div>
-      <div class="form-group"><label>${game.i18n.localize("SMT.Fusion.ResultClan")}</label>
-        <select name="resultClan">${clanOptions}</select></div>
-      <div class="form-group"><label>${game.i18n.localize("SMT.Fusion.Cursed")}</label>
-        <input type="checkbox" name="cursed" /></div>
-      <div class="fusion-preview" data-preview></div>
-    </div>`;
-
-  // Recompute level/clan/inheritance from the current selections.
-  const refresh = (root) => {
-    if (!root?.querySelector) return;
-    const a = game.actors.get(root.querySelector("[name=demonA]").value);
-    const b = game.actors.get(root.querySelector("[name=demonB]").value);
-    const out = root.querySelector("[data-preview]");
-    if (!a || !b) { out.innerHTML = ""; return; }
-    if (a === b) { out.innerHTML = `<span class="warn">${game.i18n.localize("SMT.Warnings.FusionTwoDemons")}</span>`; return; }
-    const level = computeFusionLevel(a.system.level, b.system.level);
-    const element = elementClanFor(a.system.clan, b.system.clan);
-    const cross = crossClanFusion(a.system.clan, b.system.clan);
-    const cursed = !!root.querySelector("[name=cursed]")?.checked;
-    // Same precedence performFusion uses, so the preview cannot name a different
-    // demon than the one that gets created.
-    const shiftDir = rankShiftFusion(a.system.clan, b.system.clan);
-    const nonElement = shiftDir
-      ? (a.system.clan in SMT.fusion.elementClans ? b : a)
-      : null;
-    const chosenClan = root.querySelector("[name=resultClan]").value
-      || element || (nonElement ? nonElement.system.clan : null) || cross || a.system.clan;
-    const clanLabel = SMT.demonClans[chosenClan]
-      ? game.i18n.localize(SMT.demonClans[chosenClan])
-      : (SMT.fusion.elementClans[chosenClan] ? game.i18n.localize(SMT.fusion.elementClans[chosenClan]) : chosenClan);
-    const combined = a.items.filter(i => i.type === "skill").length + b.items.filter(i => i.type === "skill").length;
-    const allowed = inheritedSkillCount(combined);
-    // Note which rule set the clan: same-clan Element, or an auto-resolved cross-clan chart
-    // result (only when the GM hasn't overridden and there's no Element born).
-    const gmOverride = !!root.querySelector("[name=resultClan]").value;
-    const note = element
-      ? `<div class="preview-line element">${game.i18n.localize("SMT.Fusion.SameClanNote")}</div>`
-      : (!gmOverride && shiftDir
-        ? `<div class="preview-line rankshift">${game.i18n.localize("SMT.Fusion.RankShiftNote")}</div>`
-        : (!gmOverride && cross ? `<div class="preview-line cross">${game.i18n.localize("SMT.Fusion.CrossClanNote")}</div>` : ""));
-    // Name the demon the fusion will actually produce, so the result is visible before
-    // confirming. Rank shift resolves off the non-Element ingredient's level (p.81),
-    // everything else off the computed fusion level (p.80).
-    const named = (shiftDir && !gmOverride && !element)
-      ? rankShiftResult(nonElement.system.clan, nonElement.system.level, shiftDir, { cursed })
-      : resultDemonFor(chosenClan, level);
-    const namedLine = named
-      ? `<div class="preview-line result">${game.i18n.format("SMT.Fusion.ResultDemon", {
-          name: esc(named.name), level: named.level
-        })}</div>`
-      : "";
-    out.innerHTML = `<div class="preview-line">${game.i18n.format("SMT.Fusion.Preview", {
-      level, clan: esc(clanLabel), allowed, combined
-    })}</div>${namedLine}${note}`;
-  };
-
-  const result = await foundry.applications.api.DialogV2.wait({
-    window: { title: game.i18n.localize("SMT.Fusion.Title") },
-    content,
-    buttons: [
-      {
-        action: "fuse",
-        label: game.i18n.localize("SMT.Fusion.Fuse"),
-        default: true,
-        callback: (event, button) => {
-          const form = button.form;
-          return {
-            demonA: form.elements.demonA.value,
-            demonB: form.elements.demonB.value,
-            resultName: form.elements.resultName.value,
-            resultClan: form.elements.resultClan.value,
-            cursed: form.elements.cursed.checked
-          };
-        }
-      },
-      { action: "cancel", label: game.i18n.localize("SMT.Cancel") }
-    ],
-    render: (event, dialog) => {
-      const root = dialog?.element ?? event?.target;
-      if (!root?.querySelectorAll) return;
-      for (const el of root.querySelectorAll("select, input[type=checkbox]")) el.addEventListener("change", () => refresh(root));
-      refresh(root);
-    }
-  }).catch(() => null);
-
-  if (!result || result === "cancel") return null;
-
-  return performFusion({
-    demonA: game.actors.get(result.demonA),
-    demonB: game.actors.get(result.demonB),
-    resultName: result.resultName,
-    resultClan: result.resultClan,
-    cursed: result.cursed
-  });
+  const { showFusionDialog } = await import("./transformation-ui.mjs");
+  return showFusionDialog();
 }

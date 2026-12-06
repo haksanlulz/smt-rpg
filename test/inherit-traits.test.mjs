@@ -117,7 +117,7 @@ if (!existsSync(DATA)) {
     }
   }
   ok(withTraits >= 150, `demons carrying inherit traits (${withTraits} >= 150)`);
-  ok(typedSkills >= 200, `skills carrying an inheritance type (${typedSkills} >= 200)`);
+  ok(typedSkills >= 140, `eligible initial skills carrying an inheritance type (${typedSkills} >= 140)`);
   eq(bad.slice(0, 5), [], `traits stay within the printed vocabulary (${bad.length} bad)`);
 
   // A demon must be able to inherit a skill of a type it actually prints — the

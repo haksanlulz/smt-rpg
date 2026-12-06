@@ -7,6 +7,20 @@
   </header>
 
   <section class="sheet-body">
+    <div class="form-group"><label>{{localize "SMT.Gear.Slot"}}</label><input name="system.slot" value="{{system.slot}}" /></div>
+    <div class="form-row">
+      <div class="form-group"><label>{{localize "SMT.Gear.MinStrength"}}</label><input type="number" name="system.minStrength" value="{{system.minStrength}}" min="0" /></div>
+      <div class="form-group"><label>{{localize "SMT.Gear.MinLevel"}}</label><input type="number" name="system.minLevel" value="{{system.minLevel}}" min="0" /></div>
+      <div class="form-group"><label>{{localize "SMT.Gear.MinInfluence"}}</label><input type="number" name="system.minInfluence" value="{{system.minInfluence}}" min="0" /></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label>{{localize "SMT.Gear.FireMode"}}</label><select name="system.fireMode">
+        <option value="single" {{#if (eq system.fireMode "single")}}selected{{/if}}>{{localize "SMT.Gear.Single"}}</option>
+        <option value="two" {{#if (eq system.fireMode "two")}}selected{{/if}}>{{localize "SMT.Gear.two"}}</option>
+        <option value="all" {{#if (eq system.fireMode "all")}}selected{{/if}}>{{localize "SMT.Gear.all"}}</option>
+      </select></div>
+      <div class="form-group"><label>{{localize "SMT.Gear.BurstAmmo"}}</label><input type="number" name="system.burstAmmo" value="{{system.burstAmmo}}" min="1" /></div>
+    </div>
     <div class="form-group">
       <label>{{localize "SMT.GearType.Label"}}</label>
       <select name="system.gearType">
@@ -22,10 +36,12 @@
         <input type="number" name="system.powerBonus" value="{{system.powerBonus}}" />
       </div>
       <div class="form-group">
-        <label>{{localize "SMT.Price"}}</label>
+        <label>{{localize "SMT.Shop.PurchasePrice"}}</label>
         <input type="number" name="system.price" value="{{system.price}}" min="0" />
       </div>
+      <div class="form-group"><label>{{localize "SMT.Shop.SalePrice"}}</label><input type="number" name="system.sellPrice" value="{{system.sellPrice}}" min="0" /></div>
     </div>
+    <p class="hint">{{localize "SMT.Shop.BlankPrice"}}</p>
 
     <div class="form-row">
       <div class="form-group">
@@ -51,10 +67,16 @@
     </div>
 
     <div class="form-group">
+      {{#if item.parent}}
+      {{#if humanGearOwner}}
+      <button type="button" data-action="equipOwnedItem">{{localize "SMT.Gear.Change"}}: {{#if system.equipped}}{{localize "SMT.Equipped"}}{{else}}{{localize "SMT.Gear.Unequipped"}}{{/if}}</button>
+      {{else}}{{localize "SMT.Gear.Carried"}}{{/if}}
+      {{else}}
       <label>
         <input type="checkbox" name="system.equipped" {{#if system.equipped}}checked{{/if}} />
         {{localize "SMT.Equipped"}}
       </label>
+      {{/if}}
     </div>
 
     <div class="form-group full-width">

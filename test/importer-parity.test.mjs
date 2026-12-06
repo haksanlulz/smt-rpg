@@ -190,7 +190,7 @@ if (existsSync(MAGATAMA)) {
   console.log("  SKIPPED: magatama-stats.json absent — magatama parity leg did not run.");
 }
 
-// ------------------------------------------------- ch4 skill-list parity (248)
+// ------------------------------------------ ch4 skill-list parity (248 + 26 talk)
 
 const { parseSkillList, verifySkillList } = await import("../module/importer/skill-parse.mjs");
 
@@ -223,12 +223,28 @@ if (existsSync(SKILLS)) {
     const refMagatama = JSON.parse(readFileSync(MAGATAMA, "utf8")).magatama;
     const sv = verifySkillList(portSkills, reference, refMagatama, junk);
     eq(sv.errs, [], "ported skill verifier: zero errors");
-    eq(sv.distinct, 248, "ported skill verifier: 248 distinct");
+    eq(sv.distinct, 275, "ported skill verifier: 275 distinct including Recarmdra and 26 talk skills");
     eq(sv.crossChecked, 863, "ported skill verifier: 863 costs cross-checked");
     const dissent = sv.warns.filter(w => w.includes("kept as printed"));
     eq(dissent.length, 4, "…the four outvoted book slips are warned, not errored");
     ok(sv.warns.some(w => w.includes("Makajamaon")), "…Makajamaon resolves from the corpus");
-    ok(sv.warns.some(w => w.includes("Jive Talk")), "…and the Jive Talk gap is named");
+    ok(!sv.warns.some(w => w.includes("Jive Talk")), "Jive Talk no longer has an import gap");
+    const talks = portSkills.filter(s => s.kind === "talk");
+    eq(talks.length, 26, "all 26 printed talk skills are present");
+    eq(talks.filter(s => s.use === "approach").length, 16, "16 approach skills");
+    eq(talks.filter(s => s.use === "support").length, 10, "10 support skills");
+    const jive = talks.find(s => s.name === "Jive Talk");
+    eq([jive?.use, jive?.modifier, jive?.page, jive?.impress, jive?.offend],
+      ["approach", 20, 112, [], []], "Jive Talk metadata matches rendered p.112");
+    eq(talks.find(s => s.name === "Pester")?.impress,
+      [{ speaker: "Female+Youth", subject: "Male" }, { speaker: "Child", subject: "Adult/Youth" }],
+      "Pester preserves both printed profile pairs");
+    eq(talks.find(s => s.name === "Intimidate")?.impress,
+      [{ speaker: "Level higher than the subject's", subject: "" }, { speaker: "Adult/Youth", subject: "Child" }],
+      "Intimidate preserves its merged condition and second profile");
+    const missingTalk = verifySkillList(portSkills.filter(s => s.name !== "Jive Talk"), reference, refMagatama, junk);
+    ok(missingTalk.errs.some(e => e.includes("Jive Talk")), "removing Jive Talk fails Magatama completeness");
+    ok(missingTalk.errs.some(e => e.includes("26 distinct talk")), "removing one talk row fails the table count");
   }
 } else {
   console.log("  SKIPPED: skill-stats.json absent — skill parity leg did not run.");
@@ -243,8 +259,8 @@ const { classifyGear, buildGearSystem, buildConsumableSystem, buildGearItemPaylo
 // Pure classification legs — the routing rules are decisions, so they are pinned.
 eq(classifyGear("Weapon").gearType, "weapon-melee", "Weapon routes to melee");
 eq(classifyGear("Weapon (Firearm)").gearType, "weapon-ranged", "Firearm routes to ranged");
-eq(classifyGear("Weapon (Grenade)"), { route: "consumable", consumableType: "rock" },
-  "a grenade is a single-use attack item — the Rock family, wherever it is printed");
+eq(classifyGear("Weapon (Grenade)"), { route: "consumable", consumableType: "grenade" },
+  "a grenade retains its Agility-check gear mechanics");
 eq(classifyGear("Ammo"), { route: "consumable", consumableType: "ammo" },
   "Bullets are the new ammo consumable type");
 eq(classifyGear("Head Armor"), { route: "gear", gearType: "armor", slot: "Head" },
@@ -325,7 +341,7 @@ if (existsSync(GEARDATA)) {
   ok(byPayload.get("Hand Grenade").system.attackAll, "…all enemies");
   eq(byPayload.get("Bullets x10").system.consumableType, "ammo", "Bullets build as ammo");
   eq(byPayload.get("Medicine").system.healHP, 50, "Medicine heals its printed 50");
-  ok(byPayload.get("Soma").system.healFull, "Soma is a full heal");
+  ok(byPayload.get("Soma").system.healFullHP && byPayload.get("Soma").system.healFullMP, "Soma restores both pools");
   ok(byPayload.get("Bead Chain").system.healAllAllies, "Bead Chain hits the whole party");
   ok(byPayload.get("Revival Bead").system.revive && !byPayload.get("Revival Bead").system.reviveFull,
     "Revival Bead revives at 1 HP");
@@ -335,9 +351,8 @@ if (existsSync(GEARDATA)) {
   eq(byPayload.get("Megido Rock").system.attackElement, "almighty", "…as Almighty");
   ok(byPayload.get("Spyglass").system.reusable, "Spyglass is not discarded on use");
   const sacred = buildConsumableSystem(consumables.find(c => c.name === "Sacred Water"));
-  eq(sacred.system.curesAilment ?? "none", "none",
-    "Sacred Water's three cures cannot fit the one-ailment field…");
-  eq(sacred.caveats.length, 1, "…and that is a caveat, not a silent drop");
+  eq(sacred.system.curesAilment, "restrain sleep panic", "Sacred Water retains its three cures");
+  eq(sacred.caveats.length, 0, "the three-cure field is supported");
 } else {
   console.log("  SKIPPED: gear-stats.json absent — gear parity leg did not run.");
 }

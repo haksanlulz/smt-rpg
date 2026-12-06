@@ -11,14 +11,18 @@
 
 import { GENERAL_PAGES, BOSS_PAGES, PRINTED_OFFSET, parseDemons, verifyDemons }
   from "./demon-parse.mjs";
-import { MAGATAMA_PAGE, MAGATAMA_PROSE, parseMagatama, verifyMagatama }
+import { MAGATAMA_PAGE, MAGATAMA_PROSE, MAGATAMA_PRICE_PAGE, parseMagatama, verifyMagatama }
   from "./magatama-parse.mjs";
-import { SKILL_PAGES, parseSkillList, verifySkillList } from "./skill-parse.mjs";
+import { SKILL_PAGES, TALK_PAGES, parseSkillList, verifySkillList } from "./skill-parse.mjs";
 import { ITEM_PAGES, GEAR_PAGE, parseGearItems, verifyGearItems } from "./gear-parse.mjs";
-import { loadPdfjs, extractPages } from "./extract.mjs";
-import { buildDemonSystem, buildDemonSkills } from "../helpers/compendium.mjs";
+import { CHARACTER_PAGES, parseCharacterOptions } from "./character-parse.mjs";
+import { STARTER_DEMON_PAGE, parseStarterDemons } from "./starter-parse.mjs";
+import { LEVEL_EVENT_PAGES, parseLevelEvents } from "./level-event-parse.mjs";
+import { loadPdfjs, extractPages, withPdfDocument } from "./extract.mjs";
+import { replaceImportedPacks } from "./pack-write.mjs";
+import { buildDemonSystem, buildDemonSkills, loadDemonStats } from "../helpers/compendium.mjs";
 import { buildMagatamaSystem } from "../helpers/magatama-compendium.mjs";
-import { buildSkillSystem, skillPackEntries } from "../helpers/skill-compendium.mjs";
+import { buildSkillSystem, skillPackEntries, skillKey } from "../helpers/skill-compendium.mjs";
 import { buildGearItemPayloads } from "../helpers/gear-compendium.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
@@ -136,31 +140,37 @@ export default class SMTImporterApp extends HandlebarsApplicationMixin(Applicati
     } catch (err) {
       throw new Error(i18n.localize("SMT.Importer.NoPdfjs"));
     }
-    const doc = await pdfjs.getDocument({ data: buffer }).promise;
-
     const indices = [];
     for (let p = GENERAL_PAGES[0]; p <= GENERAL_PAGES[1]; p++) indices.push(p + PRINTED_OFFSET);
     for (let p = BOSS_PAGES[0]; p <= BOSS_PAGES[1]; p++) indices.push(p + PRINTED_OFFSET);
     for (let p = MAGATAMA_PROSE[0]; p <= MAGATAMA_PAGE; p++) indices.push(p + PRINTED_OFFSET);
+    indices.push(MAGATAMA_PRICE_PAGE + PRINTED_OFFSET);
     for (let p = SKILL_PAGES[0]; p <= SKILL_PAGES[1]; p++) indices.push(p + PRINTED_OFFSET);
+    for (let p = TALK_PAGES[0]; p <= TALK_PAGES[1]; p++) indices.push(p + PRINTED_OFFSET);
     for (let p = ITEM_PAGES[0]; p <= GEAR_PAGE; p++) indices.push(p + PRINTED_OFFSET);
+    for (const p of CHARACTER_PAGES) indices.push(p + PRINTED_OFFSET);
+    indices.push(STARTER_DEMON_PAGE + PRINTED_OFFSET);
+    for (const p of LEVEL_EVENT_PAGES) indices.push(p + PRINTED_OFFSET);
     const maxIndex = Math.max(...indices);
 
-    // A PDF that does not even have the pages cannot be the book. Refuse before
-    // reading a single word.
-    if (doc.numPages < maxIndex + 1) {
-      throw new Error(i18n.format("SMT.Importer.WrongPdf",
-        { pages: doc.numPages, needed: maxIndex + 1 }));
-    }
-
-    await this.#setStatus(i18n.localize("SMT.Importer.Extracting"));
-    const { pages, splitTotal, rotatedTotal } = await extractPages(doc, indices, (done, total) => {
-      this.#progress(done, total);
-      if (done % 10 === 0) {
-        this.#status = i18n.format("SMT.Importer.Page", { done, total });
-        const el = this.element.querySelector(".smt-importer-status");
-        if (el) el.textContent = this.#status;
+    // The loaded document is released whether extraction succeeds or throws.
+    const { pages, splitTotal, rotatedTotal } = await withPdfDocument(pdfjs, buffer, async doc => {
+      // A PDF that does not even have the pages cannot be the book. Refuse before
+      // reading a single word.
+      if (doc.numPages < maxIndex + 1) {
+        throw new Error(i18n.format("SMT.Importer.WrongPdf",
+          { pages: doc.numPages, needed: maxIndex + 1 }));
       }
+
+      await this.#setStatus(i18n.localize("SMT.Importer.Extracting"));
+      return extractPages(doc, indices, (done, total) => {
+        this.#progress(done, total);
+        if (done % 10 === 0) {
+          this.#status = i18n.format("SMT.Importer.Page", { done, total });
+          const el = this.element.querySelector(".smt-importer-status");
+          if (el) el.textContent = this.#status;
+        }
+      });
     });
 
     await this.#setStatus(i18n.localize("SMT.Importer.Parsing"));
@@ -168,6 +178,11 @@ export default class SMTImporterApp extends HandlebarsApplicationMixin(Applicati
     const { entries: magatama, errs: tableErrs, ignored } = parseMagatama(pages);
     const { skills, junk } = parseSkillList(pages);
     const { consumables, gear, errs: gearTableErrs } = parseGearItems(pages);
+    const { options: characterOptions, errs: characterErrs } = parseCharacterOptions(pages);
+    const { demons: starterDemons, errs: starterErrs } = parseStarterDemons(pages);
+    characterOptions.starterDemons = starterDemons;
+    const { options: levelEvents, errs: eventErrs } = parseLevelEvents(pages);
+    characterOptions.levelEvents = levelEvents;
 
     // --- verify all four; a failure ANYWHERE has written nothing ------------
     await this.#setStatus(i18n.localize("SMT.Importer.Verifying"));
@@ -175,7 +190,7 @@ export default class SMTImporterApp extends HandlebarsApplicationMixin(Applicati
     const mv = verifyMagatama(magatama);
     const sv = verifySkillList(skills, demons, magatama, junk);
     const gv = verifyGearItems(consumables, gear, gearTableErrs);
-    const errs = [...dv.errs, ...tableErrs, ...mv.errs, ...sv.errs, ...gv.errs];
+    const errs = [...dv.errs, ...tableErrs, ...mv.errs, ...sv.errs, ...gv.errs, ...characterErrs, ...starterErrs, ...eventErrs];
     const warns = [...dv.warns, ...mv.warns, ...sv.warns, ...gv.warns];
     if (errs.length) {
       // The shareable diagnostic: every error verbatim, count first. This is the
@@ -208,18 +223,19 @@ export default class SMTImporterApp extends HandlebarsApplicationMixin(Applicati
       });
       if (!confirmed) throw new Error(i18n.localize("SMT.Importer.Cancelled"));
     }
-    // Every declared pack is rebuilt, populated or not, so the set stays consistent.
-    for (const pack of existing) await pack.deleteCompendium();
-
     // --- build payloads (still nothing written) -----------------------------
     const caveats = [];
     const demonPayloads = demons.map(stats => {
+      const names = new Set(stats.skills.map(s => skillKey(s.name)));
+      const sourceStatblock = { ...stats, skillDefinitions: skills.filter(s => names.has(skillKey(s.name))) };
       const { system, affinity, anomalies } = buildDemonSystem(stats);
       if (affinity.unparsed.length) {
         caveats.push(`${stats.name}: affinities not applied: "${affinity.unparsed[0]}"`);
       }
       for (const a of anomalies) caveats.push(`${stats.name}: book prints ${a} — kept as printed`);
-      return { name: stats.name, type: "demon", system, items: buildDemonSkills(stats) };
+      return { name: stats.name, type: "demon", system,
+        items: buildDemonSkills(stats, { listedSkills: skills }),
+        flags: { "smt-rpg": { sourceStatblock } } };
     });
     const magatamaPayloads = magatama.map(entry => {
       const { system, grant } = buildMagatamaSystem(entry);
@@ -235,35 +251,28 @@ export default class SMTImporterApp extends HandlebarsApplicationMixin(Applicati
     caveats.push(...gearCaveats);
 
     // --- write, pack by pack ------------------------------------------------
-    const CompendiumCollection = foundry.documents.collections.CompendiumCollection;
-    const summaries = [];
     const jobs = [
       [PACKS[0], "Actor", demonPayloads],
       [PACKS[1], "Item", magatamaPayloads],
       [PACKS[2], "Item", skillPayloads],
       [PACKS[3], "Item", gearPayloads],
     ];
-    for (const [meta, docType, payloads] of jobs) {
-      await this.#setStatus(i18n.localize("SMT.Importer.CreatingPack"));
-      const pack = await CompendiumCollection.createCompendium({
-        label: i18n.localize(meta.labelKey),
-        name: meta.name,
-        type: meta.type
-      });
-      const cls = docType === "Actor" ? Actor : Item;
-      for (let i = 0; i < payloads.length; i += WRITE_CHUNK) {
-        await cls.createDocuments(payloads.slice(i, i + WRITE_CHUNK), { pack: pack.collection });
-        const done = Math.min(i + WRITE_CHUNK, payloads.length);
-        this.#progress(done, payloads.length);
-        await this.#setStatus(i18n.format("SMT.Importer.Writing",
-          { pack: pack.metadata.label, done, total: payloads.length }));
-      }
-      summaries.push(i18n.format("SMT.Importer.PackSummary",
-        { count: payloads.length, pack: pack.metadata.label }));
-    }
+    await this.#setStatus(i18n.localize("SMT.Importer.CreatingPack"));
+    const written = await replaceImportedPacks(jobs, { chunkSize: WRITE_CHUNK,
+      afterWrite: () => game.settings.set("smt-rpg", "characterOptions", characterOptions),
+      progress: async (pack, done, total) => {
+        this.#progress(done, total);
+        await this.#setStatus(i18n.format("SMT.Importer.Writing", { pack: pack.metadata.label, done, total }));
+      } });
+    const summaries = written.map((pack, i) => i18n.format("SMT.Importer.PackSummary",
+      { count: jobs[i][2].length, pack: pack.metadata.label }));
 
+    await loadDemonStats({ refresh: true });
+    const { loadMagatamaStats } = await import("../helpers/magatama-compendium.mjs");
+    await loadMagatamaStats({ refresh: true });
     // --- report -------------------------------------------------------------
     this.#report = [i18n.format("SMT.Importer.Done", { summary: summaries.join(", ") })];
+    this.#report.push(i18n.localize("SMT.Importer.StarterScheduleNote"));
     if (warns.length) this.#report.push(...warns.map(w => i18n.format("SMT.Importer.AsPrinted", { note: w })));
     if (caveats.length) this.#report.push(...caveats);
     if (ignored.length) {

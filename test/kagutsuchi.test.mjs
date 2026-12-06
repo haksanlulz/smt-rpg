@@ -179,10 +179,10 @@ eq(newPassOutcome(null), { encounter: false, boon: false, allFailed: false },
 const cfg = readFileSync(join(ROOT, "module/config.mjs"), "utf8");
 ok(/SMT\.kagutsuchi\s*=/.test(cfg), "the chart's shape lives in CONFIG");
 
-const helper = readFileSync(join(ROOT, "module/helpers/kagutsuchi.mjs"), "utf8");
-ok(/p\.301 prints/.test(helper),
-  "the parenthetical chart numbers are documented as non-mechanical, so the gap between "
-  + "ten labels and sixteen phases is not mistaken for something dropped");
+const { randomPhase } = await import("../module/helpers/kagutsuchi.mjs");
+eq(Array.from({ length: 10 }, (_, i) => randomPhase(i + 1)), [0, 1, 3, 5, 7, 8, 9, 11, 13, 15],
+  "p.56 random phase table uses all ten die faces");
+eq(randomPhase(0), 15, "printed zero face is ten");
 
 console.log(`\nsmt-rpg kagutsuchi tests: ${passed} passed, ${failed} failed`);
 if (failed) {

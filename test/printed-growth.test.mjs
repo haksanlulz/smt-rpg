@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+const resources = await import("../module/helpers/resources.mjs");
+let passed = 0, failed = 0;
+const check = (label, options, expected) => {try {assert.equal(resources.printedGrowthOverride(options), expected);passed++;}catch(error){failed++;console.error(label,error.message);}};
+check("printed baseline stays exact", {override: 498, printed: 498, printedBase: 486, currentBase: 486, enabled: true}, 498);
+check("level and Vitality growth raises imported exception", {override: 498, printed: 498, printedBase: 486, currentBase: 498, enabled: true}, 510);
+check("new Life Bonus raises imported exception", {override: 498, printed: 498, printedBase: 486, currentBase: 567, enabled: true}, 579);
+check("custom fixed maximum remains fixed", {override: 600, printed: 498, printedBase: 486, currentBase: 567, enabled: true}, 600);
+check("boss printed HP remains fixed", {override: 8000, printed: 8000, printedBase: 486, currentBase: 567, enabled: false}, 8000);
+check("no source evidence keeps fixed maximum", {override: 498, currentBase: 567, enabled: true}, 498);
+check("printed Fate discrepancy follows Luck growth", {override: 9, printed: 9, printedBase: 8, currentBase: 9, enabled: true}, 10);
+check("no override remains ordinary formula", {override: 0, printed: 498, printedBase: 486, currentBase: 567, enabled: true}, 0);
+console.log(`printed-growth: ${passed} passed, ${failed} failed`);if(failed)process.exitCode=1;

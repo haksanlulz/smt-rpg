@@ -1,4 +1,5 @@
 import SMTBaseActorData from "./base-actor.mjs";
+import { effectiveEquipment } from "../helpers/gear.mjs";
 
 const { StringField } = foundry.data.fields;
 
@@ -25,26 +26,18 @@ export default class HumanData extends SMTBaseActorData {
     this.affinities.light = "null"; // Humans can't be exorcized (p.47)
     // Manikin: human subclass with extra rules (p.47).
     this.isManikin = this.subclass === "manikin";
-    this._applyEquippedGear();
+    this._applyWeaponState();
     this._clampCurrentValues();
   }
 
-  _applyEquippedGear() {
-    const equipped = this.parent.items.filter(i => i.type === "gear" && i.system.equipped);
-
-    let meleeWeapon = null;
-    let rangedWeapon = null;
-
-    for (const gear of equipped) {
+  // Called by the base prepareDerivedData before buffs, so a debuff's zero floor
+  // applies to the equipped total rather than to the bare stat.
+  _applyEquipmentModifiers() {
+    for (const gear of effectiveEquipment(this.parent)) {
       const sys = gear.system;
-
       switch (sys.gearType) {
         case "weapon-melee":
-          meleeWeapon = gear;
           this.basePhysicalPower += sys.powerBonus;
-          break;
-        case "weapon-ranged":
-          rangedWeapon = gear;
           break;
         case "armor":
         case "accessory":
@@ -52,6 +45,19 @@ export default class HumanData extends SMTBaseActorData {
           this.magicalResistance += sys.resistBonus.magical;
           break;
       }
+    }
+  }
+
+  // Gear that is not a stat bonus: Light/Dark nulling and the ranged weapon, whose TN
+  // reads the agility TN after the accuracy buff.
+  _applyWeaponState() {
+    const equipped = effectiveEquipment(this.parent);
+    let rangedWeapon = null;
+
+    for (const gear of equipped) {
+      const sys = gear.system;
+      if (sys.nullLightDark) { this.affinities.light = "null"; this.affinities.dark = "null"; }
+      if (sys.gearType === "weapon-ranged") rangedWeapon = gear;
     }
 
     // Gun power = gear power + agility (no level)

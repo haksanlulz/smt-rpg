@@ -72,16 +72,23 @@ export function combatEndsOnFlee({ remainingOnSide = 0 } = {}) {
 // would be answering for them.
 export async function attemptFlee(actor) {
   if (!actor) return null;
+  if (!game.user.isGM) {
+    const { runRelayed } = await import("./socket.mjs");
+    const { getTokenUuid } = await import("./combat.mjs");
+    return runRelayed("fleeAttempt", { actorTokenUuid: getTokenUuid(actor) ?? actor.id });
+  }
   const combat = game.combat;
   if (!combat?.started) {
     ui.notifications.warn(game.i18n.localize("SMT.Flee.NotInCombat"));
     return null;
   }
 
-  const { combatantSide } = await import("./encounter.mjs");
-  const side = combatantSide(actor);
-  const mine = combat.combatants.filter(c => c.actor && combatantSide(c.actor) === side);
-  const foes = combat.combatants.filter(c => c.actor && combatantSide(c.actor) !== side);
+  const { allegiance, departActors } = await import("./party.mjs");
+  const own = combat.combatants.find(c => c.actor?.uuid === actor.uuid);
+  if (!own || (actor.canAct && !actor.canAct())) return null;
+  const side = allegiance(actor, own);
+  const mine = combat.combatants.filter(c => c.actor && allegiance(c.actor, c) === side);
+  const foes = combat.combatants.filter(c => c.actor && allegiance(c.actor, c) !== side);
 
   if (!fleeAllowed({ enemyIsBoss: foes.some(c => c.actor?.system?.isBoss) })) {
     ui.notifications.warn(game.i18n.localize("SMT.Flee.BossEncounter"));
@@ -97,12 +104,14 @@ export async function attemptFlee(actor) {
   });
   // A dismissed dialog is not an answer, so nothing is attempted.
   if (blocked === null || blocked === undefined) return null;
+  if (actor.spendAction && !await actor.spendAction()) return null;
 
   const plan = fleePlan({
     blocked, allies: mine.length, enemies: foes.length, dodgeTn: actor.system.dodgeTN
   });
 
   if (plan.automatic) {
+    await departActors([actor]);
     await postFleeOutcome(actor, { escaped: true, automatic: true });
     return { escaped: true, automatic: true };
   }
@@ -116,6 +125,20 @@ export async function attemptFlee(actor) {
   if (CONFIG.SMT.debug) console.log("smt-rpg | Flee", { actor: actor.name, plan, check, result });
 
   await postFleeOutcome(actor, result);
+  if (result.escaped) {
+    const escapees = [actor];
+    const allies = mine.filter(c => c.id !== own.id);
+    if (result.extraAllyMayFlee && allies.length) {
+      const id = await foundry.applications.api.DialogV2.prompt({
+        window: { title: game.i18n.localize("SMT.Flee.ExtraAlly") },
+        content: '<select name="ally">' + allies.map(c => '<option value="' + c.id + '">' + foundry.utils.escapeHTML(c.name) + "</option>").join("") + "</select>",
+        ok: { label: game.i18n.localize("SMT.Talk.Choose"), callback: (_e, b) => b.form.elements.ally.value }
+      }).catch(() => null);
+      const extra = allies.find(c => c.id === id)?.actor;
+      if (extra) escapees.push(extra);
+    }
+    await departActors(escapees);
+  }
 
   // The fumble's free strikes go through the ordinary strike path so damage, affinity
   // and riders all behave — with noCounter set, which is p.70's own sentence.
@@ -132,6 +155,31 @@ export async function attemptFlee(actor) {
     }
   }
   return result;
+}
+
+// Smoke items resolve a guaranteed nonboss escape after their own action/payment.
+export async function escapeParty(actor) {
+  const combat = game.combat;
+  if (!combat?.started) return false;
+  const { allegiance, departActors } = await import("./party.mjs");
+  const own = combat.combatants.find(c => c.actor?.uuid === actor.uuid);
+  const side = allegiance(actor, own);
+  const foes = combat.combatants.filter(c => c.actor && allegiance(c.actor, c) !== side);
+  if (!fleeAllowed({ enemyIsBoss: foes.some(c => c.actor.system.isBoss) })) return false;
+  await departActors(combat.combatants.filter(c => c.actor && allegiance(c.actor, c) === side).map(c => c.actor));
+  return true;
+}
+
+// An escape skill (p.101) after its cost is paid: the whole side leaves unless a boss
+// is in the fight, which the skill's preflight already refused.
+export async function escapeSkillEscape(actor, item) {
+  if (!actor || !item?.isEscapeSkill || item.parent !== actor) return false;
+  const escaped = await escapeParty(actor);
+  if (escaped) await ChatMessage.create({
+    speaker: ChatMessage.getSpeaker({ actor }),
+    content: `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Flee.EscapeSkillUsed", { name: foundry.utils.escapeHTML(actor.name) })}</p></div>`
+  });
+  return escaped;
 }
 
 async function postFleeOutcome(actor, result) {

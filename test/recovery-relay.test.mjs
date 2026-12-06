@@ -1,0 +1,27 @@
+import assert from "node:assert/strict";
+import { SMT } from "../module/config.mjs";
+globalThis.CONFIG={SMT}; globalThis.Item=class{};
+const emitted=[];
+globalThis.game={user:{isGM:false,targets:new Set()},users:{activeGM:{}},socket:{emit:(...a)=>emitted.push(a)},i18n:{localize:s=>s}};
+globalThis.ui={notifications:{warn(){}}};
+const {default:SMTItem}=await import('../module/documents/item.mjs');
+const {runRelayed}=await import('../module/helpers/socket.mjs');
+const actor={id:'healer',getActiveTokens:()=>[],system:{},spendAction:()=>{throw Error('Player must not spend before GM validates');}};
+const target={id:'target',system:{},getActiveTokens:()=>[]};
+game.user.targets=new Set([{actor:target,document:{uuid:'Scene.fixture.Token.target'}}]);
+const item=Object.assign(new SMTItem(),{id:'heal',name:'Synthetic heal',type:'skill',parent:actor,
+  system:{skillType:'recovery',targets:'1',cost:{resource:'mp',value:3}}});
+await item.use();
+assert.equal(emitted.length,1);
+assert.equal(emitted[0][1].action,'useRecoverySkill');
+assert.deepEqual(emitted[0][1].data,{actorTokenUuid:'healer',itemId:'heal',targetTokenUuids:['Scene.fixture.Token.target']});
+game.user.isGM=true;game.actors=new Map([['healer',actor]]);
+globalThis.fromUuidSync=uuid=>uuid==='Scene.fixture.Token.target'?{actor:target,object:{actor:target,document:{uuid}}}:null;
+let received;
+actor.items=new Map([['heal',{isHealSkill:true,name:'Synthetic heal',system:{targets:'1'},use:async args=>{received=args;}}]]);
+await runRelayed('useRecoverySkill',emitted[0][1].data);
+assert.equal(received.targetTokens[0].actor,target,'GM uses player-selected target, not GM selection');
+actor.items.get('heal').isHealSkill=false;
+received=null;await runRelayed('useRecoverySkill',emitted[0][1].data);
+assert.equal(received,null,'arbitrary skills cannot enter the recovery relay');
+console.log('Recovery relay: 5 checks passed');

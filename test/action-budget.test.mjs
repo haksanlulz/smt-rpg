@@ -221,14 +221,10 @@ ok(/spendActions\(this\.system\.actionLedger,[\s\S]{0,160}?isBoss: !!this\.syste
   "…and so does the SPEND, which is the p.278 'two actions on their turn'");
 
 const item = readFileSync(join(ROOT, "module/documents/item.mjs"), "utf8");
-const idxAction = item.indexOf("spendAction(");
-const idxUse = item.indexOf("spendSkillUse(this)");
-const idxPay = item.indexOf("current - cost.value");
-ok(idxAction > 0 && idxUse > 0 && idxAction < idxUse,
-  "ESCAPE: the action budget is checked BEFORE the use limit — a skill refused for "
-  + "having no action left must not burn a once-per-scenario use");
-ok(idxAction > 0 && idxPay > 0 && idxAction < idxPay,
-  "…and before the cost, so a refused skill burns no MP either");
+ok(item.includes("label: this.name, skill: this"),
+  "skill use delegates its cost and limited use to the action transaction");
+ok(actor.includes("spendSkillUse(skill, { dryRun: true })"),
+  "the action transaction validates the limited use before any resource write; document regressions exercise refusals");
 
 const entry = readFileSync(join(ROOT, "smt-rpg.mjs"), "utf8");
 ok(/clearActionBudget/.test(entry),

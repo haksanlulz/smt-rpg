@@ -65,6 +65,10 @@ SMT.ailmentPriority = {
 // p.67 — separate flags outside the common slot; stack alongside the common ailment.
 SMT.specialAilments = ["death", "curse"];
 
+// Common ailments whose entries read "ends once combat ends" (p.66-67). Stun, Poison
+// and Mute do not, and carry over until cured or saved.
+SMT.combatEndAilments = ["stone", "fly", "charm", "restrain", "freeze", "sleep", "panic", "shock"];
+
 // Elements that use ailment affinities instead of damage affinities
 SMT.ailmentElements = new Set(["mind", "nerve", "ruin", "dark"]);
 
@@ -100,6 +104,8 @@ SMT.humanSubclasses = {
   manikin: "SMT.Subclass.Manikin",
   soldier: "SMT.Subclass.Soldier"
 };
+
+SMT.creation = { fiendBaseStat: 2, maxStat: 40, repeatableSkills: ["Luck Smiles", "Once a Snake"] };
 
 SMT.demonClans = {
   deity: "SMT.Clan.Deity",
@@ -163,9 +169,22 @@ SMT.consumableTypes = {
   medicine: "SMT.ConsumableType.Medicine",
   gem: "SMT.ConsumableType.Gem",
   rock: "SMT.ConsumableType.Rock",
+  grenade: "SMT.ConsumableType.Grenade",
   bead: "SMT.ConsumableType.Bead",
   key: "SMT.ConsumableType.Key",
   ammo: "SMT.ConsumableType.Ammo"
+};
+
+SMT.itemSpecialEffects = {
+  none: "SMT.None", muscle: "SMT.ItemEffect.Muscle", escape: "SMT.ItemEffect.Escape",
+  analyze: "SMT.ItemEffect.Analyze", estoma: "SMT.ItemEffect.Estoma", riberama: "SMT.ItemEffect.Riberama",
+  liftoma: "SMT.ItemEffect.Liftoma", lightoma: "SMT.ItemEffect.Lightoma"
+};
+SMT.muscleDrink = {
+  1: { healHP: 50 }, 2: { healFullHP: true }, 3: { healMP: 50 },
+  4: { healFullMP: true }, 5: { healHP: 25, healMP: 25 },
+  6: { healFullHP: true, healFullMP: true }, 7: { ailment: "sleep" },
+  8: { ailment: "stun" }, 9: { curse: true }, 10: {}
 };
 
 // HP/MP = (vitality|magic + level) x multiplier (p.36), keyed by actor type.
@@ -233,7 +252,8 @@ SMT.passiveEffects = {
   // nullifyAttack: nullifies an attack's effects on the holder, once per scenario (p.96).
   // The budget is the ordinary use ledger (p.96), and p.110's "may be learned multiple
   // times" is already what useBudget's `copies` means.
-  luckSmiles: { label: "SMT.PassiveEffect.LuckSmiles", legacyNames: ["Luck Smiles"], kind: "nullifyAttack", period: "scenario", count: 1 }
+  luckSmiles: { label: "SMT.PassiveEffect.LuckSmiles", legacyNames: ["Luck Smiles"], kind: "nullifyAttack", period: "scenario", count: 1 },
+  magicNull: { label: "SMT.PassiveEffect.MagicNull", legacyNames: ["Magic Null", "Null Magic"], kind: "categoryAffinityChange", category: "magic", rating: "null" }
 };
 
 // Affinity Changers (p.109): ten elements x four ratings = forty skills, every one
@@ -425,12 +445,10 @@ SMT.magatama = { maxIngested: 3 };
 // Multi-action (p.59-60): a TN of 100%+ may be spent as repeats of the SAME action
 // against the SAME target, with the TN divided between them.
 //
-// p.60 reads "100 to 199%" for two and "over 200%" for three, which leaves exactly
-// 200 unstated; its own worked example uses 210. Treated as >= 200 here, since the
-// 100-199 band is explicit and a gap of one value is a printing artifact, not a rule.
-// [inferred — the bands as printed do not meet]
+// p.59 permits repeats at 100%+, while p.60 requires "over 200%" for three.
+// Respect that strict threshold; exactly 200 does not gain an inferred third part.
 SMT.multiAction = {
-  bands: [{ min: 200, actions: 3 }, { min: 100, actions: 2 }],
+  bands: [{ min: 201, actions: 3 }, { min: 100, actions: 2 }],
   maxActions: 3
 };
 
@@ -588,7 +606,19 @@ SMT.stone = {
 SMT.fly = { damageMultiplier: 2, exemptStats: ["agility"], flattenedValue: 1 };
 
 // Poison: drain 1d10 HP per non-reactive action (p.66).
-SMT.poison = { die: "1d10" };
+SMT.poison = { die: "1d10", outgoingMultiplier: 0.5 };
+SMT.makatora = { recoveryMP: 10 };
+SMT.tacticalGrid = { metersPerSquare: 2, ranges: { basic: 1, physical: 3 } };
+SMT.fixedPower = { dieValue: 5, modes: { none: "SMT.Settings.FixedPowerNone", npc: "SMT.Settings.FixedPowerNPC", all: "SMT.Settings.FixedPowerAll" } };
+SMT.auroraElements = ["ice", "fire", "force", "elec"];
+SMT.bossSkills = {
+  "foul union": { bonusPerMember: 10 }, "replicate": { maxCopies: 3 }, "aurora": {}, "phase shift": {},
+  "conjuration": { summons: ["Urthona", "Urizen", "Luvah", "Tharmas"] },
+  "divine will": { summons: ["Ose Hallel", "Flauros Hallel"] },
+  // Gather prints a count only once: the first Specter "summon[s] six other Specters"
+  // (ch5, p.214). Elsewhere the GM chooses, and the dialog starts from this figure or 1.
+  "gather": { printedCopies: { specter: 6 } }, "night howls": {}, "wild laughter": {}
+};
 
 // Stun: attack hit checks capped at <=25% (p.66).
 SMT.stun = { hitCapPct: 25 };
@@ -666,10 +696,7 @@ SMT.rewards = {
 
   // Dispositions excluded from the foe harvest (p.48): a downed friendly is a casualty, not loot.
   // foundry.CONST.TOKEN_DISPOSITIONS values, read via rewards.harvestFoes.
-  excludedFoeDispositions: ["FRIENDLY"],
-
-  // Upper clamp on any single EXP/macca value the engine writes.
-  maxValue: 1_000_000
+  excludedFoeDispositions: ["FRIENDLY"]
 };
 
 // Demon fusion (p.79-82) — read by helpers/fusion.mjs.
@@ -714,7 +741,10 @@ SMT.fusion = {
     "ifrit", "karasu tengu", "high pixie", "naga raja", "ongyo-ki", "qing long",
     "genbu", "samael", "girimekhala", "aciel", "lilith", "queen mab", "michael",
     "gabriel", "raphael", "uriel", "ganesha", "valkyrie", "arahabaki",
-    "kurama tengu", "hanuman", "cu chulainn", "garuda", "gurulu", "albion"
+    "kurama tengu", "hanuman", "cu chulainn", "garuda", "gurulu", "albion",
+    // The fusion text (p.80) uses older names for three entries the compendium prints
+    // as Qitian Dasheng, Efreet and Xuanwu.
+    "qitian dasheng", "efreet", "xuanwu"
   ],
 
   // Cross-clan Normal Fusion Chart (p.82) — the config-authoritative SSoT for what two
@@ -799,7 +829,7 @@ SMT.fusion = {
 };
 
 // Negotiation / demon-talk (p.72-78, p.112) — read by helpers/negotiation.mjs.
-// Flowchart navigation, demand-met judgement, and the demon's Reason are GM calls (p.74-75).
+// The GM supplies narrative choices; the printed chart resolves their consequences.
 SMT.talk = {
   // The two talk-skill types (p.72); same keys as SMT.skillTypes. Approach begins a talk, support interjects.
   approachType: "talk-approach",
@@ -814,7 +844,7 @@ SMT.talk = {
   // Demon demands (p.75); GM picks which a space shows, engine rolls the amount.
   //  - macca: (maccaPerLevel x level) + (1d10 x maccaDieMultiplier).
   //  - hp: hpPercent% of the demon's own max HP (p.76). - item: roll itemDemandTable.
-  demands: ["none", "macca", "hp", "item"],
+  demands: ["none", "macca", "hp", "item", "question"],
   demand: {
     maccaPerLevel: 10,       // macca = (10 x level) + (1d10 x 10), p.75
     maccaDie: "1d10",
@@ -858,6 +888,29 @@ SMT.talk = {
   // leave/angry end the talk, break drops to the space's Break field.
   outcomes: ["deal", "gift", "leave", "angry", "break"]
 };
+
+// p.74/302, independently checked against both printed charts. Each row stores
+// demand, break, white arrow, black arrow. Missing black arrows break at that node.
+SMT.talk.chart = {
+  IL: ["none", "gift", "deal", null], IM: ["question", "leave", "deal", null],
+  IR: ["macca", "angry", "deal", "NR"], NL: ["hp", "angry", "IM", "NM"],
+  NM: ["macca", "leave", "IM", "NR"], NR: ["item", "angry", "IR", "NM"],
+  OL: ["macca", "angry", "NL", "OM"], OM: ["item", "angry", "NM", "OL"],
+  OR: ["question", "angry", "OM", null]
+};
+SMT.talk.darkClans = ["tyrant", "vile", "raptor", "wilder", "haunt", "foul"];
+SMT.passiveEffects.mindsEye = { kind: "awarenessTn", value: 20, label: "SMT.Passive.MindsEye", legacyNames: ["Mind's Eye"] };
+SMT.passiveEffects.goodInstincts = { kind: "noticeTn", value: 10, label: "SMT.Passive.GoodInstincts", legacyNames: ["Good Instincts"] };
+SMT.talk.demandApproaches = ["pester", "begging", "threaten", "trade", "loan"];
+SMT.talk.rocks = ["Maragi Rock", "Mabufu Rock", "Mazio Rock", "Mazan Rock", "Mahama Rock", "Mamudo Rock", "Megido Rock", "Dekaja Rock", "Makajam Rock", "Tetraja Rock"];
+SMT.talk.rareGems = ["Emerald", "Jade", "Pearl", "Diamond"];
+SMT.party = { cardLimit: 8, reconstructionLevelRate: 100 };
+SMT.himorogi = {
+  startingMagatsuhi: 100, effectCost: 20, defeatFraction: 0.1, endorsementRequirement: 200, summoningMagatsuhi: 50000,
+  gods: ["Albion", "Skadi", "Aciel", "Vishnu", "Shiva", "Amaterasu", "Horus", "Odin", "Michael"],
+  effects: ["balance", "bless", "restore", "release"]
+};
+SMT.kagutsuchi.randomPhases = [0, 1, 3, 5, 7, 8, 9, 11, 13, 15];
 
 // Demon roster (Ch.5 Demon Compendium, p.126-235). Name / clan / level only -- the
 // fusion result lookup (p.80) needs nothing else. Extracted from the book's stat-block
@@ -1084,3 +1137,385 @@ SMT.demons = [
   { name: "Kagutsuchi (1st Form)", clan: "light", level: 85, boss: true },  // p.234
   { name: "Kagutsuchi (2nd Form)", clan: "light", level: 90, boss: true },  // p.235
 ];
+
+// pp.83–85: raw transformation rules; all demon payloads still require import.
+SMT.fusion.cursedChart = { clanOrder: SMT.fusion.normalChart.clanOrder, chart: {
+  "deity": {
+    "kishin": "vile",
+    "holy": "foul",
+    "yoma": "foul",
+    "fairy": "night",
+    "divine": "foul",
+    "fallen": "vile",
+    "snake": "vile",
+    "beast": "wilder",
+    "jirae": "haunt",
+    "brute": "vile",
+    "wargod": "vile",
+    "genma": "tyrant",
+    "dragon": "wilder",
+    "avatar": "wilder",
+    "avian": "tyrant",
+    "entity": "vile"
+  },
+  "megami": {
+    "lady": "vile",
+    "holy": "foul",
+    "yoma": "vile",
+    "fairy": "night",
+    "divine": "foul",
+    "fallen": "foul",
+    "snake": "foul",
+    "beast": "wilder",
+    "jirae": "night",
+    "femme": "vile",
+    "vile": "tyrant",
+    "night": "wilder",
+    "wilder": "night",
+    "haunt": "foul",
+    "foul": "haunt",
+    "seraph": "tyrant",
+    "wargod": "foul",
+    "genma": "foul",
+    "dragon": "wilder",
+    "avatar": "wilder",
+    "avian": "tyrant",
+    "entity": "vile"
+  },
+  "fury": {
+    "lady": "vile",
+    "holy": "vile",
+    "yoma": "wilder",
+    "fairy": "haunt",
+    "divine": "vile",
+    "fallen": "vile",
+    "snake": "vile",
+    "beast": "vile",
+    "jirae": "haunt",
+    "tyrant": "vile",
+    "seraph": "vile",
+    "wargod": "foul",
+    "dragon": "foul",
+    "avatar": "wilder",
+    "avian": "vile",
+    "entity": "vile"
+  },
+  "lady": {
+    "kishin": "tyrant",
+    "holy": "vile",
+    "yoma": "haunt",
+    "fairy": "haunt",
+    "divine": "foul",
+    "fallen": "haunt",
+    "snake": "haunt",
+    "jirae": "haunt",
+    "brute": "haunt",
+    "femme": "vile",
+    "vile": "foul",
+    "night": "vile",
+    "wilder": "haunt",
+    "haunt": "foul",
+    "foul": "haunt",
+    "seraph": "foul",
+    "wargod": "vile",
+    "genma": "haunt",
+    "dragon": "foul",
+    "avatar": "wilder",
+    "avian": "vile",
+    "entity": "vile"
+  },
+  "kishin": {
+    "yoma": "haunt",
+    "fairy": "haunt",
+    "divine": "haunt",
+    "fallen": "night",
+    "snake": "haunt",
+    "beast": "wilder",
+    "vile": "foul",
+    "seraph": "foul",
+    "wargod": "vile",
+    "genma": "tyrant",
+    "dragon": "vile",
+    "avatar": "wilder",
+    "entity": "vile"
+  },
+  "holy": {
+    "yoma": "foul",
+    "fairy": "wilder",
+    "divine": "foul",
+    "fallen": "wilder",
+    "snake": "night",
+    "beast": "night",
+    "brute": "wilder",
+    "vile": "foul",
+    "night": "wilder",
+    "wilder": "night",
+    "haunt": "night",
+    "foul": "wilder",
+    "seraph": "foul",
+    "wargod": "vile",
+    "genma": "night",
+    "dragon": "foul",
+    "avatar": "tyrant",
+    "raptor": "wilder",
+    "entity": "vile"
+  },
+  "yoma": {
+    "fairy": "wilder",
+    "divine": "wilder",
+    "fallen": "haunt",
+    "snake": "haunt",
+    "beast": "night",
+    "jirae": "haunt",
+    "brute": "haunt",
+    "vile": "haunt",
+    "tyrant": "night",
+    "night": "foul",
+    "wilder": "haunt",
+    "haunt": "foul",
+    "foul": "wilder",
+    "seraph": "foul",
+    "wargod": "haunt",
+    "genma": "wilder",
+    "dragon": "foul",
+    "avatar": "wilder",
+    "raptor": "foul",
+    "entity": "night"
+  },
+  "fairy": {
+    "divine": "foul",
+    "fallen": "foul",
+    "snake": "haunt",
+    "beast": "wilder",
+    "jirae": "wilder",
+    "brute": "foul",
+    "femme": "wilder",
+    "vile": "haunt",
+    "tyrant": "night",
+    "night": "wilder",
+    "wilder": "haunt",
+    "haunt": "foul",
+    "foul": "night",
+    "seraph": "foul",
+    "wargod": "night",
+    "genma": "night",
+    "dragon": "foul",
+    "avatar": "wilder",
+    "raptor": "foul",
+    "entity": "night"
+  },
+  "divine": {
+    "fallen": "wilder",
+    "snake": "haunt",
+    "beast": "foul",
+    "jirae": "night",
+    "brute": "night",
+    "femme": "wilder",
+    "vile": "wilder",
+    "tyrant": "vile",
+    "night": "foul",
+    "wilder": "foul",
+    "foul": "haunt",
+    "seraph": "foul",
+    "wargod": "wilder",
+    "genma": "tyrant",
+    "dragon": "foul",
+    "avatar": "wilder",
+    "raptor": "foul",
+    "entity": "night"
+  },
+  "fallen": {
+    "snake": "haunt",
+    "beast": "haunt",
+    "jirae": "wilder",
+    "brute": "haunt",
+    "femme": "haunt",
+    "vile": "haunt",
+    "tyrant": "vile",
+    "night": "haunt",
+    "wilder": "night",
+    "haunt": "foul",
+    "foul": "haunt",
+    "dragon": "foul",
+    "avatar": "foul",
+    "raptor": "foul",
+    "entity": "night"
+  },
+  "snake": {
+    "beast": "night",
+    "jirae": "haunt",
+    "brute": "foul",
+    "femme": "vile",
+    "vile": "wilder",
+    "tyrant": "haunt",
+    "night": "haunt",
+    "wilder": "night",
+    "haunt": "foul",
+    "foul": "haunt",
+    "wargod": "vile",
+    "genma": "haunt",
+    "avatar": "wilder",
+    "raptor": "foul",
+    "entity": "haunt"
+  },
+  "beast": {
+    "jirae": "haunt",
+    "brute": "wilder",
+    "femme": "wilder",
+    "vile": "foul",
+    "tyrant": "night",
+    "night": "wilder",
+    "wilder": "haunt",
+    "haunt": "wilder",
+    "foul": "wilder",
+    "seraph": "foul",
+    "wargod": "vile",
+    "genma": "night",
+    "avatar": "wilder",
+    "raptor": "wilder",
+    "entity": "haunt"
+  },
+  "jirae": {
+    "brute": "haunt",
+    "femme": "haunt",
+    "vile": "haunt",
+    "tyrant": "wilder",
+    "night": "wilder",
+    "wilder": "night",
+    "haunt": "wilder",
+    "foul": "wilder",
+    "wargod": "wilder",
+    "genma": "night",
+    "avatar": "wilder",
+    "raptor": "foul",
+    "entity": "haunt"
+  },
+  "brute": {
+    "femme": "haunt",
+    "vile": "haunt",
+    "tyrant": "haunt",
+    "night": "haunt",
+    "wilder": "night",
+    "haunt": "foul",
+    "foul": "haunt",
+    "wargod": "haunt",
+    "genma": "night",
+    "dragon": "haunt",
+    "avatar": "haunt",
+    "raptor": "foul",
+    "entity": "haunt"
+  },
+  "femme": {
+    "vile": "haunt",
+    "night": "foul",
+    "haunt": "foul",
+    "foul": "haunt",
+    "wargod": "vile",
+    "dragon": "vile",
+    "avatar": "vile",
+    "raptor": "foul",
+    "entity": "haunt"
+  },
+  "vile": {
+    "tyrant": "haunt",
+    "night": "haunt",
+    "wilder": "foul",
+    "haunt": "foul",
+    "foul": "haunt",
+    "genma": "foul",
+    "avatar": "wilder",
+    "avian": "tyrant",
+    "raptor": "tyrant",
+    "entity": "foul"
+  },
+  "tyrant": {
+    "wilder": "night",
+    "haunt": "foul",
+    "foul": "haunt",
+    "genma": "night",
+    "avatar": "wilder",
+    "raptor": "foul",
+    "entity": "foul"
+  },
+  "night": {
+    "wilder": "foul",
+    "haunt": "foul",
+    "foul": "wilder",
+    "seraph": "foul",
+    "avatar": "wilder",
+    "raptor": "foul",
+    "entity": "foul"
+  },
+  "wilder": {
+    "haunt": "foul",
+    "foul": "haunt",
+    "seraph": "foul",
+    "avatar": "foul",
+    "raptor": "haunt",
+    "entity": "foul"
+  },
+  "haunt": {
+    "foul": "wilder",
+    "avatar": "wilder",
+    "entity": "foul"
+  },
+  "foul": {
+    "avatar": "wilder",
+    "entity": "haunt"
+  },
+  "seraph": {
+    "wargod": "vile",
+    "genma": "tyrant",
+    "dragon": "wilder",
+    "avatar": "tyrant",
+    "avian": "tyrant"
+  },
+  "wargod": {
+    "genma": "wilder",
+    "avatar": "wilder",
+    "avian": "vile"
+  },
+  "genma": {
+    "dragon": "wilder",
+    "avatar": "vile",
+    "avian": "tyrant"
+  },
+  "dragon": {
+    "avatar": "vile",
+    "avian": "vile"
+  },
+  "avatar": {
+    "avian": "wilder",
+    "raptor": "wilder"
+  },
+  "avian": {
+    "raptor": "tyrant"
+  },
+  "raptor": {},
+  "entity": {}
+} };
+SMT.fusion.mitamaRecipes = {
+  "aquans+flaemis": "Saki Mitama", "aeros+flaemis": "Ara Mitama",
+  "erthys+flaemis": "Kushi Mitama", "aeros+aquans": "Kushi Mitama",
+  "aquans+erthys": "Ara Mitama", "aeros+erthys": "Nigi Mitama"
+};
+SMT.fusion.mitamaStats = {
+  sakimitama: ["vitality", "luck"], kushimitama: ["vitality", "agility"],
+  nigimitama: ["magic", "luck"], aramitama: ["strength", "agility"]
+};
+SMT.fusion.specialRecipes = [
+  { ingredients: ["Rangda", "Barong"], name: "Shiva" },
+  { ingredients: ["Dominion", "Uriel"], name: "Raphael" },
+  { ingredients: ["Throne", "Raphael"], name: "Gabriel" },
+  { ingredients: ["Yatagarasu", "Take-Mikazuchi", "Ame no Uzume"], name: "Amaterasu", triple: true },
+  { ingredients: ["Uriel", "Raphael", "Gabriel"], name: "Michael", triple: true },
+  { ingredients: ["Kin-Ki", "Sui-Ki", "Fuu-Ki"], name: "Ongyo-Ki", triple: true },
+  { normalResult: "Suparna", sacrificeClan: "tyrant", name: "Gurulu", triple: true },
+  { normalResult: "Throne", sacrificeClan: "vile", name: "Samael", triple: true },
+  { normalResult: "Pulukishi", sacrificeClan: "vile", name: "Girimekhala", triple: false }
+];
+SMT.fusion.mitamaStatIncrease = 2;
+SMT.fusion.mitamaFatePenalty = 1;
+SMT.fusion.evolutionInherited = 2;
+SMT.fusion.manifestInheritanceDivisor = 10;
+SMT.fusion.sacrificeGrowth = { levels: 10, all: 1, favored: 3, chosen: 2 };
