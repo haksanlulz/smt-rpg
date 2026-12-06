@@ -22,6 +22,7 @@
 // but fails to load or extract, that is a real failure, not a skip.
 
 import { readFileSync, existsSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { SMT } from "../module/config.mjs";
@@ -75,6 +76,28 @@ if (!existsSync(PDF) || REFS.some(f => !existsSync(f)) || !pdfjsPath) {
 }
 
 // --- run the real browser extraction path under node -------------------------
+
+// Foundry's pdf.js build targets the JavaScript engine in Foundry's own Electron, and
+// uses APIs an older Node lacks (Promise.try, Uint8Array.prototype.toHex). The importer
+// only ever runs inside that Electron, so this suite runs there too: outside Electron,
+// it re-runs itself under the Foundry executable beside the pdf.js build, in Node mode.
+// SMT_FOUNDRY_EXE overrides the executable. No executable found is a loud skip.
+if (!process.versions.electron) {
+  const installRoot = pdfjsPath.split(/[\\/]resources[\\/]app[\\/]/)[0];
+  const exe = [process.env.SMT_FOUNDRY_EXE, join(installRoot, "Foundry Virtual Tabletop.exe")]
+    .filter(Boolean).find(p => existsSync(p));
+  if (!exe) {
+    console.log("  SKIPPED: found pdf.mjs but not the Foundry executable to run it under");
+    console.log("  (set SMT_FOUNDRY_EXE). The extraction layer was NOT checked. This is not a pass.");
+    finish(" (environment absent — skipped)");
+  }
+  const run = spawnSync(exe, [fileURLToPath(import.meta.url)], {
+    stdio: "inherit",
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+  });
+  if (run.error) throw run.error;
+  process.exit(run.status ?? 1);
+}
 
 const pdfjs = await import(pathToFileURL(pdfjsPath).href);
 const dp = await import("../module/importer/demon-parse.mjs");
