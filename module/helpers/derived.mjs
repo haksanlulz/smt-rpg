@@ -42,8 +42,7 @@ export function fatePoints(luck) {
   return Math.floor(num(luck) / f.maxLuckDivisor) + f.maxBase;
 }
 
-// Starting Macca = Level x 50 (p.36). A character-creation value; nothing in the
-// system consumes it yet because there is no creation flow to attach it to.
+// Starting Macca = Level x 50 (p.36), paid by character creation.
 export function startingMacca(level) {
   return num(level) * CONFIG.SMT.startingMaccaPerLevel;
 }

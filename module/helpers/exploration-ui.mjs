@@ -3,7 +3,7 @@ import { activePartyActors } from "./party.mjs";
 import { buildWeakGroup, buildMixedGroup } from "./encounter-builder.mjs";
 import { isPlayerCharacter } from "./fate.mjs";
 
-// Adapt owned skill fields to the p.291 composition rules. A world Actor is
+// Adapt owned skill fields to the p.277 composition rules. A world Actor is
 // selected by document identity: two hand-built enemies can share a name.
 function worldOpponents() {
   return game.actors.filter(actor => ["demon", "npc"].includes(actor.type) && !isPlayerCharacter(actor)).map(actor => ({

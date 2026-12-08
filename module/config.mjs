@@ -318,7 +318,7 @@ SMT.focus = { multiplier: 2, statusId: "smtFocus", label: "SMT.Action.Focus",
 // automatic boundary and is cleared by the GM.
 SMT.useLimits = { periods: ["none", "round", "combat", "scenario"] };
 
-// Random-encounter group composition (p.291). ONLY the checkable clauses live here —
+// Random-encounter group composition (p.277). ONLY the checkable clauses live here —
 // at most one buff-type demon. The page's round-count intentions ("roughly 3
 // rounds", "4-5 rounds") have no formula behind them and are deliberately absent rather
 // than turned into a level band nobody printed.
@@ -418,7 +418,7 @@ SMT.barriers = {
 };
 
 // The action budget (p.63): one action per combatant per turn, against the boss
-// trait's two actions per turn (p.278). Press skills (p.96) add to
+// trait's two actions per turn (p.275). Press skills (p.96) add to
 // this and nothing else does — see helpers/actions.mjs for why the grant is stored
 // gross rather than as the book's "effectively one additional action" net figure.
 SMT.actions = { base: 1, boss: 2 };
@@ -434,9 +434,7 @@ SMT.passiveEffectChoices = Object.fromEntries(
 // restatements of one printed number is one edit away from disagreeing.
 SMT.statCap = 40;
 
-// p.36: starting macca is level times fifty. Held as the book constant; nothing consumes it
-// yet, because the system has no character-creation flow to attach it to. Recorded in
-// GAUNTLET.md §6 as found-not-built rather than left as an undocumented gap.
+// p.36: starting macca is level times fifty. Character creation pays it.
 SMT.startingMaccaPerLevel = 50;
 
 // Fiends (p.39): up to three Magatama ingested at once, only one active, and the
