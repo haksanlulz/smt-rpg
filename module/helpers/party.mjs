@@ -47,7 +47,7 @@ export const speciesKey = actor => String(actor?.system?.species || actor?.getFl
   || actor?.name || "").normalize("NFKD").replace(/\p{Diacritic}/gu, "").trim().toLowerCase();
 export function activePartyActors() {
   const ids = new Set(partyState().memberIds);
-  return game.actors.filter(a => ids.has(a.id));
+  return Array.from(game.actors?.values?.() ?? []).filter(a => ids.has(a.id));
 }
 export const activePartyLevel = () => Math.max(0, ...activePartyActors().map(a => Number(a.system.level) || 0));
 export function partyHasSpecies(actor) {

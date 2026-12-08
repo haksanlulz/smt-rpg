@@ -167,9 +167,28 @@ check("editing talk rows preserves neighboring and opposite conditions", () => {
   assert.deepEqual(conditions.offend, [support.offend[0], { speaker: "", subject: "" }]);
 });
 
+// p.112-113: four talk skills name the one demon that may learn them, in the Effect
+// cell. The talk branch returned before the Note-column restriction was read, so
+// creation and fusion inheritance offered Soul Recruit to anyone.
+check("a talk skill learnable by one demon carries that restriction", () => {
+  const only = { ...approach, name: "Soul Recruit", effect: "Begin negotiation with 1 enemy demon. May only be learned by Valkyrie." };
+  assert.equal(buildSkillSystem({ listed: only }).userRestriction, "Valkyrie");
+});
+check("a restriction mid-sentence ends at its full stop", () => {
+  const only = { ...approach, effect: "Begin negotiation. May only be learned by Mitra. If demand is refused, then 65%." };
+  assert.equal(buildSkillSystem({ listed: only }).userRestriction, "Mitra");
+});
+check("an unrestricted talk skill carries no restriction", () => {
+  assert.equal(buildSkillSystem({ listed: approach }).userRestriction, undefined);
+});
+
 if (existsSync(localSkills)) {
   const skills = JSON.parse(readFileSync(localSkills, "utf8")).skills;
   const talks = skills.filter(s => s.kind === "talk");
+  check("the local import restricts exactly the four one-demon talk skills", () => {
+    const restricted = talks.map(listed => [listed.name, buildSkillSystem({ listed }).userRestriction]).filter(([, r]) => r);
+    assert.deepEqual(restricted.map(([, r]) => r).sort(), ["Kikuri-Hime", "Loki", "Mitra", "Valkyrie"]);
+  });
   check("the local PDF import supplies all 26 talk entries", () => assert.equal(talks.length, 26));
   for (const listed of talks) {
     check(`${listed.name} local import builds a schema-valid talk Item`, () => {

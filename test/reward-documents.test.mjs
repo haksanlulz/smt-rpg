@@ -220,4 +220,18 @@ await check('a refused base Item deletion never writes a reward tombstone',async
   const {a,c}=retryFixture();await grantCombatRewards(c);const item=[...a.items.values()][0];item.refuseDelete=true;
   assert.equal(await item.delete(),false);assert.equal(a.items.size,2);assert.equal(a.getFlag('smt-rpg','rewardLootRetired'),undefined);
 });
+// p.19: party level is the highest level in the party, not in this fight. The gap
+// doubling read only the PCs who fought, so a level-20 PC sitting the fight out let a
+// level-11 foe pay double to the level-1 PC who did.
+await check('p19 the doubled-EXP gap uses the party roster, not only the PCs in the fight',async()=>{
+  const rookie=actor('rookie','fiend',10,1),absent=actor('absent','fiend',10,20);
+  const foe=actor('gap-foe','demon',0,11);foe.system.drops={exp:10};
+  const savedActors=game.actors,savedMembers=state.memberIds;
+  game.actors=new Map([[rookie.id,rookie],[absent.id,absent]]);state.memberIds=['rookie','absent'];
+  try{
+    await grantCombatRewards({...combat,id:'gap-fight',getFlag:()=>[],setFlag:async()=>{},combatants:[
+      {id:'rookie-pc',actor:rookie,token:{disposition:1}},{id:'gap-foe',actor:foe,token:{disposition:-1}}]});
+    assert.equal(rookie.system.exp,10,'party level 20 is above the foe, so no doubling');
+  }finally{game.actors=savedActors;state.memberIds=savedMembers;}
+});
 console.log(`Reward documents: ${passed} passed, ${failed} failed`);process.exitCode=failed?1:0;
