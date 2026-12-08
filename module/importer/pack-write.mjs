@@ -23,9 +23,21 @@ export async function replaceImportedPacks(jobs, { progress = async () => {}, af
       // Read validated persisted documents: do not pass unvalidated builders directly
       // to the replacement phase, or a late schema rejection could destroy old data.
       const staged = (await pack.getDocuments()).map(d => d.toObject());
-      for (const d of staged) delete d._id;
       const original = game.packs.get(`world.${meta.name}`);
       const data = original ? (await original.getDocuments()).map(d => d.toObject()) : [];
+      // A re-import keeps each document's id, matched by type and name, so links and
+      // UUIDs to the old document resolve to its replacement. New documents get new ids.
+      const priorIds = new Map();
+      for (const d of data) {
+        const key = `${d.type}|${d.name}`;
+        if (!priorIds.has(key)) priorIds.set(key, []);
+        priorIds.get(key).push(d._id);
+      }
+      for (const d of staged) {
+        const id = priorIds.get(`${d.type}|${d.name}`)?.shift();
+        if (id) d._id = id;
+        else delete d._id;
+      }
       originals.push({ meta, cls, original, data, staged, locked: original?.locked ?? false });
       if (data.length) {
         const backup = await collection.createCompendium({ name: `${meta.name}-backup-${token}`,
@@ -44,7 +56,7 @@ export async function replaceImportedPacks(jobs, { progress = async () => {}, af
       await pack.configure({ locked: false });
       const docs = await pack.getDocuments();
       if (docs.length) await cls.deleteDocuments(docs.map(d => d.id), { pack: pack.collection });
-      await write(pack, cls, staged);
+      await write(pack, cls, staged, true);
       await pack.configure({ locked: entry.locked });
     }
     await afterWrite();

@@ -107,19 +107,12 @@ const gp = await import("../module/importer/gear-parse.mjs");
 const cp = await import("../module/importer/character-parse.mjs");
 const starter = await import("../module/importer/starter-parse.mjs");
 const { pageWords } = await import("../module/importer/extract.mjs");
+const { importPageIndices, parseAndVerify } = await import("../module/importer/import-plan.mjs");
 
 const data = new Uint8Array(readFileSync(PDF));
 const doc = await pdfjs.getDocument({ data }).promise;
 
-const indices = new Set();
-for (let p = dp.GENERAL_PAGES[0]; p <= dp.GENERAL_PAGES[1]; p++) indices.add(p + dp.PRINTED_OFFSET);
-for (let p = dp.BOSS_PAGES[0]; p <= dp.BOSS_PAGES[1]; p++) indices.add(p + dp.PRINTED_OFFSET);
-for (let p = mp.MAGATAMA_PROSE[0]; p <= mp.MAGATAMA_PAGE; p++) indices.add(p + mp.PRINTED_OFFSET);
-indices.add(mp.MAGATAMA_PRICE_PAGE + mp.PRINTED_OFFSET);
-for (let p = sp.SKILL_PAGES[0]; p <= sp.SKILL_PAGES[1]; p++) indices.add(p + sp.PRINTED_OFFSET);
-for (let p = sp.TALK_PAGES[0]; p <= sp.TALK_PAGES[1]; p++) indices.add(p + sp.PRINTED_OFFSET);
-for (let p = gp.ITEM_PAGES[0]; p <= gp.GEAR_PAGE; p++) indices.add(p + gp.PRINTED_OFFSET);
-for (const p of [...cp.CHARACTER_PAGES, starter.STARTER_DEMON_PAGE]) indices.add(p + dp.PRINTED_OFFSET);
+const indices = new Set(importPageIndices());
 
 const pages = {};
 for (const idx of indices) {
@@ -158,13 +151,8 @@ if (existsSync(optionsPath)) eq(character.options, JSON.parse(readFileSync(optio
   "all human classes, extra skills and starter demons match the independent CLI parser");
 else console.log("  SKIPPED: character-options.json absent; character parser cross-engine comparison did not run.");
 
-// And the write gate itself: zero errors, so a live import would proceed.
-const errs = [
-  ...dp.verifyDemons(demons).errs, ...tableErrs,
-  ...mp.verifyMagatama(magatama).errs,
-  ...sp.verifySkillList(skills, demons, magatama, junk).errs,
-  ...gp.verifyGearItems(consumables, gear, gearErrs).errs
-];
-eq(errs, [], "the in-Foundry verifiers pass over pdf.js extraction (a live import would write)");
+// And the write gate itself, the same plan and verifiers the import app runs
+// (event pages and character/starter errors included): zero errors, so a live import would write.
+eq(parseAndVerify(pages).errs, [], "the in-Foundry verifiers pass over pdf.js extraction (a live import would write)");
 
 finish();

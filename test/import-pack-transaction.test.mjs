@@ -38,4 +38,13 @@ await test("successful transaction preserves pack identity and cleans staging",a
   const before=packs.get("world.first");await replaceImportedPacks(jobs);
   assert.equal(packs.size,2);assert.equal(packs.get("world.first"),before);assert.equal(before.docs[0].data.name,"new-first");
 });
+await test("a re-import keeps each document's id, matched by type and name",async()=>{
+  const reimport=[[{name:"first",labelKey:"first",type:"Item"},"Item",
+    [{name:"old-first",type:"skill",system:{power:9}},{name:"brand-new",type:"skill",system:{}}]]];
+  await replaceImportedPacks(reimport);
+  const docs=packs.get("world.first").docs;
+  assert.equal(docs.find(d=>d.data.name==="old-first").id,"old-first");
+  assert.equal(docs.find(d=>d.data.name==="old-first").data.system.power,9);
+  assert.notEqual(docs.find(d=>d.data.name==="brand-new").id,"old-first");
+});
 console.log(`Import pack transaction: ${passed} passed, ${failed} failed`);process.exitCode=failed?1:0;
