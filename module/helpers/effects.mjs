@@ -32,14 +32,18 @@ export function canModifyEffects(actor) {
 // one buffMaxStacks cap (p.96), so room is measured against the axis not the name.
 // The cap is per axis: the fullest of def's axes decides, so two Tarunda and two
 // Sukunda (different axes) still leave Debilitate room, while four Tarunda do not.
+// Provoke is in the Debuff Group and counts against the debuff limits (p.105); it is
+// counted on the axis it lowers. A disabled effect counts for nothing.
+const PROVOKE_DEF = { axes: ["resist"], sign: -1 };
 function stacksOnSharedAxes(actor, def) {
   let fullest = 0;
   for (const axis of def.axes) {
     let onAxis = 0;
-    for (const effect of actor.effects) {
+    for (const effect of actor.effects ?? []) {
+      if (effect.disabled) continue;
       const data = effect.getFlag(FLAG_SCOPE, BUFF_KEY);
       if (!data) continue;
-      const otherDef = SMT.buffs[data.effect];
+      const otherDef = data.effect === "provoke" ? PROVOKE_DEF : SMT.buffs[data.effect];
       if (!otherDef || otherDef.sign !== def.sign) continue;
       if (otherDef.axes.includes(axis)) onAxis += Number(data.stacks) || 0;
     }
@@ -80,7 +84,7 @@ export async function applyBuff(actor, key, { stacks = 1, source = null, shared 
   }
 
   const existing = actor.effects.find(
-    e => e.getFlag(FLAG_SCOPE, BUFF_KEY)?.effect === key
+    e => !e.disabled && e.getFlag(FLAG_SCOPE, BUFF_KEY)?.effect === key
   );
   const prior = Number(existing?.getFlag(FLAG_SCOPE, BUFF_KEY)?.stacks) || 0;
 
@@ -143,9 +147,9 @@ export async function applyProvoke(actor, { source = null, shared = null } = {})
     ui.notifications.warn(game.i18n.localize("SMT.Warnings.NoPermission"));
     return null;
   }
-  // The four-application limit covers every buff and debuff (p.96), Provoke included.
-  const applied = Array.from(actor.effects ?? []).filter(e => !e.disabled && e.getFlag(FLAG_SCOPE, BUFF_KEY)?.effect === "provoke").length;
-  if (applied >= SMT.buffMaxStacks) return { capped: true, targetName: actor.name };
+  // The four-application limit covers every buff and debuff (p.96); Provoke shares it
+  // with the debuffs on the axis it lowers (p.105).
+  if (stacksOnSharedAxes(actor, PROVOKE_DEF) >= SMT.buffMaxStacks) return { capped: true, targetName: actor.name };
   let amount = shared?.amount;
   if (amount === undefined) {
     let roll = await new Roll("1d10").evaluate();
@@ -214,7 +218,9 @@ export async function applyConcentrate(actor, action) {
     mode: CONST.ACTIVE_EFFECT_MODES.ADD,
     value: String(amount)
   }];
-  const flagData = { action };
+  // Held from the next round on ("on any round following", p.64), so the cast's round
+  // is kept with it; a further cast restarts the wait.
+  const flagData = { action, combatId: game.combat?.id ?? null, round: game.combat?.started ? game.combat.round : null };
   const name = `${game.i18n.localize(def.label)} (${action}) +${amount}%`;
 
   if (existing) {
@@ -231,12 +237,20 @@ export async function applyConcentrate(actor, action) {
   return { action, amount, stacks, targetName: actor.name };
 }
 
+// A Concentrate bonus is usable in any round after the one it was cast in (p.64).
+// Out of combat, or once that combat is gone, there is no round to wait out.
+function concentrateReady(effect) {
+  const { combatId = null, round = null } = effect.getFlag(FLAG_SCOPE, CONCENTRATE_KEY) ?? {};
+  if (round === null || !game.combat?.started || game.combat.id !== combatId) return true;
+  return game.combat.round > round;
+}
+
 // Spend the Concentrate bonus for an action (whole bonus spent regardless of
 // outcome, p.64); nothing consumed if the held action differs. Returns the +%.
 export async function consumeConcentrate(actor, action) {
   const effect = concentrateEffect(actor);
   // A disabled setup effect grants nothing and is not spent.
-  if (!effect || effect.disabled) return 0;
+  if (!effect || effect.disabled || !concentrateReady(effect)) return 0;
   const held = effect.getFlag(FLAG_SCOPE, CONCENTRATE_KEY)?.action;
   if (held && action && held !== action) return 0;
   const amount = magnitudeOf(effect);
@@ -256,7 +270,8 @@ export async function consumeSetupBonuses(actor, action) {
 export function peekSetupBonuses(actor, action) {
   const concentrate = concentrateEffect(actor);
   const held = concentrate?.getFlag(FLAG_SCOPE, CONCENTRATE_KEY)?.action;
-  let total = concentrate && !concentrate.disabled && (!held || held === action) ? magnitudeOf(concentrate) : 0;
+  let total = concentrate && !concentrate.disabled && concentrateReady(concentrate) && (!held || held === action)
+    ? magnitudeOf(concentrate) : 0;
   for (const effect of aidEffects(actor)) {
     if (effect.disabled) continue;
     const named = effect.getFlag(FLAG_SCOPE, AID_KEY)?.action;

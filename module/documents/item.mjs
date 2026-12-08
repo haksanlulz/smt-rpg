@@ -435,15 +435,22 @@ export default class SMTItem extends Item {
     if (!actor.canAct()) return false;
     if (!(await actor.spendSkillUse(this, { dryRun: true }))) return false;
     const cost = this.system.cost;
-    const update = {};
-    if (cost.resource !== "none" && cost.value > 0) {
-      const current = actor.system[cost.resource].value;
-      if (current < cost.value) {
-        ui.notifications.warn(game.i18n.format("SMT.Warnings.MultiActionCost", { resource: cost.resource.toUpperCase(), cost: cost.value }));
-        return false;
-      }
-      update["system." + cost.resource + ".value"] = current - cost.value;
+    const paysCost = cost.resource !== "none" && cost.value > 0;
+    const affordable = () => !paysCost || actor.system[cost.resource].value >= cost.value;
+    if (!affordable()) {
+      ui.notifications.warn(game.i18n.format("SMT.Warnings.MultiActionCost", { resource: cost.resource.toUpperCase(), cost: cost.value }));
+      return false;
     }
+    // Each further part is an action of its own (p.59), so Poison's per-action HP loss
+    // and Curse's per-action mishap chance (p.66-67) apply to it like the first part,
+    // and in the same order: before the cost, which may then take HP to exactly 0 and
+    // still use the skill ("you die after using the skill", p.58).
+    const { applyPoisonDrain, rollCurseMishap } = await import("../helpers/effects.mjs");
+    await applyPoisonDrain(actor);
+    await rollCurseMishap(actor);
+    if (actor.system.hp.value <= 0 || !affordable()) return false;
+    const update = {};
+    if (paysCost) update["system." + cost.resource + ".value"] = actor.system[cost.resource].value - cost.value;
     const limit = this.system.useLimit;
     if (limit && limit.period !== "none") {
       const { ledgerKey } = await import("../helpers/uses.mjs");
@@ -451,12 +458,7 @@ export default class SMTItem extends Item {
       update["system.useLedger"] = { ...actor.system.useLedger, [key]: (actor.system.useLedger?.[key] ?? 0) + 1 };
     }
     if (Object.keys(update).length) await actor.update(update);
-    // Each further part is an action of its own (p.59), so Poison's per-action HP loss
-    // and Curse's per-action mishap chance (p.66-67) apply to it like the first part.
-    const { applyPoisonDrain, rollCurseMishap } = await import("../helpers/effects.mjs");
-    await applyPoisonDrain(actor);
-    await rollCurseMishap(actor);
-    return actor.system.hp.value > 0;
+    return true;
   }
 
   // True when a firearm is equipped and has at least one round chambered (p.63).

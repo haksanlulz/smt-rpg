@@ -151,5 +151,119 @@ for (const [name, system] of [
   });
 }
 
+// ------------------------------- p.47 / p.65 human Light never downgrades a better rating
+const { default: HumanData } = await import("../module/data/human-data.mjs");
+const humanAffinities = (affinities, gear = []) => {
+  const data = Object.assign(Object.create(HumanData.prototype), { affinities: { ...affinities },
+    strengthTotal: 10, level: 10 });
+  data.parent = { type: "human", items: gear, system: data };
+  data._applyInnateAffinities();
+  return data.affinities;
+};
+const charm = { type: "gear", name: "Charm", system: { equipped: true, gearType: "accessory", nullLightDark: true,
+  resistBonus: { physical: 0, magical: 0 } } };
+await check("p.47 a human's Light is at least Null and a Repel or Drain stays", () => {
+  assert.equal(humanAffinities({ light: "normal", dark: "normal" }).light, "null");
+  assert.equal(humanAffinities({ light: "weak", dark: "normal" }).light, "null");
+  assert.equal(humanAffinities({ light: "repel", dark: "normal" }).light, "repel");
+  assert.equal(humanAffinities({ light: "drain", dark: "normal" }).light, "drain");
+});
+await check("p.65 gear that nulls Light and Dark does not downgrade a Drain or Repel", () => {
+  assert.deepEqual(humanAffinities({ light: "repel", dark: "drain" }, [charm]), { light: "repel", dark: "drain" });
+  assert.deepEqual(humanAffinities({ light: "normal", dark: "weak" }, [charm]), { light: "null", dark: "null" });
+});
+await check("the innate ratings are in place before the pre-barrier snapshot", () => {
+  const base = source("module/data/base-actor.mjs");
+  const innate = base.indexOf("this._applyInnateAffinities();");
+  assert.ok(innate > 0 && innate < base.indexOf("this.baseAffinities = { ...this.affinities };"));
+  assert.doesNotMatch(source("module/data/human-data.mjs"), /affinities\.(light|dark) = "null"/);
+});
+
+// ------------------------------------- p.58 a repeat part may pay HP down to exactly 0
+await check("p.58 a multi-action repeat whose HP cost leaves exactly 0 HP is still used", async () => {
+  const lunger = actor("lunger"); lunger.system.hp.value = 7;
+  lunger.canAct = () => true; lunger.spendSkillUse = async () => true;
+  const lunge = Object.assign(new SMTItem(), { id: "lunge", name: "Lunge", type: "skill", parent: lunger,
+    system: { cost: { value: 7, resource: "hp" }, useLimit: { period: "none" } } });
+  assert.equal(await lunge._payCostAgain(lunger), true, "the part is used");
+  assert.equal(lunger.system.hp.value, 0, "and the cost is paid");
+  lunger.system.hp.value = 6;
+  assert.equal(await lunge._payCostAgain(lunger), false, "a cost above current HP still ends it");
+  assert.equal(lunger.system.hp.value, 6);
+});
+
+// ----------------------------------- p.105 Provoke counts against the debuff limits
+const buffEffect = (key, stacks, extra = {}) => effect({ buff: { effect: key, group: SMT.buffs[key]?.group ?? key, stacks } },
+  { changes: [{ value: String(-stacks * 3) }], async update() { this.updated = true; }, ...extra });
+await check("p.105 three Rakunda and one Provoke fill the Resist axis", async () => {
+  const a = actor("prov1"); a.effects.push(buffEffect("rakunda", 3), buffEffect("provoke", 1));
+  assert.equal((await effects.applyBuff(a, "rakunda"))?.capped, true, "no fourth Rakunda");
+  assert.equal((await effects.applyBuff(a, "debilitate"))?.capped, true, "nor a Debilitate on Resist");
+});
+await check("p.105 four Rakunda leave no room for Provoke; four Tarunda do", async () => {
+  const full = actor("prov2"); full.effects.push(buffEffect("rakunda", 4));
+  assert.equal((await effects.applyProvoke(full))?.capped, true);
+  const other = actor("prov3"); other.effects.push(buffEffect("tarunda", 4));
+  rolls.push(4);
+  assert.equal((await effects.applyProvoke(other))?.amount, 4);
+});
+
+// ------------------------------------------- a disabled buff counts for nothing
+await check("a disabled buff is neither the live stack nor counted against the cap", async () => {
+  const a = actor("dis1"); a.effects.push(buffEffect("tarukaja", 4, { disabled: true }));
+  rolls.push(6);
+  const result = await effects.applyBuff(a, "tarukaja");
+  assert.equal(result?.capped, false);
+  assert.equal(result.stacks, 1, "a fresh stack, not the disabled one's fifth");
+  const live = a.effects.filter(e => !e.disabled);
+  assert.equal(live.length, 1);
+});
+await check("a disabled Provoke does not count toward the Resist cap", async () => {
+  const a = actor("dis2"); a.effects.push(buffEffect("rakunda", 3), buffEffect("provoke", 1, { disabled: true }));
+  rolls.push(2);
+  assert.equal((await effects.applyBuff(a, "rakunda"))?.capped, false);
+});
+
+// ------------------------------------- p.64 Concentrate pays off on a following round
+await check("p.64 a Concentrate bonus waits for the next round and is not spent before it", async () => {
+  const a = actor("focuser"); a.spendAction = async () => true;
+  game.combat = { id: "fight", started: true, round: 2 };
+  await effects.applyConcentrate(a, "Agi");
+  const bonus = SMT.concentrate.bonusPct;
+  assert.equal(effects.peekSetupBonuses(a, "Agi"), 0, "not in the casting round");
+  assert.equal((await effects.consumeSetupBonuses(a, "Agi")).concentrate, 0);
+  assert.equal(effects.concentrateEffect(a)?.deleted, undefined, "still held");
+  game.combat.round = 3;
+  assert.equal(effects.peekSetupBonuses(a, "Agi"), bonus);
+  assert.equal((await effects.consumeSetupBonuses(a, "Agi")).concentrate, bonus);
+});
+await check("p.64 out of combat a Concentrate bonus has no round to wait out", async () => {
+  const a = actor("calm"); a.spendAction = async () => true;
+  game.combat = null;
+  await effects.applyConcentrate(a, "Agi");
+  assert.equal(effects.peekSetupBonuses(a, "Agi"), SMT.concentrate.bonusPct);
+});
+
+// ----------------------------------------- p.105 Focus is spent by a miss or fumble too
+const sequence = await import("../module/helpers/combat-sequence.mjs");
+const checkMessage = data => {
+  let flag = { deferred: true, resolved: false, hasPowerRoll: true, isPhysical: true, basePower: 10, skillPower: 0,
+    targetTokenUuids: [], targetsString: "1", sequence: {}, ...data };
+  return { id: `chk${Math.random()}`, getFlag: () => flag, setFlag: async (_s, _k, v) => { flag = v; } };
+};
+for (const [label, data] of [["missed", { isSuccess: false, isFumble: false, rollResult: 70 }],
+  ["fumbled", { isSuccess: false, isFumble: true, rollResult: 100 }]]) {
+  await check(`p.105 a ${label} physical attack spends a stored Focus`, async () => {
+    const a = actor(`focus-${label}`); a.system.focusReady = true; a.system.curseAilment = true;
+    await sequence.finalizeAttackCheck(checkMessage({ actorTokenUuid: a.id, ...data }));
+    assert.equal(a.system.focusReady, false);
+  });
+}
+await check("p.105 a missed spell leaves the Focus standing", async () => {
+  const a = actor("focus-spell"); a.system.focusReady = true;
+  await sequence.finalizeAttackCheck(checkMessage({ actorTokenUuid: a.id, isPhysical: false, isSuccess: false, isFumble: false, rollResult: 70 }));
+  assert.equal(a.system.focusReady, true);
+});
+
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

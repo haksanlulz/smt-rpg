@@ -78,6 +78,11 @@ export async function finalizeAttackCheck(message) {
     await message.setFlag("smt-rpg", "checkData", { ...data, resolved: true });
     const fumbled = data.isFumble || data.rollResult === CONFIG.SMT.check.fumble;
     if (fumbled && !actor.system.curseAilment) await actor.update({ "system.curseAilment": true });
+    // Focus (p.105) is spent by the next eligible attack whether it hits, misses or
+    // fumbles; only a landed, unfumbled one doubles its power.
+    const fixedEquipment = data.itemMode || data.sequence.weaponId;
+    const focus = fixedEquipment ? { multiplier: 1 } : actor.focusFor?.(data.isPhysical) ?? { multiplier: 1 };
+    if (data.hasPowerRoll && focus.consumed) await actor.clearFocus();
     if (!data.isSuccess && !fumbled) {
       if (data.selfKO) await actor.update({ "system.hp.value": 0, "system.deathAilment": true });
       return;
@@ -88,15 +93,12 @@ export async function finalizeAttackCheck(message) {
       ({ roll } = await settleFateRoll(actor, roll, { formula: "1d10", label: data.skillName }));
       ailmentType = godsCurseAilment(roll.total);
     }
-    const fixedEquipment = data.itemMode || data.sequence.weaponId;
-    const focus = fixedEquipment ? { multiplier: 1 } : actor.focusFor?.(data.isPhysical) ?? { multiplier: 1 };
     const power = data.hasPowerRoll ? await actor.rollPower(
       data.basePower, data.skillPower, `${data.skillName} — ${game.i18n.localize("SMT.Power")}`,
       fumbled ? false : data.isCritical,
       data.extraDice ?? (fixedEquipment ? "" : data.isPhysical ? actor.system.physicalPowerBonusDice : actor.system.magicalPowerBonusDice),
       fixedEquipment ? 1 : actor.system.boostFor?.(data.element) ?? 1, fumbled ? 1 : focus.multiplier
     ) : { total: 0, isCritical: !fumbled && data.isCritical };
-    if (data.hasPowerRoll && !fumbled && focus.consumed) await actor.clearFocus();
     let groups = [{ tokens: data.targetTokenUuids.map(tokenFor).filter(Boolean), noDodge: false }];
     if (fumbled) {
       const allies = getAutoTargets(actor, "All Allies").filter(t => t.actor?.id !== actor.id);
