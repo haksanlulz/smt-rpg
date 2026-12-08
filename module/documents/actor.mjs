@@ -325,6 +325,14 @@ export default class SMTActor extends Actor {
     return drop.length;
   }
 
+  // A level-up that wrote its level but not yet its skills, recovery or event. The
+  // record rides the level write itself, so a retry finishes THAT level instead of
+  // checking eligibility for the next one.
+  get pendingAdvance() {
+    const pending = this.getFlag?.("smt-rpg", "pendingAdvance") ?? this.flags?.["smt-rpg"]?.pendingAdvance;
+    return pending && pending.level === this.system.level ? pending : null;
+  }
+
   // Ordinary advancement preserves accumulated EXP. Only transformations use
   // setLevel's explicit EXP reset (p.49).
   async levelUp(options = {}) {
@@ -349,32 +357,48 @@ export default class SMTActor extends Actor {
     }
     const { levelEventsEnabled, levelEventsReady, hasPendingLevelEvent, requestLevelEvent } = await import("../helpers/level-events.mjs");
     const events = levelEventsEnabled(this);
-    if (events && !levelEventsReady(this)) return null;
-    if (hasPendingLevelEvent(this)) {
-      await requestLevelEvent(this); return this;
+    let pending = this.pendingAdvance;
+    if (!pending) {
+      if (events && !levelEventsReady(this)) return null;
+      if (hasPendingLevelEvent(this)) {
+        await requestLevelEvent(this); return this;
+      }
+      if (!this.system.canLevelUp) {
+        ui.notifications.info(game.i18n.localize("SMT.LevelUp.NotReady"));
+        return null;
+      }
+      const growth = await this.#applyStatGrowth({ stat, apply: false });
+      if (!growth) return null;
+      const level = this.system.level + 1;
+      pending = { level, skillsDone: false,
+        priorSkills: this.items.filter(item => item.type === "skill").map(item => item.id) };
+      const updates = { "system.level": level, "flags.smt-rpg.pendingAdvance": pending };
+      if (growth.stat) updates[`system.${growth.stat}`] = Math.min(40, (this._source?.system?.[growth.stat] ?? this.system[growth.stat]) + 1);
+      await this.update(updates);
     }
-    if (!this.system.canLevelUp) {
-      ui.notifications.info(game.i18n.localize("SMT.LevelUp.NotReady"));
-      return null;
+    if (!pending.skillsDone) {
+      const { learnLevelSkills } = await import("../helpers/character-creation.mjs");
+      await learnLevelSkills(this, { classSkill, extraSkill });
+      pending = { ...pending, skillsDone: true };
+      await this.update({ "flags.smt-rpg.pendingAdvance": pending });
     }
-    const growth = await this.#applyStatGrowth({ stat, apply: false });
-    if (!growth) return null;
-    const updates = { "system.level": this.system.level + 1 };
-    if (growth.stat) updates[`system.${growth.stat}`] = Math.min(40, (this._source?.system?.[growth.stat] ?? this.system[growth.stat]) + 1);
-    await this.update(updates);
-    const priorSkills = new Set(this.items.filter(item => item.type === "skill").map(item => item.id));
-    const { learnLevelSkills } = await import("../helpers/character-creation.mjs");
-    await learnLevelSkills(this, { classSkill, extraSkill });
-    // Recalculate maxima after both growth and newly learned passive skills.
-    await this.update({ "system.hp.value": this.system.hp.max, "system.mp.value": this.system.mp.max });
+    // The level's event is opened before the record closes; a retry finds it open
+    // for this level and keeps it rather than opening a second one.
     if (events) {
       const prior = this.getFlag("smt-rpg", "levelEventState") ?? {};
-      await this.setFlag("smt-rpg", "levelEventState", { id: foundry.utils.randomID(), level: this.system.level,
-        pending: true, power: !!prior.power, change: !!prior.change,
-        gift: null, rampage: null, replacement: null,
-        learnedSkill: this.items.some(item => item.type === "skill" && !priorSkills.has(item.id)) });
-      if (!await requestLevelEvent(this)) return this;
+      const priorSkills = new Set(pending.priorSkills ?? []);
+      if (!(prior.pending && prior.level === this.system.level)) {
+        await this.setFlag("smt-rpg", "levelEventState", { id: foundry.utils.randomID(), level: this.system.level,
+          pending: true, power: !!prior.power, change: !!prior.change,
+          gift: null, rampage: null, replacement: null,
+          learnedSkill: this.items.some(item => item.type === "skill" && !priorSkills.has(item.id)) });
+      }
     }
+    // Recalculate maxima after both growth and newly learned passive skills. The
+    // recovery and the end of the record land together.
+    await this.update({ "system.hp.value": this.system.hp.max, "system.mp.value": this.system.mp.max,
+      "flags.smt-rpg.pendingAdvance": null });
+    if (events && !await requestLevelEvent(this)) return this;
     return this;
   }
 

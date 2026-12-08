@@ -148,5 +148,20 @@ async function automaticEvolution(stalePending = false) {
 await check("automatic evolution can advance a lower-level new form back to the earned level", () => automaticEvolution());
 await check("a disabled stale event cannot suppress the automatic evolution offer", () => automaticEvolution(true));
 
+await check("a failure after the level write resumes that level's recovery and event on retry", async () => {
+  const actor = actorFixture(), update = actor.update; let reject = true;
+  actor.update = async function (changes) {
+    if ("system.level" in changes) this.system.canLevelUp = false;
+    if (reject && "system.hp.value" in changes) { reject = false; throw new Error("recovery write failed"); }
+    return update.call(this, changes);
+  };
+  await assert.rejects(actor.levelUp({ ...options, stat: "vitality" }), /recovery write failed/);
+  assert.equal(actor.system.level, 2);
+  await actor.levelUp({ ...options, stat: "vitality" });
+  assert.equal(actor.system.level, 2);
+  assert.equal(actor.system.vitality, 3);
+  assert.equal(actor.system.hp.value, actor.system.hp.max);
+  assert.deepEqual(values.levelEventLedger[actor.uuid].completed, [2]);
+});
 console.log(`${passed} passed, ${failed} failed`);
 if (failed) process.exitCode = 1;

@@ -475,6 +475,8 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
     if (hasPendingLevelEvent(actor)) {
       await requestLevelEvent(actor); return;
     }
+    // An advancement that stopped part-way resumes without a second confirmation.
+    if (actor.pendingAdvance) { await actor.levelUp(); return; }
     if (!actor.system.canLevelUp) {
       ui.notifications.info(game.i18n.localize("SMT.LevelUp.NotReady"));
       return;

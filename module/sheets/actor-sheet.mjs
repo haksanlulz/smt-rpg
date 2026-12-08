@@ -63,7 +63,7 @@ export default class SMTActorSheet extends SMTBaseActorSheet {
       showGear: this.document.type === "human" || this.document.items.some(item => item.type === "gear"),
       editable: this.isEditable,
       needsInitialization: !this.document.getFlag("smt-rpg", "characterInitialized"),
-      pendingLevelEvent: hasPendingLevelEvent(this.document),
+      pendingLevelEvent: hasPendingLevelEvent(this.document) || !!this.document.pendingAdvance,
       isGM: game.user.isGM,
       tacticalGrid: game.settings.get("smt-rpg", "tacticalGrid"),
       showNPCActions: game.user.isGM && this.document.type === "demon",
