@@ -77,6 +77,20 @@ await learnLevelSkills(fiend, { classSkill: "Beta" });
 eq(fiend.items.filter(item => item.type === "skill").map(item => item.name), ["Beta"], "one advancement grants one chosen skill only");
 eq(classSkillChoices(fiend).map(row => row.name), ["Alpha", "Gamma"], "owned class skill no longer offered");
 const human = actor("human");
+const manual = actor("human", 2);
+manual.system.subclass = "swordsman";
+manual.system.subclassSkills = {
+  swordsman: [{name: "Beta", level: 2}, {name: "Gamma", level: 5}],
+  brawler: [{name: "Alpha", level: 1}],
+  test: [{name: "Extra", level: 2}]
+};
+eq(classSkillChoices(manual), [{name:"Beta",level:2}], "an unimported subclass offers its own authored skills up to the earned level");
+await learnLevelSkills(manual,{classSkill:"Beta"});
+eq(manual.items.map(i=>i.name), ["Beta"], "the earned authored class skill is actually embedded");
+manual.system.subclass = "brawler";
+eq(classSkillChoices(manual).map(row=>row.name), ["Alpha"], "changing subclass does not offer the previous subclass's schedule");
+manual.system.subclass = "test";
+eq(classSkillChoices(manual).map(row=>row.name), ["Alpha"], "an imported subclass schedule overrides the authored schedule");
 responses.push("test", "Extra");
 await initializeCharacter(human);
 eq(human.items.map(item => item.name), ["Core", "Alpha", "Extra"], "guided creation gives imported class starters plus extra skill");

@@ -149,6 +149,24 @@ for (const modifier of [0, 10, 20, undefined]) {
 }
 
 const localSkills = new URL("../data-local/skill-stats.json", import.meta.url);
+// Exercise the sheet's actual row action on a skill that already has paired rows.
+foundry.applications.api.HandlebarsApplicationMixin = base => base;
+foundry.applications.sheets = { ItemSheetV2: class {} };
+const { default: ItemSheet } = await import("../module/sheets/item-sheet.mjs");
+const conditions = structuredClone(support);
+const sheet = { isEditable: true, document: {
+  system: { talk: conditions }, async update(fields) {
+    for (const [path, value] of Object.entries(fields)) conditions[path.split(".").at(-1)] = value;
+  }
+} };
+const editRow = dataset => ItemSheet.DEFAULT_OPTIONS.actions.editTalkConditions.call(sheet, null, { dataset });
+await editRow({group: "offend"});
+await editRow({group: "impress", index: "0"});
+check("editing talk rows preserves neighboring and opposite conditions", () => {
+  assert.deepEqual(conditions.impress, [support.impress[1]]);
+  assert.deepEqual(conditions.offend, [support.offend[0], { speaker: "", subject: "" }]);
+});
+
 if (existsSync(localSkills)) {
   const skills = JSON.parse(readFileSync(localSkills, "utf8")).skills;
   const talks = skills.filter(s => s.kind === "talk");

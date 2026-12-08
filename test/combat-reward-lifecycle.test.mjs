@@ -40,6 +40,21 @@ function fixture() {
 }
 let passed = 0, failed = 0;
 async function test(name, fn) { try { await fn(); passed++; } catch (err) { failed++; console.error(name,err.message); } }
+await test("End Combat releases its modal before starting a payout dialog", async () => {
+  const {c} = fixture();
+  const api = foundry.applications.api;
+  let accepted = false, waiting = false, deletes = 0;
+  foundry.applications.api = { DialogV2: { confirm: async options => {
+    assert.equal(options.modal,true); waiting = true;
+    if (accepted) await options.yes?.callback?.();
+    waiting = false; return accepted;
+  } } };
+  try {
+    c.delete = async () => { assert.equal(waiting,false,"the End Combat modal must no longer own pointer input"); deletes++; };
+    assert.equal(await c.endCombat(),c); assert.equal(deletes,0);
+    accepted = true; assert.equal(await c.endCombat(),c); assert.equal(deletes,1);
+  } finally { foundry.applications.api = api; }
+});
 await test("automatic rewards persist before Combat deletion", async () => {
   const {pc,c} = fixture(); await c.delete();
   assert.equal(pc.system.exp,100); assert.equal(pc.system.macca,20);

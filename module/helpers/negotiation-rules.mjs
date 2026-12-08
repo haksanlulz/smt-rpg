@@ -41,10 +41,12 @@ function matchesTrait(expression, actor) {
   }));
 }
 export function conditionMatches(pair, speaker, subject) {
-  const s = String(pair?.speaker ?? "");
+  const s = String(pair?.speaker ?? "").trim();
+  const target = String(pair?.subject ?? "").trim();
+  if (!s && !target) return false;
   if (/level higher/i.test(s)) return Number(speaker?.system?.level) > Number(subject?.system?.level);
   if (/level lower/i.test(s)) return Number(speaker?.system?.level) < Number(subject?.system?.level);
-  return matchesTrait(s, speaker) && matchesTrait(pair?.subject ?? "", subject);
+  return matchesTrait(s, speaker) && matchesTrait(target, subject);
 }
 export function classifyApproach(skill, speaker, subject, chance = 100) {
   if (!skill) return speaker?.type === "demon" ? "offend" : "normal";

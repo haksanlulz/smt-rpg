@@ -162,6 +162,34 @@ eq(await learn(["Jive Talk"], { owned: [{ type: "skill", name: "Jive Talk" }] })
   "an already-owned skill is not re-created");
 eq(unused.calls.indexes, 0, "already-owned skills require no pack reads");
 
+// A table may build a skill in its Items directory instead of importing a pack.
+// Use real lookup order and keep inaccessible world data out of the owned copy.
+const custom = { ...structuredClone(jive), _id: "world-source", name: "World Technique" };
+const user = game.user = { id: "learner" };
+function worldItem(source, observed = true) {
+  return { id: source._id, name: source.name, type: source.type,
+    testUserPermission: (viewer, level) => viewer === user && level === "OBSERVER" && observed,
+    toObject: () => structuredClone(source) };
+}
+game.items = new Map([
+  ["private", worldItem({ ...custom, _id: "private", system: { secret: true } }, false)],
+  ["gear", worldItem({ ...custom, _id: "gear", type: "gear" })],
+  ["world-source", worldItem(custom)]
+]);
+setPacks();
+const learned = (await learn(["World Technique"]))[0];
+eq(learned?.system, custom.system, "a visible hand-authored world skill supplies its mechanics");
+eq(learned?.effects?.[0].changes, custom.effects[0].changes, "a world skill retains its effect mechanics");
+eq(Object.hasOwn(learned ?? {}, "_id") || Object.hasOwn(learned ?? {}, "ownership"), false, "the learner does not inherit the source id or permissions");
+setPacks(pack("publisher.skills", [{ ...custom, _id: "published", system: { power: 41 } }]));
+game.items.set("second", worldItem({ ...custom, _id: "second", name: "Second Technique" }));
+const mixed = await learn(["World Technique", "Second Technique"]);
+eq(mixed.map(item => item.name), ["World Technique", "Second Technique"], "mixed pack/world learning keeps requested order");
+eq(mixed[0]?.system.power, 41, "published skills retain priority over local homonyms");
+setPacks();
+game.items.delete("world-source");
+eq(await learn(["World Technique"]), [], "hidden world skills and non-skill world Items cannot be learned");
+
 console.log(`\nsmt-rpg skill-pack-learning tests: ${passed} passed, ${failed} failed`);
 for (const failure of failures) console.log("  - " + failure);
 process.exit(failed ? 1 : 0);

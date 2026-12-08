@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { SMT } from '../module/config.mjs';
-import { harvestFoes, rewardRecipients, tallyFoeRewards, grantCombatRewards, parseDropItems, expForDefeat, maccaShares } from '../module/helpers/rewards.mjs';
+import { harvestFoes, rewardRecipients, tallyFoeRewards, grantCombatRewards, parseDropItems, expForDefeat, maccaShares, resolveLootPayloads } from '../module/helpers/rewards.mjs';
 import { departActors } from '../module/helpers/party.mjs';
 globalThis.CONFIG={SMT};Math.clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 const state={memberIds:['fallen']};let created=[],rendered,serial=0;
@@ -38,6 +38,15 @@ const tally=tallyFoeRewards(harvestFoes(combat),1);
 assert.equal(tally.exp,40);assert.deepEqual(tally.items,['Fixture Potion','Fixture Potion']);
 });
 const potion={name:'Fixture Potion',type:'consumable',system:{healHP:40,quantity:1},effects:[],flags:{}};
+await check('a drop preserves the hand-authored world definition when no pack supplies it',async()=>{
+  const worldItem = {...potion, _id:'handmade', system:{healHP:12,quantity:4}, ownership:{default:2}};
+  game.items = new Map([['wrong',{type:'skill',name:potion.name}],
+    ['handmade',{type:'consumable',name:potion.name,toObject:()=>structuredClone(worldItem)}]]);
+  const [loot] = await resolveLootPayloads([potion.name]);
+  assert.equal(loot.system.healHP,12);assert.equal(loot.system.quantity,1);
+  assert.equal(loot._id,undefined);assert.equal(loot.ownership,undefined);
+  assert.equal(worldItem.system.quantity,4);delete game.items;
+});
 game.packs.set('world.smt-gear',{collection:'world.smt-gear',documentName:'Item',
   getIndex:async()=>new Map([['p',{_id:'p',name:potion.name,type:'consumable'}]]),
   getDocument:async()=>({toObject:()=>structuredClone(potion)})});
