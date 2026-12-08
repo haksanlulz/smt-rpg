@@ -17,6 +17,7 @@ import SMTNPCSheet from "./module/sheets/npc-sheet.mjs";
 import SMTItemSheet from "./module/sheets/item-sheet.mjs";
 import SMTImporterApp from "./module/importer/app.mjs";
 import { registerRelay, runRelayed, isResponsibleClient } from "./module/helpers/socket.mjs";
+import { relayFromControls, relayReachable } from "./module/helpers/chat-controls.mjs";
 import {
   SETTING_ONBOARDED, ensureWorldPacks, needsOnboarding, showOnboarding, noticeEmptyPack
 } from "./module/helpers/onboarding.mjs";
@@ -639,7 +640,9 @@ Hooks.on("renderCombatTracker", (app, html, data) => {
   // buttons including one `combat-control-lg`. A sixth would compete for width in a
   // narrow sidebar. Its own row keeps `flex: 1` meaningful.
   const row = document.createElement("nav");
-  row.className = "combat-controls";
+  // Core's row class for the look; ours lets the three labelled controls wrap and grow
+  // to their labels instead of squeezing into one nowrap row.
+  row.className = "combat-controls smt-tracker-row";
   row.dataset.tooltipDirection = "UP";
   if (controls !== root && controls.parentNode) controls.after(row);
   else root.appendChild(row);
@@ -763,28 +766,23 @@ async function _bindAttackButtons(message, html) {
       rowEl.querySelector(".attack-buttons")?.appendChild(luckBtn);
     }
 
-    // Disable every button in this row on first click so an in-flight dodge can't be
+    // Lock every button in this row on first click so an in-flight dodge can't be
     // raced against Apply, or either against a Luck Smiles that spends a scenario use.
-    const disableBoth = () => {
-      if (dodgeBtn) dodgeBtn.disabled = true;
-      if (applyBtn) applyBtn.disabled = true;
-      if (luckBtn) luckBtn.disabled = true;
-    };
+    // A request that never reaches a GM, or fails, unlocks the row again.
+    const rowControls = [dodgeBtn, applyBtn, luckBtn];
+    const relayRow = (action, data) => relayFromControls(rowControls, () => runRelayed(action, data), relayReachable);
 
     luckBtn?.addEventListener("click", async (event) => {
       event.preventDefault();
-      disableBoth();
-      await runRelayed("luckSmiles", { messageId: message.id, index });
+      await relayRow("luckSmiles", { messageId: message.id, index });
     });
     dodgeBtn?.addEventListener("click", async (event) => {
       event.preventDefault();
-      disableBoth();
-      await runRelayed("resolveAttack", { messageId: message.id, index, skipDodge: false });
+      await relayRow("resolveAttack", { messageId: message.id, index, skipDodge: false });
     });
     applyBtn?.addEventListener("click", async (event) => {
       event.preventDefault();
-      disableBoth();
-      await runRelayed("resolveAttack", { messageId: message.id, index, skipDodge: true });
+      await relayRow("resolveAttack", { messageId: message.id, index, skipDodge: true });
     });
   }
 }
@@ -860,16 +858,17 @@ async function _bindCounterButton(message, html) {
   const counterData = message.getFlag("smt-rpg", "counterData");
   if (!counterData || counterData.resolved) return;
   const { getActorFromTokenUuid } = await import("./module/helpers/combat.mjs");
-  const defender = getActorFromTokenUuid(counterData.defenderTokenUuid);
-  if (!defender) return;
-  if (!(game.user.isGM || defender.canUserModify(game.user, "update"))) return;
-
   const btn = html.querySelector('[data-action="counterAttack"]');
   if (!btn) return;
+  const defender = getActorFromTokenUuid(counterData.defenderTokenUuid);
+  // Shown disabled, like the attack and negotiation controls, to anyone who cannot take it.
+  if (!defender || !(game.user.isGM || defender.canUserModify(game.user, "update"))) {
+    btn.disabled = true;
+    return;
+  }
   btn.addEventListener("click", async (event) => {
     event.preventDefault();
-    btn.disabled = true;
-    await runRelayed("counterAttack", { messageId: message.id });
+    await relayFromControls([btn], () => runRelayed("counterAttack", { messageId: message.id }), relayReachable);
   });
 }
 
