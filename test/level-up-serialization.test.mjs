@@ -21,6 +21,7 @@ globalThis.foundry = {
 const { default: SMTActor } = await import("../module/documents/actor.mjs");
 const options = { classSkill: null, extraSkill: null, offerEvolution: false };
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
+const until = async ready => { for (let i = 0; i < 500 && !ready(); i++) await new Promise(resolve => setImmediate(resolve)); };
 function actorFixture() {
   const actor = new SMTActor(), flags = {}, id = `pc${++sequence}`;
   Object.assign(actor, {
@@ -64,7 +65,7 @@ await check("overlapping growth dialogs cannot advance past an unfinished level 
   const first = actor.levelUp(options), second = actor.levelUp(options);
   await flush();
   assert.ok(growth.length, "the first growth dialog opens");
-  growth[0]("strength"); await flush();
+  growth[0]("strength"); await until(() => typeof finishLuck === "function");
   assert.equal(typeof finishLuck, "function", "first advancement is awaiting its Luck check");
   // Before the fix, this second dialog advances to level 3 while level 2's
   // event is still open. Its event is refused as active, then overwritten.
