@@ -360,15 +360,15 @@ await check("p.71 back-attack Shock ignores affinity but not a higher-priority a
   assert.equal(sleeper.system.ailment, "panic", "Panic outranks Shock too");
 });
 
-// --------------------------------------- p.291 mixed group: size and the Provoke debuffer
+// --------------------------------------- p.277 mixed group: size and the Provoke debuffer
 const builder = await import("../module/helpers/encounter-builder.mjs");
 const foe = (name, skills, weak) => ({ name, skills: skills.map(n => ({ name: n })),
   affinities: Object.fromEntries(weak.map(e => [e, "weak"])) });
-await check("p.291 a mixed group from a two-demon pool still matches a party of five", () => {
+await check("p.277 a mixed group from a two-demon pool still matches a party of five", () => {
   const group = builder.buildMixedGroup([foe("A", [], ["fire"]), foe("B", [], ["ice"])], { partySize: 5 });
   assert.equal(group.length, 5);
 });
-await check("p.291 / p.105 a demon with Provoke is a debuffer and stays out of the mixed group", () => {
+await check("p.277 / p.105 a demon with Provoke is a debuffer and stays out of the mixed group", () => {
   const provoker = foe("Taunter", ["Provoke"], ["fire"]);
   assert.equal(builder.demonRoles(provoker).debuffer, true);
   assert.equal(builder.eligibleForMixed(provoker), false);

@@ -4,7 +4,7 @@
 // p.63 gives every combatant one turn per round and one action on that turn, where an
 // action is a basic strike, a skill, talking, aiding, concentrating, defending, or using
 // an item. The only printed change to that number is the boss trait, which grants two
-// (p.278).
+// (p.275).
 //
 // p.96 press skills raise the count: Beast Eye spends one action to grant two, and
 // Dragon Eye spends one to grant four. The grant is GROSS, not net -- the spend is

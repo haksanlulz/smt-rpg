@@ -1,16 +1,16 @@
-// Random-encounter group composition (p.291).
+// Random-encounter group composition (p.277).
 // `node test/encounter-builder.test.mjs` (exit 0 pass, 1 fail).
 //
 // spec: encounter-groups-honour-the-printed-composition-rules
 //
-// FIRST, WHAT THIS UNIT IS NOT. There is no random-encounter table in this book. p.291
+// FIRST, WHAT THIS UNIT IS NOT. There is no random-encounter table in this book. p.277
 // is GM design advice, and the two other places touching the subject modify a rate that
 // is never printed — Full makes encounters "far more likely" (p.55) and a 150-macca item
 // doubles "the random encounter rate" (p.108), against no stated base. So nothing rolls
 // for WHETHER an encounter happens; kagutsuchi.mjs reports the p.301 trigger and leaves
 // the consequence to the GM. This is only about what shows up once they decide.
 //
-// What p.291 does specify:
+// What p.277 does specify:
 //   Group 1 — a group of identical weak demons
 //   Group 2 — "a mixture of demons ... be sure not to include any healing or debuffing
 //              demons and allow for only ONE buff-type demon"
@@ -108,7 +108,7 @@ eq(groupSize(-3), 1, "…and so does nonsense");
   eq(buildWeakGroup([plain, buffer], { partySize: 2, pick: -1 })[0].name, "Pixie",
     "a negative pick wraps forward rather than indexing off the list");
   eq(buildWeakGroup([], { partySize: 4 }), [], "no candidates, no group");
-  // The weak group is deliberately NOT role-filtered: p.291 puts the healer/debuffer
+  // The weak group is deliberately NOT role-filtered: p.277 puts the healer/debuffer
   // exclusion on the second group only.
   eq(buildWeakGroup([healer], { partySize: 2 }).length, 2,
     "ESCAPE: the weak group may be healers — the exclusion is printed for group TWO "

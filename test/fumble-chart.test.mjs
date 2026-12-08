@@ -150,6 +150,31 @@ const fumbleSrc = readFileSync(join(ROOT, "module/helpers/fumble.mjs"), "utf8");
 ok(/p\.58/.test(fumbleSrc) && /p\.64/.test(fumbleSrc),
   "the helper cites both the chart and its elaboration");
 
+// ---------------------------------------- the GM rows reach the card (p.58)
+// The chart's "Any Other Check" row hands the call to the GM. Until 2026-12-08 the
+// prompt existed only in config: no card ever showed it, so a fumbled Luck or stat
+// check read "Fumble" and nothing else.
+const fumbleMod = await import("../module/helpers/fumble.mjs");
+const noteKey = fumbleMod.fumbleNoteKey;
+ok(typeof noteKey === "function", "ESCAPE: fumble.mjs exposes fumbleNoteKey for the roll card");
+if (typeof noteKey === "function") {
+  eq(noteKey("other", true), "SMT.Fumble.Other", "a fumbled other check names the GM's row");
+  eq(noteKey("other", false), null, "no fumble, no note");
+  eq(noteKey(undefined, true), null, "a caller that names no check type gets no note (its own flow owns the fumble)");
+  for (const type of ["hit", "dodge", "save"]) eq(noteKey(type, true), null, `the automated ${type} row adds no prompt`);
+}
+const actorSrc = readFileSync(join(ROOT, "module/documents/actor.mjs"), "utf8");
+ok(/fumbleNoteKey\(/.test(actorSrc), "rollPercentile asks the chart for the fumble note");
+const cardSrc = readFileSync(join(ROOT, "templates/chat/percentile-roll.hbs"), "utf8");
+ok(/\{\{#if fumbleNote\}\}/.test(cardSrc), "the percentile card renders the fumble note");
+const sheetSrc = readFileSync(join(ROOT, "module/sheets/base-actor-sheet.mjs"), "utf8");
+ok(/rollPercentile\(tn, label, \{ checkType: "other" \}\)/.test(sheetSrc), "a check rolled from the sheet is an other check");
+for (const [file, needle] of [["module/helpers/effects.mjs", "aider.rollPercentile"], ["module/helpers/encounter.mjs", "SMT.Encounter.Notice"], ["module/helpers/inventory-transfer.mjs", "SMT.Inventory.Catch"]]) {
+  const src = readFileSync(join(ROOT, file), "utf8");
+  const at = src.indexOf(needle);
+  ok(at >= 0 && /checkType: "other"/.test(src.slice(at, at + 400)), `${file}: its plain check opts into the other row`);
+}
+
 console.log(`\nsmt-rpg fumble-chart tests: ${passed} passed, ${failed} failed`);
 if (failed) {
   console.log("\nFailures:");

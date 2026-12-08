@@ -215,7 +215,10 @@ export function buildSkillSystem(entry) {
   // Talk has its own columns; combat fields in a stat-block printing must not
   // overwrite the approach/support classification or the negotiation modifier.
   if (listed?.kind === "talk") {
+    // p.112-113 name the one demon that may learn some talk skills in the Effect cell.
+    const only = /May only be learned by ([^.]+)\./i.exec(effect)?.[1]?.trim();
     return {
+      ...(only ? { userRestriction: only } : {}),
       skillType: skillTypeFrom({ listed, corpus }),
       element: "none",
       cost: { value: 0, resource: "none" },

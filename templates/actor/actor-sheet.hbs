@@ -264,6 +264,11 @@
             <label for="{{rootId}}-age">{{localize "SMT.Age"}}</label>
             <input type="text" id="{{rootId}}-age" name="system.behavior.age" value="{{system.behavior.age}}" />
           </div>
+          <div class="form-group">
+            <label for="{{rootId}}-inherit-traits">{{localize "SMT.InheritTraits"}}</label>
+            <input type="text" id="{{rootId}}-inherit-traits" name="system.inheritTraits" value="{{system.inheritTraits}}" aria-describedby="{{rootId}}-inherit-traits-hint" />
+            <span class="hint" id="{{rootId}}-inherit-traits-hint">{{localize "SMT.InheritTraitsHint"}}</span>
+          </div>
         </div>
       </div>
       <div class="npc-behavior">

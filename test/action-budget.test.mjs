@@ -6,7 +6,7 @@
 // p.63 is the whole base rule, in two sentences: "Each combatant gets one turn per
 // round" and "During their turn in the initiative order, combatants may take one
 // action." The boss trait is the only printed exception — "Bosses take two actions on
-// their turn" (p.278) — so the base budget is 1, or 2 with the trait, and nothing else
+// their turn" (p.275) — so the base budget is 1, or 2 with the trait, and nothing else
 // moves it except a press skill.
 //
 // Rule as printed at p.96 PRESS SKILLS; paraphrased here, see the book for the wording.
@@ -59,7 +59,7 @@ function ok(cond, label) { eq(!!cond, true, label); }
 
 eq(baseActions({}), 1, "p.63: 'combatants may take one action'");
 eq(baseActions({ isBoss: false }), 1, "an ordinary combatant gets one");
-eq(baseActions({ isBoss: true }), 2, "p.278: 'Bosses take two actions on their turn'");
+eq(baseActions({ isBoss: true }), 2, "p.275: 'Bosses take two actions on their turn'");
 eq(baseActions({ isBoss: true }), SMT.actions.boss, "the boss figure comes from CONFIG");
 eq(baseActions({}), SMT.actions.base, "…and so does the base");
 
@@ -218,7 +218,7 @@ ok(/^\s{2}async spendAction\(/m.test(actor), "…and the spend");
 ok(/actionState\(this\.system\.actionLedger,[\s\S]{0,120}?isBoss: !!this\.system\.isBoss/.test(actor),
   "the budget READ passes the boss trait");
 ok(/spendActions\(this\.system\.actionLedger,[\s\S]{0,160}?isBoss: !!this\.system\.isBoss/.test(actor),
-  "…and so does the SPEND, which is the p.278 'two actions on their turn'");
+  "…and so does the SPEND, which is the p.275 'two actions on their turn'");
 
 const item = readFileSync(join(ROOT, "module/documents/item.mjs"), "utf8");
 ok(item.includes("label: this.name, skill: this"),

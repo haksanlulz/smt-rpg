@@ -348,7 +348,7 @@ export async function applyAid(aider, target, action) {
   if (!(await aider.spendAction({ label: game.i18n.localize(SMT.actionEffects.aid.label) }))) return null;
   const tn = Number(aider.system[`${stat}TN`]) || 0;
   const label = `${game.i18n.localize(SMT.actionEffects.aid.label)} (${action})`;
-  const check = await aider.rollPercentile(tn, `${label} — ${aider.name}`);
+  const check = await aider.rollPercentile(tn, `${label} — ${aider.name}`, { checkType: "other" });
   if (!check.isSuccess) {
     await postEffectNotice(aider, game.i18n.format("SMT.Aid.Failed", { name: aider.name, target: target.name }));
     return { applied: false };

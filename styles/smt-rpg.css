@@ -1271,6 +1271,13 @@ button.condition-pip.ailment-save:hover {
 .smt-roll .roll-outcome.success { background: var(--smt-success); color: var(--smt-ink); }
 .smt-roll .roll-outcome.critical { background: var(--smt-critical); color: var(--smt-ink); }
 .smt-roll .roll-outcome.failure { background: var(--smt-failure); color: var(--smt-ink); }
+.smt-roll .fumble-note {
+  margin: 4px 0 0;
+  color: var(--smt-fumble-text);
+  font-size: var(--smt-font-sm);
+  font-style: italic;
+  text-align: center;
+}
 .smt-roll .roll-outcome.auto-fail { background: var(--smt-failure); color: var(--smt-ink); }
 .smt-roll .roll-outcome.fumble { background: var(--smt-fumble); color: #fff; }
 

@@ -44,7 +44,7 @@ export function expForDefeat(baseExp, foeLevel, partyLevel) {
   return checkedTotal(base * expMultiplierForGap(gap));
 }
 
-// Party level for the gap bonus (p.48): highest recipient level.
+// Party level for the gap bonus (p.48): the highest level among the levels given.
 export function partyLevelOf(levels) {
   let max = 0;
   for (const lvl of levels ?? []) {
@@ -405,7 +405,9 @@ export async function grantCombatRewards(combat, { notifyEmpty = false, resumeOn
       return false;
     }
 
-    const partyLevel = partyLevelOf(recipients.map(r => r.system?.level));
+    // p.19: the party's highest level, which includes roster members who sat this fight out.
+    const { activePartyActors } = await import("./party.mjs");
+    const partyLevel = partyLevelOf([...recipients, ...activePartyActors()].map(r => r.system?.level));
     const tally = tallyFoeRewards(foes, partyLevel);
 
     const hasRewards = tally.exp > 0 || tally.macca > 0 || tally.items.length > 0;

@@ -1,7 +1,7 @@
-// Random-encounter group composition (p.291). Pure: reads CONFIG.SMT, touches no document.
+// Random-encounter group composition (p.277). Pure: reads CONFIG.SMT, touches no document.
 //
-// ─── What p.291 actually is, stated up front ─────────────────────────────────
-// There is NO random-encounter table in this book. p.291 is GM design advice, and the
+// ─── What p.277 actually is, stated up front ─────────────────────────────────
+// There is NO random-encounter table in this book. p.277 is GM design advice, and the
 // two other places that touch the subject modify a rate the book never prints — Full
 // makes encounters "far more likely" (p.55) and one 150-macca item doubles "the random
 // encounter rate" (p.108). Neither states a base. So nothing here rolls for whether an
@@ -9,7 +9,7 @@
 // consequence to the GM, and this module is only about WHAT shows up once they decide.
 //
 // What the page does specify, and all of it is here:
-//   two enemy groups, split by threat level (p.291)
+//   two enemy groups, split by threat level (p.277)
 //   Group 1: identical weak demons, sized to last about three rounds
 //   Group 2 — "a mixture of demons that are made to be fun to fight. Give them a mixture
 //              of weaknesses and attack methods ... be sure not to include any healing or
@@ -49,7 +49,7 @@ function buffSignsFor(demon) {
   return signs;
 }
 
-// p.291's three named roles. A demon can hold more than one.
+// p.277's three named roles. A demon can hold more than one.
 export function demonRoles(demon) {
   const signs = buffSignsFor(demon);
   // "healing demons" — the stat blocks mark a healing skill by its ELEMENT column,

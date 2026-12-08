@@ -82,7 +82,7 @@ for (const [variable, fnName] of [["encounter", "runEncounterCheck"], ["button",
   await callback(event, app, selectedGame, stale, async actual => calls.push(actual.id));
   eq(calls, ["current"]);
 }
-// A fresh world can run the p.291 builder with hand-authored opponents.
+// A fresh world can run the p.277 builder with hand-authored opponents.
 // Distinct world documents may have the same name, so creating by name would
 // lose the GM's selected form. Only skills, not a carried recovery item,
 // determine whether a candidate is a healing demon.

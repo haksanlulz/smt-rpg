@@ -135,7 +135,7 @@ export async function noticeCheck(actor, { stat = "luck", ambush = false } = {})
     if (effect?.kind === "noticeTn" || (ambush && effect?.kind === "awarenessTn")) bonus += Number(effect.value) || 0;
   }
   return actor.rollPercentile((actor.system[stat + "TN"] ?? 0) + bonus,
-    game.i18n.localize(ambush ? "SMT.Encounter.Awareness" : "SMT.Encounter.Notice"));
+    game.i18n.localize(ambush ? "SMT.Encounter.Awareness" : "SMT.Encounter.Notice"), { checkType: "other" });
 }
 
 // Map a percentile result to the chart's outcome vocabulary. The evaluator already
