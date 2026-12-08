@@ -19,5 +19,9 @@
     <button type="button" data-action="negotiation-confirm">{{localize "SMT.Talk.Continue"}}</button>
   </div>
   {{/if}}
+  {{#if delivering}}
+  <p>{{localize "SMT.Talk.Pending"}} {{pendingLabel}}</p>
+  <div class="negotiation-buttons"><button type="button" data-action="negotiation-confirm">{{localize "SMT.Talk.Continue"}}</button></div>
+  {{/if}}
   {{#if resolved}}<p>{{pendingLabel}}</p>{{/if}}
 </div>

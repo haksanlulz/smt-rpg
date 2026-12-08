@@ -74,7 +74,7 @@ class NumberField extends Field {}
 class StringField extends Field {}
 class BooleanField extends Field {}
 globalThis.foundry = { data: { fields: { SchemaField, ArrayField, NumberField, StringField, BooleanField } },
-  abstract: { TypeDataModel: class {} } };
+  abstract: { TypeDataModel: class {} }, utils: { randomID: () => Math.random().toString(36).slice(2) } };
 const { default: SkillData } = await import("../module/data/skill-data.mjs");
 const schema = new SchemaField(SkillData.defineSchema());
 function validate(field, value, path = "system") {

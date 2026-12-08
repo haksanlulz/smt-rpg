@@ -6,17 +6,17 @@ const SCOPE = "smt-rpg";
 const KEY = "hitReceipts";
 const KEEP = 16;
 
-function receiptsOf(actor) {
-  const list = actor?.getFlag?.(SCOPE, KEY) ?? actor?.flags?.[SCOPE]?.[KEY];
+function receiptsOf(actor, flag) {
+  const list = actor?.getFlag?.(SCOPE, flag) ?? actor?.flags?.[SCOPE]?.[flag];
   return Array.isArray(list) ? list : [];
 }
 
-export function hitReceipt(actor, key) {
-  return receiptsOf(actor).find(r => r?.key === key) ?? null;
+export function hitReceipt(actor, key, flag = KEY) {
+  return receiptsOf(actor, flag).find(r => r?.key === key) ?? null;
 }
 
 // The update fragment that records `entry`; the newest KEEP receipts are kept.
-export function withHitReceipt(actor, entry) {
-  const kept = receiptsOf(actor).filter(r => r?.key !== entry.key).slice(-(KEEP - 1));
-  return { [`flags.${SCOPE}.${KEY}`]: [...kept, entry] };
+export function withHitReceipt(actor, entry, flag = KEY) {
+  const kept = receiptsOf(actor, flag).filter(r => r?.key !== entry.key).slice(-(KEEP - 1));
+  return { [`flags.${SCOPE}.${flag}`]: [...kept, entry] };
 }
