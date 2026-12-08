@@ -430,5 +430,22 @@ await check("a drop resolved from a compendium is one item, not the template's s
   } finally { game.packs = saved; }
 });
 
+// ------------------------------- a skill replacement never leaves the actor a skill short
+await check("replacing a skill at the cap keeps the old one when the new one fails to write", async () => {
+  const learner = actor("learner");
+  learner.items = Array.from({ length: SMT.skillCap }, (_, i) => ({ id: `k${i}`, type: "skill", name: `Known ${i}`, system: {} }));
+  learner.createEmbeddedDocuments = async () => { throw new Error("write failed"); };
+  learner.deleteEmbeddedDocuments = async (_t, ids) => { learner.items = learner.items.filter(i => !ids.includes(i.id)); };
+  const saved = game.packs;
+  game.packs = new Map([["world.smt-skills", { collection: "world.smt-skills", documentName: "Item",
+    getIndex: async () => new Map([["agi", { _id: "agi", name: "Agi", type: "skill" }]]),
+    getDocument: async () => ({ toObject: () => ({ name: "Agi", type: "skill", system: {} }) }) }]]);
+  try {
+    await assert.rejects(creation.learnChosenSkill(learner, "Agi", { replacement: "k3", native: true }), /write failed/);
+    assert.equal(learner.items.length, SMT.skillCap);
+    assert.ok(learner.items.some(i => i.id === "k3"), "the chosen skill is still known");
+  } finally { game.packs = saved; }
+});
+
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
