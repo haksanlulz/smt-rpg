@@ -341,6 +341,31 @@ const contrast = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((p
     "S8b item-table value cells keep their value on one line");
 }
 
+// --- U10: text a template hands to a card, tooltip or screen reader goes through lang ---
+{
+  const TEXT_ATTRS = ["data-label", "data-tooltip", "aria-label", "title", "placeholder"];
+  const bare = [];
+  for (const [file, src] of HBS) {
+    for (const m of src.matchAll(TAG)) {
+      for (const name of TEXT_ATTRS) {
+        const value = attr(m[3], name);
+        if (value && /[A-Za-z]{2}/.test(value.replace(/\{\{[\s\S]*?\}\}/g, ""))) bare.push(`${file}:${lineOf(src, m.index)} ${name}="${value}"`);
+      }
+    }
+  }
+  eq(bare, [], "U10a no template text attribute carries a hard-coded English literal");
+  const handler = JS_SRC.find(([p]) => p === "module/sheets/base-actor-sheet.mjs")[1];
+  ok(!/dataset\.label \|\| "[A-Za-z]/.test(handler), "U10b the check handler has no English fallback label");
+}
+
+// --- U11: a hand-built demon can be given its inherit traits (p.80, p.295) ---
+// Fusion gates typed skills on system.inheritTraits, but no sheet showed or edited
+// it, so a demon not imported from the PDF fused as though it had none.
+{
+  const sheet = HBS.find(([p]) => p === "templates/actor/actor-sheet.hbs")[1];
+  ok(/<input[^>]*name="system\.inheritTraits"/.test(sheet), "U11 the demon sheet edits system.inheritTraits");
+}
+
 // ------------------------------------------------------------------ behaviour
 // --- J1: a relayed card request that cannot reach a GM, or throws, unlocks its row ---
 let relayFromControls = null;

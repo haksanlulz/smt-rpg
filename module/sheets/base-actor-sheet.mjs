@@ -306,9 +306,9 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
 
   static #onRollCheck(event, target) {
     const tn = parseInt(target.dataset.tn);
-    const label = target.dataset.label || "Check";
+    const label = target.dataset.label || game.i18n.localize("SMT.UI.Check");
     if (!isNaN(tn)) {
-      this.document.rollPercentile(tn, label);
+      this.document.rollPercentile(tn, label, { checkType: "other" });
     }
   }
 

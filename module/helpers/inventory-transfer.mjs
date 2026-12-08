@@ -84,7 +84,7 @@ export async function executeItemTransfer({ giver, receiver, itemId, quantity = 
     const fingerprint = JSON.stringify(item.toObject());
     let caught = true;
     if (kind === "throw") caught = (await receiver.rollPercentile(receiver.system.agilityTN,
-      game.i18n.localize("SMT.Inventory.Catch"))).isSuccess;
+      game.i18n.localize("SMT.Inventory.Catch"), { checkType: "other" })).isSuccess;
     // Fate decisions can leave this request waiting: refuse stale inventory.
     const current = giver.items.get(itemId);
     if (!current || JSON.stringify(current.toObject()) !== fingerprint) { warn("SMT.Inventory.Changed"); return false; }

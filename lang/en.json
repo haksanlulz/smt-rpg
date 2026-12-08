@@ -1088,5 +1088,8 @@
   "SMT.UI.NoMagatama": "No magatama yet.",
   "SMT.UI.NoGear": "No gear yet.",
   "SMT.UI.NoItems": "No items yet.",
-  "SMT.UI.ImportProgress": "Import progress"
+  "SMT.UI.ImportProgress": "Import progress",
+  "SMT.UI.Check": "Check",
+  "SMT.InheritTraits": "Inherit Traits",
+  "SMT.InheritTraitsHint": "Space-separated, as printed (e.g. Mouth Eye Lunge). Fusion uses these to decide which typed skills this demon can inherit."
 }

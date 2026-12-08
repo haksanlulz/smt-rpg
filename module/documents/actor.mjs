@@ -527,7 +527,7 @@ export default class SMTActor extends Actor {
 
 
   // Roll 1d100 vs tn, post the card, return the outcome.
-  async rollPercentile(tn, label, { hasMight = false, deferEffects = false, resultFlags } = {}) {
+  async rollPercentile(tn, label, { hasMight = false, deferEffects = false, resultFlags, checkType } = {}) {
     let roll = new Roll("1d100");
     await roll.evaluate();
     if (!deferEffects) {
@@ -542,10 +542,14 @@ export default class SMTActor extends Actor {
     const cssClass = evaluated.cssClass;
     const isCritical = evaluated.isCritical;
     const isSuccess = evaluated.isSuccess;
+    // p.58: a fumble on a row the GM owns says so on the card.
+    const { fumbleNoteKey } = await import("../helpers/fumble.mjs");
+    const noteKey = fumbleNoteKey(checkType, evaluated.isFumble);
+    const fumbleNote = noteKey ? game.i18n.localize(noteKey) : null;
 
     const content = await foundry.applications.handlebars.renderTemplate(
       "systems/smt-rpg/templates/chat/percentile-roll.hbs",
-      { label, result, tn, outcome, cssClass }
+      { label, result, tn, outcome, cssClass, fumbleNote }
     );
 
     const msg = await ChatMessage.create({

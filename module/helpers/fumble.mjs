@@ -37,6 +37,14 @@ export function fumbleEffect(checkType) {
   return CONFIG.SMT.fumbleChart[type];
 }
 
+// The note a roll card shows for a fumble on a row the system does not resolve. A
+// caller that names no check type owns its fumble in its own flow and gets none.
+export function fumbleNoteKey(checkType, isFumble) {
+  if (!isFumble || !checkType) return null;
+  const row = fumbleEffect(checkType);
+  return row && !row.automated ? row.label : null;
+}
+
 // Who a fumbled attack lands on (p.64). `allyCount` excludes the attacker; `pick` is a
 // 0-based index into the victim list, which the caller rolls.
 //
