@@ -78,10 +78,13 @@ ok(!validRelayPayload("resolveAttack", { messageId: 7, index: 0, skipDodge: fals
 ok(!validRelayPayload("nosuchaction", { messageId: "abc" }), "an unknown action rejects");
 ok(!validRelayPayload("halveDamage", null), "a null payload rejects");
 ok(validRelayPayload("buffCast",
-  { casterTokenUuid: "Scene.a.Token.b", targetTokenUuids: ["Scene.a.Token.c"], key: "tarunda" }),
+  { casterTokenUuid: "Scene.a.Token.b", targetTokenUuids: ["Scene.a.Token.c"], key: "tarunda", itemId: "i" }),
 "a well-formed buffCast passes");
 ok(!validRelayPayload("buffCast",
-  { casterTokenUuid: "Scene.a.Token.b", targetTokenUuids: [7], key: "tarunda" }),
+  { casterTokenUuid: "Scene.a.Token.b", targetTokenUuids: ["Scene.a.Token.c"], key: "tarunda" }),
+"a buffCast without the caster's skill id rejects");
+ok(!validRelayPayload("buffCast",
+  { casterTokenUuid: "Scene.a.Token.b", targetTokenUuids: [7], key: "tarunda", itemId: "i" }),
 "a non-string uuid inside the list rejects");
 
 // ------------------------------------------- registry <-> call-site contract

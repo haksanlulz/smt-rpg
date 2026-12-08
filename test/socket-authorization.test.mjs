@@ -48,8 +48,12 @@ await check('message ownership comes from persisted defender rather than card au
 });
 await check('every registered action has the correct controlling actor and fails closed',()=>{
   const flags={checkData:{actorTokenUuid:'own'},attackData:{attackerTokenUuid:'foreign',targets:[{targetTokenUuid:'own'},{targetTokenUuid:'foreign'}]},counterData:{defenderTokenUuid:'own'},damageData:{targetTokenUuid:'own'},negotiationData:{talkerTokenUuid:'own',targetTokenUuid:'foreign'}};card('m',flags);
+  const castItem={type:'skill',name:'skill',system:{}};own.items.set('key',castItem);
+  const castSetup={buffCast:d=>{d.key='tarukaja';castItem.system={buffEffect:'tarukaja'};},buffClear:d=>{d.key='dekaja';castItem.system={buffEffect:'dekaja'};},
+    provoke:()=>{castItem.system={buffEffect:'provoke'};},barrierRaise:d=>{d.kind='tetraja';castItem.system={barrier:'tetraja'};}};
   for(const[action,spec]of Object.entries(socket.RELAY_ACTIONS)){
     const data=Object.fromEntries(Object.entries(spec).map(([key,type])=>[key,key==='messageId'?'m':key==='index'?0:key.endsWith('TokenUuid')?'own':key==='targetTokenUuids'?['foreign']:type==='number'?1:type==='boolean'?false:'key']));
+    castSetup[action]?.(data);
     const gmOnly=['negotiationDemand','negotiationOutcome'].includes(action);
     assert.equal(socket.authorizedRelay(action,data,player.id),!gmOnly,action);assert.equal(socket.authorizedRelay(action,data,gm.id),true,`${action} GM`);
     assert.equal(socket.authorizedRelay(action,data,'unknown'),false,`${action} unknown sender`);
@@ -91,7 +95,27 @@ await check('Provoke summary uses localized text and escapes the target name',as
   foreign.name='<target>';foreign.createEmbeddedDocuments=async()=>[];
   foundry.utils.escapeHTML=s=>s.replaceAll('<','&lt;').replaceAll('>','&gt;');
   game.i18n.format=(key,args)=>{formats.push(key);return `${key}:${args.name}:${args.amount}`;};
-  await receive({action:'provoke',data:{casterTokenUuid:'own',targetTokenUuids:['foreign']}},player.id);
+  own.items.set('provoke',{type:'skill',name:'Provoke',system:{buffEffect:'provoke'}});
+  await receive({action:'provoke',data:{casterTokenUuid:'own',targetTokenUuids:['foreign'],itemId:'provoke'}},player.id);
   assert.deepEqual(formats,['SMT.EffectMsg.Provoked']);assert.match(posted.content,/&lt;target&gt;:4/);assert.doesNotMatch(posted.content,/<target>/);
+});
+// Owning the caster is not enough for an effect relay: the caster must hold that skill.
+await check('effect relays need the named skill on the caster, of the matching kind',()=>{
+  own.items.set('taru',{type:'skill',name:'Tarukaja',system:{buffEffect:'tarukaja'}});
+  own.items.set('wall',{type:'skill',name:'Tetraja',system:{barrier:'tetraja'}});
+  const auth=(action,data)=>socket.authorizedRelay(action,{casterTokenUuid:'own',targetTokenUuids:['foreign'],...data},player.id);
+  assert.equal(auth('provoke',{itemId:'nothing'}),false,'provoke with no such item');
+  assert.equal(auth('provoke',{itemId:'taru'}),false,'provoke named by a Tarukaja item');
+  assert.equal(auth('buffCast',{key:'tarunda',itemId:'taru'}),false,'a Tarukaja item cannot cast Tarunda');
+  assert.equal(auth('buffCast',{key:'tarukaja',itemId:'taru'}),true,'Tarukaja from its own item');
+  assert.equal(auth('buffClear',{key:'dekaja',itemId:'taru'}),false,'a Tarukaja item cannot dispel');
+  assert.equal(auth('barrierRaise',{kind:'tetrakarn',itemId:'wall'}),false,'a Tetraja item cannot raise Tetrakarn');
+  assert.equal(auth('barrierRaise',{kind:'tetraja',itemId:'wall'}),true,'Tetraja from its own item');
+  assert.equal(socket.authorizedRelay('buffCast',{casterTokenUuid:'foreign',targetTokenUuids:['own'],key:'tarukaja',itemId:'taru'},player.id),false,'not the caster owner');
+});
+await check('an effect relay from a caster without the skill applies nothing',async()=>{
+  let created=0;foreign.createEmbeddedDocuments=async()=>{created++;return [];};
+  await receive({action:'provoke',data:{casterTokenUuid:'own',targetTokenUuids:['foreign'],itemId:'nothing'}},player.id);
+  assert.equal(created,0);
 });
 console.log(`${passed} passed, ${failed} failed`);process.exitCode=failed?1:0;

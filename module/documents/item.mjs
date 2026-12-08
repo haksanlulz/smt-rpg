@@ -159,6 +159,14 @@ export default class SMTItem extends Item {
       }
     }
 
+    // Effects that only the GM may write (buffs, barriers, Provoke, an escape) are
+    // refused before any cost when no GM is connected to apply them.
+    if (!game.user.isGM && !game.users.activeGM
+      && (this.isEscapeSkill || this.isBuffSkill || this.isBarrierSkill || this.isProvoke)) {
+      ui.notifications.warn(game.i18n.localize("SMT.Warnings.NoActiveGM"));
+      return;
+    }
+
     // Firearm skills need an equipped, loaded gun before the action's cost is spent (p.63).
     if (this.isRangedSkill && !this._readyRangedWeapon(actor)) return;
 
@@ -511,9 +519,10 @@ export default class SMTItem extends Item {
     // the whole application is routed — a GM runs it locally, a player's client hands
     // the id list to the active GM. Ids only; the effect itself derives from CONFIG.
     await runRelayed(dispelGroup ? "buffClear" : "buffCast", {
-      casterTokenUuid: selfUuid ?? "",
+      casterTokenUuid: selfUuid ?? actor.id,
       targetTokenUuids: uuids,
-      key
+      key,
+      itemId: this.id
     });
   }
 
@@ -687,9 +696,10 @@ export default class SMTItem extends Item {
     await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor }), content: intro });
 
     await runRelayed("barrierRaise", {
-      casterTokenUuid: selfUuid ?? "",
+      casterTokenUuid: selfUuid ?? actor.id,
       targetTokenUuids: uuids,
-      kind: this.system.barrier
+      kind: this.system.barrier,
+      itemId: this.id
     });
   }
 
@@ -733,8 +743,9 @@ export default class SMTItem extends Item {
     // through the relay like the other buffs. The intro card above stays local — a
     // player may create chat messages.
     await runRelayed("provoke", {
-      casterTokenUuid: getTokenUuid(actor) ?? "",
-      targetTokenUuids: uuids
+      casterTokenUuid: getTokenUuid(actor) ?? actor.id,
+      targetTokenUuids: uuids,
+      itemId: this.id
     });
   }
 
@@ -832,7 +843,7 @@ export default class SMTItem extends Item {
     if (!relayed && !game.user.isGM) {
       const { getTokenUuid } = await import("../helpers/combat.mjs");
       const { runRelayed } = await import("../helpers/socket.mjs");
-      return runRelayed("useConsumable", { actorTokenUuid: getTokenUuid(actor), itemId: this.id,
+      return runRelayed("useConsumable", { actorTokenUuid: getTokenUuid(actor) ?? actor.id, itemId: this.id,
         targetTokenUuids: Array.from(game.user.targets).map(token => token.document?.uuid ?? token.uuid), parts, predivisionFate });
     }
     if (!grenadeItem && parts > 1 && eligibilityTN === null) {
