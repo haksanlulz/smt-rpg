@@ -198,7 +198,7 @@
           <span class="item-name clickable" data-action="viewItem">{{item.name}}</span>
           <span class="item-detail">{{localize (lookup @root.consumableTypeLabels item.system.consumableType)}}</span>
           <span class="item-detail">
-            <input type="number" value="{{item.system.quantity}}" data-action="updateQuantity" min="0" />
+            <input type="number" value="{{item.system.quantity}}" data-quantity-input min="0" />
           </span>
           <span class="item-controls">
             <a class="item-control" data-action="useItem" title="{{localize 'SMT.ItemControl.Use'}}"><i class="fas fa-flask"></i></a>

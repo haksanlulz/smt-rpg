@@ -72,11 +72,23 @@ export default class SMTActor extends Actor {
     const allowed = await super._preUpdate(changed, options, user);
     if (allowed === false) return false;
 
-    // An NPC switching the boss trait in this same update is measured against the
-    // maximum it is switching to (p.123), not the one it is leaving.
-    const bossToggle = this.type === "npc" ? foundry.utils.getProperty(changed, "system.isBoss") : undefined;
+    // An NPC, or a demon given the trait by the GM, switching the boss trait in this
+    // same update is measured against the maximum it is switching to (p.123), not the
+    // one it is leaving. A printed boss statblock does not scale.
+    const scalesAsBoss = this.type === "npc"
+      || (this.type === "demon" && !this.getFlag?.("smt-rpg", "sourceStatblock")?.boss);
+    const bossToggle = scalesAsBoss ? foundry.utils.getProperty(changed, "system.isBoss") : undefined;
     const bossScale = bossToggle === undefined || bossToggle === this.system?.isBoss ? 1
       : bossToggle ? CONFIG.SMT.bossHpMpMultiplier : 1 / CONFIG.SMT.bossHpMpMultiplier;
+    // Death and Curse are held in their own flags (p.67), not the common slot; a write
+    // of either into the slot lands on its flag instead.
+    const slot = foundry.utils.getProperty(changed, "system.ailment");
+    if (CONFIG.SMT.specialAilments.includes(slot)) {
+      foundry.utils.setProperty(changed, `system.${slot}Ailment`, true);
+      const kept = this.system?.ailment;
+      foundry.utils.setProperty(changed, "system.ailment", CONFIG.SMT.specialAilments.includes(kept) ? "none" : (kept ?? "none"));
+    }
+
     for (const res of ["hp", "mp"]) {
       const v = foundry.utils.getProperty(changed, `system.${res}.value`);
       const max = Math.floor((this.system?.[res]?.max ?? NaN) * bossScale);

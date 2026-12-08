@@ -95,7 +95,7 @@ export default class SMTActorSheet extends SMTBaseActorSheet {
       conditions: this._prepareConditions(),
 
       // Dropdown choices
-      ailmentChoices: SMT.ailments,
+      ailmentChoices: Object.fromEntries(Object.entries(SMT.ailments).filter(([key]) => !SMT.specialAilments.includes(key))),
       affinityChoices: SMT.affinityRatings,
       ailmentAffinityChoices: SMT.ailmentAffinityRatings,
       elementLabels: SMT.elements,

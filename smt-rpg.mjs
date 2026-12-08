@@ -441,7 +441,8 @@ Hooks.on("createActiveEffect", async (effect, options, userId) => {
 });
 
 // Ailment automation: a new common ailment drops Concentrate (p.64), then re-mirror the HUD
-// icons from system.ailment + death/curse flags. Slot → HUD only, idempotent.
+// icons from system.ailment + death/curse flags. Idempotent; the HUD-to-slot direction is
+// the effect hooks below _syncAilmentStatus.
 Hooks.on("updateActor", async (actor, changed) => {
   const ailmentChanged = changed.system?.ailment !== undefined;
   const deathChanged = changed.system?.deathAilment !== undefined;
@@ -473,7 +474,7 @@ async function _syncAilmentStatus(actor) {
     if (e.getFlag("smt-rpg", "ailment") === undefined) return false;
     return [...e.statuses].some(s => ailmentIds.includes(s) && !desired.has(s));
   });
-  if (stale.length) await actor.deleteEmbeddedDocuments("ActiveEffect", stale.map(e => e.id));
+  if (stale.length) await actor.deleteEmbeddedDocuments("ActiveEffect", stale.map(e => e.id), { smtAilmentMirror: true });
 
   // Add an icon for any desired ailment not already shown.
   const toCreate = [];
@@ -486,8 +487,30 @@ async function _syncAilmentStatus(actor) {
       flags: { "smt-rpg": { ailment: id } }
     });
   }
-  if (toCreate.length) await actor.createEmbeddedDocuments("ActiveEffect", toCreate);
+  if (toCreate.length) await actor.createEmbeddedDocuments("ActiveEffect", toCreate, { smtAilmentMirror: true });
 }
+
+// The other direction (p.67-68): an ailment icon toggled on the token HUD sets or clears
+// the ailment itself. The HUD's own icon is replaced by the mirrored one, so the slot
+// and the icons stay one state; a refused infliction (priority) leaves no icon behind.
+Hooks.on("createActiveEffect", async (effect, options, userId) => {
+  if (game.user.id !== userId || options?.smtAilmentMirror) return;
+  const actor = effect.parent;
+  if (!(actor instanceof Actor) || effect.getFlag("smt-rpg", "ailment") !== undefined) return;
+  const { ailmentForStatus, ailmentStatusAdded } = await import("./module/helpers/ailment-status.mjs");
+  const id = ailmentForStatus(effect.statuses);
+  if (!id) return;
+  await effect.delete({ smtAilmentMirror: true });
+  if (!(await ailmentStatusAdded(actor, id))) await _syncAilmentStatus(actor);
+});
+Hooks.on("deleteActiveEffect", async (effect, options, userId) => {
+  if (game.user.id !== userId || options?.smtAilmentMirror) return;
+  const actor = effect.parent;
+  if (!(actor instanceof Actor)) return;
+  const { ailmentForStatus, ailmentStatusRemoved } = await import("./module/helpers/ailment-status.mjs");
+  const id = ailmentForStatus(effect.statuses);
+  if (id) await ailmentStatusRemoved(actor, id);
+});
 
 // Start-of-turn automation (p.64, p.66-68): expire Defend, then resolve the common ailment's
 // start-of-turn effect. Defend clears first. Funnelled through the responsible client.
@@ -539,9 +562,13 @@ Hooks.on("updateCombat", async (combat, changed) => {
 Hooks.on("deleteCombat", async (combat) => {
   if (!_isResponsibleGM()) return;
 
+  // A combat deleted before it started was never fought: it completes nothing and
+  // earns no combat-end recovery. Its leftover pre-fight effects are still cleared.
+  const fought = !!combat.started;
+
   // p.301: "Move 1 step on the Kagutsuchi Chart per combat completed." One elected GM
   // so several GM clients cannot each advance it.
-  if (_isResponsibleGM() && game.settings.get("smt-rpg", "dungeonMode") && game.settings.get("smt-rpg", "advanceKagutsuchiOnCombat")) {
+  if (fought && game.settings.get("smt-rpg", "dungeonMode") && game.settings.get("smt-rpg", "advanceKagutsuchiOnCombat")) {
     const { advanceKagutsuchi } = await import("./module/helpers/kagutsuchi.mjs");
     await advanceKagutsuchi(1, { reason: "combat" });
   }
@@ -576,7 +603,7 @@ Hooks.on("deleteCombat", async (combat) => {
     // Despite the name, this just clears the Concentrate effect — what we want here too.
     await dropConcentrateOnAilment(actor);
     // Life Aid / Mana Aid / Victory Cry (p.110), and the once-per-combat trackers.
-    await applyCombatEndRecovery(actor);
+    if (fought) await applyCombatEndRecovery(actor);
   }
 });
 

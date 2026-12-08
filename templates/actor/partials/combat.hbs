@@ -126,6 +126,8 @@
       <option value="{{key}}" {{#if (eq key ../system.ailment)}}selected{{/if}}>{{localize label}}</option>
     {{/each}}
   </select>
+  <label><input type="checkbox" name="system.deathAilment" {{checked system.deathAilment}}> {{localize "SMT.Ailment.Death"}}</label>
+  <label><input type="checkbox" name="system.curseAilment" {{checked system.curseAilment}}> {{localize "SMT.Ailment.Curse"}}</label>
 </div>
 
 <details class="smt-talk-controls">

@@ -447,5 +447,106 @@ await check("replacing a skill at the cap keeps the old one when the new one fai
   } finally { game.packs = saved; }
 });
 
+// ------------------------------ p.64 the attacker's own self-hit card shows no Dodge
+await check("p.64 a noDodge card renders without a Dodge button", async () => {
+  const seen = [];
+  const render = foundry.applications.handlebars.renderTemplate;
+  foundry.applications.handlebars.renderTemplate = async (_path, data) => { seen.push(data); return ""; };
+  try {
+    const fumbler = actor("fumbler");
+    await combat.postAttacksToTargets({ attacker: fumbler, targets: [{ actor: fumbler, document: { uuid: "Actor.fumbler" } }],
+      rawPower: 10, element: "phys", isPhysical: true, isCritical: false, skillName: "Lunge", noDodge: true });
+    assert.equal(seen.at(-1)?.noDodge, true);
+  } finally { foundry.applications.handlebars.renderTemplate = render; }
+});
+
+// --------------------------- p.301 a combat deleted before it started completes nothing
+await check("p.301 deleting a never-started combat neither steps Kagutsuchi nor runs combat-end recovery", () => {
+  const hook = source("smt-rpg.mjs");
+  const body = hook.slice(hook.indexOf('Hooks.on("deleteCombat"'), hook.indexOf("renderCombatTracker"));
+  assert.match(body, /const fought = !!combat\.started;/);
+  assert.match(body, /if \(fought && game\.settings\.get\("smt-rpg", "dungeonMode"\)/);
+  assert.match(body, /if \(fought\) await applyCombatEndRecovery\(actor\);/);
+  assert.doesNotMatch(body.replace("if (fought) await applyCombatEndRecovery(actor);", ""), /applyCombatEndRecovery\(actor\)/);
+});
+
+// ------------------------- an inventory quantity typed into the sheet is saved on change
+await check("a typed inventory quantity saves on the input's change event", async () => {
+  foundry.applications.api = { HandlebarsApplicationMixin: Base => Base };
+  foundry.applications.sheets = { ActorSheetV2: class { _onChangeForm() { this.submitted = true; } } };
+  let SMTBaseActorSheet;
+  try { ({ default: SMTBaseActorSheet } = await import("../module/sheets/base-actor-sheet.mjs")); }
+  finally { delete foundry.applications.api; delete foundry.applications.sheets; }
+  const writes = [];
+  const potion = { update: async changes => writes.push(changes) };
+  const sheet = Object.assign(Object.create(SMTBaseActorSheet.prototype), { document: { items: new Map([["pot", potion]]) } });
+  const row = { dataset: { itemId: "pot" } };
+  const input = { value: "7", matches: sel => sel === "[data-quantity-input]", closest: () => row };
+  sheet._onChangeForm({ submitOnChange: true }, { target: input });
+  assert.deepEqual(writes, [{ "system.quantity": 7 }]);
+  assert.equal(sheet.submitted, undefined, "the actor form is not submitted for it");
+  const other = { matches: () => false };
+  sheet._onChangeForm({ submitOnChange: true }, { target: other });
+  assert.equal(sheet.submitted, true, "other inputs still save the actor");
+  assert.match(source("templates/actor/actor-sheet.hbs"), /value="\{\{item\.system\.quantity\}\}" data-quantity-input/);
+});
+
+// ----------------------------- p.67 Death and Curse are flags, not the common slot
+await check("p.67 the sheet's ailment list holds no Death or Curse, and has their own controls", () => {
+  for (const sheet of ["module/sheets/actor-sheet.mjs", "module/sheets/npc-sheet.mjs"]) {
+    assert.match(source(sheet), /ailmentChoices: Object\.fromEntries\(Object\.entries\(SMT\.ailments\)\.filter\(\(\[key\]\) => !SMT\.specialAilments\.includes\(key\)\)\)/, sheet);
+  }
+  const partial = source("templates/actor/partials/combat.hbs");
+  assert.match(partial, /name="system\.deathAilment"/);
+  assert.match(partial, /name="system\.curseAilment"/);
+});
+await check("p.67 writing Death or Curse into the common slot sets its flag and keeps the held ailment", async () => {
+  const a = actor("slotted"); a.system.ailment = "poison";
+  const changed = { system: { ailment: "curse" } };
+  await a._preUpdate(changed, {}, {});
+  assert.deepEqual(changed.system, { ailment: "poison", curseAilment: true });
+  const dead = { system: { ailment: "death" } };
+  await a._preUpdate(dead, {}, {});
+  assert.equal(dead.system.deathAilment, true);
+});
+await check("p.123 a demon given the Boss trait keeps its doubled HP through the actor's clamp", async () => {
+  const d = actor("bossed", { type: "demon" }); d.system.isBoss = false; d.system.hp = { value: 30, max: 40 }; d.system.mp = { value: 10, max: 20 };
+  const changed = { system: { isBoss: true, hp: { value: 60 }, mp: { value: 20 } } };
+  await d._preUpdate(changed, {}, {});
+  assert.deepEqual([changed.system.hp.value, changed.system.mp.value], [60, 20]);
+  const printed = actor("printedboss", { type: "demon" }); printed.flags.sourceStatblock = { boss: true };
+  printed.system.isBoss = true; printed.system.hp = { value: 30, max: 40 };
+  const off = { system: { isBoss: false, hp: { value: 90 } } };
+  await printed._preUpdate(off, {}, {});
+  assert.equal(off.system.hp.value, 40, "a printed boss is clamped to its own max");
+});
+
+// ------------------------------- p.67-68 HUD ailment icons and the ailment, both ways
+const hud = await import("../module/helpers/ailment-status.mjs");
+await check("p.68 an ailment icon turned on from the HUD inflicts it, by priority", async () => {
+  const a = actor("hud1");
+  assert.equal(hud.ailmentForStatus(new Set(["smtBuffPower", "poison"])), "poison");
+  assert.equal(await hud.ailmentStatusAdded(a, "poison"), true); assert.equal(a.system.ailment, "poison");
+  assert.equal(await hud.ailmentStatusAdded(a, "shock"), false, "Shock does not displace Poison");
+  assert.equal(a.system.ailment, "poison");
+  assert.equal(await hud.ailmentStatusAdded(a, "stone"), true); assert.equal(a.system.ailment, "stone");
+  assert.equal(await hud.ailmentStatusAdded(a, "curse"), true); assert.equal(a.system.curseAilment, true);
+});
+await check("p.67 an ailment icon turned off from the HUD clears that ailment only", async () => {
+  const a = actor("hud2"); a.system.ailment = "sleep"; a.system.curseAilment = true;
+  assert.equal(await hud.ailmentStatusRemoved(a, "panic"), false); assert.equal(a.system.ailment, "sleep");
+  assert.equal(await hud.ailmentStatusRemoved(a, "sleep"), true); assert.equal(a.system.ailment, "none");
+  assert.equal(await hud.ailmentStatusRemoved(a, "curse"), true); assert.equal(a.system.curseAilment, false);
+});
+await check("the system's own icon writes are tagged so the HUD hooks ignore them", () => {
+  const main = source("smt-rpg.mjs");
+  const sync = main.slice(main.indexOf("async function _syncAilmentStatus"), main.indexOf('Hooks.on("createActiveEffect", async (effect, options, userId) => {\n  if (game.user.id !== userId || options?.smtAilmentMirror)'));
+  assert.match(sync, /deleteEmbeddedDocuments\("ActiveEffect", stale\.map\(e => e\.id\), \{ smtAilmentMirror: true \}\)/);
+  assert.match(sync, /createEmbeddedDocuments\("ActiveEffect", toCreate, \{ smtAilmentMirror: true \}\)/);
+  assert.match(main, /Hooks\.on\("createActiveEffect", async \(effect, options, userId\) => \{\n  if \(game\.user\.id !== userId \|\| options\?\.smtAilmentMirror\) return;[\s\S]*?ailmentStatusAdded\(actor, id\)/);
+  assert.match(main, /Hooks\.on\("deleteActiveEffect", async \(effect, options, userId\) => \{\n  if \(game\.user\.id !== userId \|\| options\?\.smtAilmentMirror\) return;[\s\S]*?ailmentStatusRemoved\(actor, id\)/);
+  assert.equal(hud.MIRROR_OPTION, "smtAilmentMirror");
+});
+
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

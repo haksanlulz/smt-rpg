@@ -170,6 +170,7 @@ async function _renderPendingCard(attackData) {
       isCritical: attackData.isCritical,
       element: attackData.element,
       isPhysical: attackData.isPhysical,
+      noDodge: !!attackData.noDodge,
       targets: attackData.targets
     }
   );
