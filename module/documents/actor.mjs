@@ -481,7 +481,7 @@ export default class SMTActor extends Actor {
 
 
   // Roll 1d100 vs tn, post the card, return the outcome.
-  async rollPercentile(tn, label, { hasMight = false, deferEffects = false } = {}) {
+  async rollPercentile(tn, label, { hasMight = false, deferEffects = false, resultFlags } = {}) {
     let roll = new Roll("1d100");
     await roll.evaluate();
     if (!deferEffects) {
@@ -506,6 +506,7 @@ export default class SMTActor extends Actor {
       speaker: ChatMessage.getSpeaker({ actor: this }),
       content,
       rolls: [roll],
+      ...(resultFlags ? { flags: resultFlags(result, evaluated) } : {}),
       sound: CONFIG.sounds.dice
     });
 

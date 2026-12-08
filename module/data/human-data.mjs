@@ -1,7 +1,8 @@
 import SMTBaseActorData from "./base-actor.mjs";
+import { makeClassSkillSchema } from "./fields.mjs";
 import { effectiveEquipment } from "../helpers/gear.mjs";
 
-const { StringField } = foundry.data.fields;
+const { StringField, ArrayField, SchemaField } = foundry.data.fields;
 
 export default class HumanData extends SMTBaseActorData {
 
@@ -11,7 +12,10 @@ export default class HumanData extends SMTBaseActorData {
       subclass: new StringField({
         initial: "potential",
         choices: Object.keys(CONFIG.SMT.humanSubclasses)
-      })
+      }),
+      subclassSkills: new SchemaField(Object.fromEntries(
+        Object.keys(CONFIG.SMT.humanSubclasses).map(subclass => [subclass, new ArrayField(makeClassSkillSchema())])
+      ))
       // isManikin not persisted; derived from subclass below (p.47).
     };
   }

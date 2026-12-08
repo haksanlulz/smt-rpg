@@ -1,6 +1,7 @@
 import { SMT } from "../config.mjs";
 import SMTBaseActorSheet from "./base-actor-sheet.mjs";
 import { hasPendingLevelEvent } from "../helpers/level-events.mjs";
+import { humanClassSchedule } from "../helpers/character-creation.mjs";
 
 export default class SMTActorSheet extends SMTBaseActorSheet {
 
@@ -8,7 +9,9 @@ export default class SMTActorSheet extends SMTBaseActorSheet {
     classes: ["smt-rpg", "actor-sheet"],
     position: { width: 700, height: 680 },
     actions: {
-      switchTab: SMTActorSheet.#onSwitchTab
+      switchTab: SMTActorSheet.#onSwitchTab,
+      addSubclassSkill: SMTActorSheet.#changeSubclassSkillRows,
+      removeSubclassSkill: SMTActorSheet.#changeSubclassSkillRows
     }
   };
 
@@ -45,6 +48,7 @@ export default class SMTActorSheet extends SMTBaseActorSheet {
     if (!this._getTabsConfig("primary").tabs.some(tab => tab.id === this.tabGroups.primary)) {
       this.tabGroups.primary = "combat";
     }
+    const humanSchedule = this.document.type === "human" ? humanClassSchedule(this.document) : null;
     const context = {
       actor: this.document,
       system: this.document.system,
@@ -53,6 +57,8 @@ export default class SMTActorSheet extends SMTBaseActorSheet {
       isFiend: this.document.type === "fiend",
       isDemon: this.document.type === "demon",
       isHuman: this.document.type === "human",
+      showManualSubclassSkills: humanSchedule && !humanSchedule.imported,
+      subclassSkillRows: humanSchedule?.rows ?? [],
       hasGear: this.document.items.some(item => item.type === "gear"),
       showGear: this.document.type === "human" || this.document.items.some(item => item.type === "gear"),
       editable: this.isEditable,
@@ -109,5 +115,20 @@ export default class SMTActorSheet extends SMTBaseActorSheet {
   static #onSwitchTab(event, target) {
     const tab = target.dataset.tab;
     if (tab) this.changeTab(tab, target.dataset.group, { event, navElement: target });
+  }
+
+  static async #changeSubclassSkillRows(event, target) {
+    const actor = this.document;
+    if (actor.type !== "human" || target.dataset.subclass !== actor.system.subclass) return;
+    const schedule = humanClassSchedule(actor);
+    if (!this.isEditable || schedule.imported) return;
+    const rows = schedule.rows.map(row => ({...row}));
+    if (target.dataset.action === "addSubclassSkill") rows.push({name: "", level: 1});
+    else {
+      const index = Number(target.dataset.index);
+      if (!Number.isInteger(index) || index < 0 || index >= rows.length) return;
+      rows.splice(index, 1);
+    }
+    await actor.update({[`system.subclassSkills.${actor.system.subclass}`]: rows});
   }
 }

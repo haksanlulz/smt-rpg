@@ -7,6 +7,18 @@ const TIEBREAK_KEY = "initiativeTieBreak";
 
 export default class SMTCombat extends Combat {
 
+  // Core starts deletion inside the modal Yes callback. Finish the confirmation
+  // first: _preDelete may need the GM to answer a Fate or bonus-item dialog.
+  async endCombat() {
+    const confirmed = await foundry.applications.api.DialogV2.confirm({
+      window: { icon: "fa-solid fa-xmark", title: "COMBAT.EndTitle" },
+      content: `<p>${game.i18n.localize("COMBAT.EndConfirmation")}</p>`,
+      modal: true
+    });
+    if (confirmed) await this.delete();
+    return this;
+  }
+
   // Foundry awaits this only on the deleting client. Reward receipts must be
   // persisted while the Combat exists; a post-delete hook is too late. A failed
   // payout leaves the document and its pending plan available for a safe retry.
@@ -15,7 +27,7 @@ export default class SMTCombat extends Combat {
     if (allowed === false) return false;
     if (game.user.isGM) {
       const { finishCombatRewardsBeforeDelete } = await import("../helpers/rewards.mjs");
-      await finishCombatRewardsBeforeDelete(this, { autoGrant: game.settings.get("smt-rpg", "autoGrantRewards") });
+      if (!await finishCombatRewardsBeforeDelete(this, { autoGrant: game.settings.get("smt-rpg", "autoGrantRewards") })) return false;
     }
     return allowed;
   }

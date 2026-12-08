@@ -51,6 +51,18 @@ Per-feature done stays governed by clauses 1–6 above; 1.0 adds no shortcut pas
 
 ## §2 Channel map
 
+**Fresh-world playtest without a PDF, 2026-11-05 (Foundry 14.365).** The world began with zero actors, items and combats. The GM chose Later at the first-launch prompt and opened all four empty compendiums. Each explained how to fill it. The served system contained neither the PDF nor its extracted data. Characters, equipment, skills and opponents were entered by hand.
+
+| Stage | Live result |
+|---|---|
+| Encounter and combat | The builder could select the hand-built Drainpipe Imp and create two distinct copies for the p.291 weak-group example. A separate fight against one token began with a neutral encounter. Initiative was 9, 7, 6. The fiend paid 10 HP for a dodged Lunge. The human's equipped Knife dealt 13 raw damage minus 1 resistance, defeating the 12 HP foe. Its world actor stayed at 12 HP. |
+| Rewards and combat end | Both PCs received 8 EXP and 15 macca from the foe's 30 macca in shared mode. One Field Medicine retained its 12 HP healing effect. A second payout click awarded nothing. End Combat closed its confirmation before showing the living human's Lucky Find check. The GM accepted 55 against TN 11, and the encounter ended without bonus loot. |
+| Advancement | Both PCs reached level 2, chose a stat, and recovered full HP and MP. The human learned the hand-entered Item Pro from the Potential schedule (pp.46–49). A separate check set the fiend's banked EXP to 64 to exercise Marogareh's level-4 Hell Thrust (p.42); it learned the world skill with its 20 HP cost and power 25 intact. |
+
+The final run used controlled dice and the regular sheet, tracker and chat controls. After reload the actors retained their advancement, all four packs were still empty, and the browser reported zero page errors. This covered one GM-operated encounter and a supplemental learning threshold. Higher-level choices and remote player controls were outside this run.
+
+All 78 suites passed in the no-data checkout. After the test server was closed, all 78 passed again with the optional reference fixtures, including the real extraction and importer parity checks.
+
 **Playability audit and integration, 2026-11-04.** This dated note supersedes implementation-status claims below, without changing §1 or §5. Imported skills now use the owning actor's statistics, retain their recovery/buff/passive/rider semantics, and respect Learn LV. The chapter-four parser includes the previously dropped dash-cost recovery entry: 275 rows (249 combat/passive and 26 talk); canonical spelling aliases produce 281 distinct pack Items after corpus-only skills are added. Browser import also persists eight human subclasses and six optional starter demons. All licensed content remains local. Demon and Magatama pickers and skill learning read persisted packs after reload; CLI data is optional.
 
 The implemented flows now include creation and advancement choices; equipment/ammunition and printed consumables; item transfers, optional throwing/pickup and GM-approved shop transactions; sequential attack parts with settled Fate and reactions; NPC and boss procedures; the optional tactical grid; the full negotiation graph and talk specials; active-party cards and records; fusion, manifestation and evolution; exploration, Reason and himorogi. Node suites exercise these document methods using controlled stand-ins, plus real locally imported payload/schema parity. They are distinct from the live observations below.
@@ -476,11 +488,11 @@ Check: test/passive-effects.test.mjs  (tagged  // spec: printed-passives-have-me
 | Item Pro | adds 1d10 to an item power roll (p.96) | **WIRED 2026-08-15.** Its own registry kind, deliberately not `powerDie` — that carries a physical/magical scope and an item is neither, so reusing it would have handed the die to every spell. Asserted from both sides. |
 | Luck Smiles | nullifies an attack's effects on the holder, once per scenario (p.96) | **WIRED 2026-08-15.** A button injected onto the pending-attack row, only for holders with budget left. "The EFFECTS" is broader than damage, so it short-circuits the whole row — no dodge, damage, ailment, rider or counter. Budget is the ordinary p.96 ledger; p.110's "may be learned multiple times" is exactly `useBudget`'s `copies`. |
 | Mind's Eye | +20% to an awareness check against an ambush (p.96) | **blocked on lane 4** — no ambush or awareness check exists yet |
-| Lucky Find | a Luck check for an item off the acquisition table (p.96) | **blocked on lane 4** — the table is not imported |
+| Lucky Find | an end-of-combat Luck check for a bonus item | Implemented 2026-11-05. Page 69 gives the procedure directly: a living participant with Lucky Find rolls in place of the GM. A successful check awards a Rock; a critical awards a gem or other high-value item. |
 | Good Instincts | +10% to a check, usually Luck, to notice things (p.96) | **no mechanical surface** — the system has no "notice" action to bonus |
 | Once A Snake | learn something useful, once per scenario (p.96) | **no mechanical surface** — pure GM fiat; the use budget is the only automatable part |
 
-The spec's second clause is what keeps the rest honest: an unimplemented passive must resolve to `null`, never to a neighbour. **The four still open are not deferred work items — two are downstream of lane 4 and two have nothing to automate**, and saying so is worth more than a row that reads "todo" forever. Each is asserted `null` by name in `passive-effects.test.mjs`, with Once A Snake carrying an ESCAPE tag: it shares a page and the exact "1/scenario only" wording with Luck Smiles, which makes it the one most likely to be silently absorbed into its neighbour. **Registry as of 2026-08-15: 26 named entries + 40 generated Affinity Changers.**
+The passive suite checks each unresolved name explicitly. Once A Snake and Luck Smiles share a page and a once-per-scenario limit, so a regression test keeps those skills distinct. Lucky Find has its own combat-end roll tests in `bonus-drops.test.mjs`.
 
 ### SPEC a-cure-skill-cures-instead-of-healing
 ```
@@ -883,7 +895,7 @@ When a user builds actors by hand and plays
 Then sheets, rolls, combat and every automated rule work on raw rules alone,
      the first launch points at the importer unprompted, and every empty
      compendium states how to fill it
-Check: manual — last verified: NEVER
+Check: manual — last verified: 2026-11-05 (hand-built encounter to level-up; see §2 for tested rules and limits)
 ```
 
 ### SPEC every-drag-lands
@@ -934,6 +946,11 @@ Check: manual — last verified: 2026-11-04 (sampled interactions and import)
 
 | Date | Escape | Rung that now catches it |
 |---|---|---|
+| 2026-11-05 | The encounter builder offered zero opponents when the GM had created a world NPC but had never imported the book. It now applies the same composition and Estoma rules to eligible world opponents when there is no printed roster. | `exploration-documents.test.mjs` covers PC/boss exclusion, healing skills and selecting the correct source when names repeat. The live weak-group builder produced two distinct copies for a two-PC party (p.291). |
+| 2026-11-05 | A newly created talk skill had no controls for its speaker/subject conditions. An empty condition row could also match every negotiation. | `talk-skill-items.test.mjs` checks row editing and `negotiation-flow.test.mjs` checks empty and one-sided conditions. Both PCs' hand-entered Scout pairs (p.112) survived reload and classified impressed, offended and neutral targets correctly. |
+| 2026-11-05 | Payout replaced a hand-built healing item with an inert item of the same name. It also omitted the combat-end bonus roll (p.69). | `reward-documents.test.mjs` checks a single awarded item retains its world definition. `bonus-drops.test.mjs` covers the GM thresholds, living Lucky Find users and repeat/retry behavior. Live tests awarded a functional Rock, rejected Medicine as a Rock and awarded a GM-selected jewel on a critical Lucky Find. |
+| 2026-11-05 | End Combat held its modal confirmation open during deletion, blocking the GM from answering the Lucky Find/Fate prompt. | `combat-reward-lifecycle.test.mjs` checks cancellation and confirmation before deletion. The full fresh-world playthrough used a normal pointer click to accept Fate and finish the combat. |
+| 2026-11-05 | A human could not enter a subclass skill schedule without the imported tables, and an earned skill could be missing even when its definition was in the Items directory. | `character-creation.test.mjs` checks independent subclass schedules and imported-table precedence. `skill-pack-learning.test.mjs` covers matching world skills, visibility, independent copies and pack precedence. |
 | 2026-11-05 | A remote player could spend their last Fate point during the GM's eligibility ruling and still receive the extra item use. The action now checks and debits the current Fate balance when it accepts the request. | `advancement-items.test.mjs` changes the balance while the ruling is open. In two clients the original behavior consumed both Medicines and healed the target; the corrected request spends nothing. |
 | 2026-11-05 | A failed form change recreated carried items and skills with new IDs or ownership, breaking existing effect links. A fusion could also undo the actor after the server had already spent its ingredient card. | `fusion-play.test.mjs` checks embedded IDs, ownership and retained gear. `party-documents.test.mjs` distinguishes a rejected save from a saved result followed by an error and waits for rollback before the next operation. The live recovery cases above compare server state after reconnecting. |
 | 2026-11-05 | Inheritance choices could outlive the form or party that supplied them. Fusion rebuilt its preview on confirmation, and a queued or interrupted transformation could overwrite newer work. | `fusion-play.test.mjs` changes the actor or roster while choices are pending and checks that the old selection cannot spend a card or undo the newer form. Separate live checks exercised the fusion and evolution dialogs. |

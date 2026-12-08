@@ -38,6 +38,9 @@ const speaker = { name: "Example", type: "demon", system: { level: 8, behavior: 
 const subject = { name: "Subject", system: { level: 3, clan: "brute", behavior: { gender: "Male", age: "Child" } } };
 eq(rules.conditionMatches({ speaker: "Female+Youth/Adult", subject: "Male" }, speaker, subject), true);
 eq(rules.conditionMatches({ speaker: "Level higher than subject's", subject: "" }, speaker, subject), true);
+// An empty row in a hand-built talk skill has no condition yet.
+eq(rules.conditionMatches({ speaker: "  ", subject: "" }, speaker, subject), false);
+eq(rules.conditionMatches({ speaker: "", subject: "Male" }, speaker, subject), true);
 eq(rules.conditionMatches({ speaker: "Child", subject: "Adult/Youth" }, speaker, subject), false);
 for (const gender of ["Woman", "Female"]) for (const otherGender of ["Man", "Male"]) {
   const a={type:"demon",system:{behavior:{gender,age:"Youth"}}};

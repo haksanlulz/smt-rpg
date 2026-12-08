@@ -45,6 +45,19 @@ export async function resolveSkillItems(names) {
     }
   }
 
+  // A table without a rulebook import can author the same mechanics in its
+  // Items directory. Only copy documents this learner is allowed to inspect.
+  if (resolved.size < wanted.size) {
+    const worldSkills = [...(globalThis.game?.items?.values() ?? [])]
+      .filter(item => item.type === "skill" && wanted.has(skillKey(item.name))
+        && item.testUserPermission(game.user, "OBSERVER"))
+      .sort((a, b) => a.id.localeCompare(b.id));
+    for (const document of worldSkills) {
+      const key = skillKey(document.name);
+      if (!resolved.has(key)) resolved.set(key, ownedSkillPayload(document.toObject()));
+    }
+  }
+
   // Missing entries retain the CLI/stat-block fallback; a pack read error is
   // deliberately not caught and must not be mislabeled as an unknown skill.
   const missing = names.filter(name => !resolved.has(skillKey(name)));

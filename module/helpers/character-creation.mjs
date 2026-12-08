@@ -42,6 +42,13 @@ export async function chooseValue(title, choices, { optional = false } = {}) {
   }).catch(() => null);
 }
 
+export function humanClassSchedule(actor) {
+  const subclass = actor.system.subclass;
+  const imported = game.settings.get("smt-rpg", "characterOptions")?.subclasses?.[subclass]?.skills;
+  if (Array.isArray(imported)) return { imported: true, rows: imported };
+  return { imported: false, rows: actor.system.subclassSkills?.[subclass] ?? [] };
+}
+
 export function classSkillChoices(actor, level = actor.system.level) {
   let rows = [];
   if (actor.type === "fiend") {
@@ -49,7 +56,7 @@ export function classSkillChoices(actor, level = actor.system.level) {
       && (item.system.ingested || item.id === actor.system.activeMagatama))
       .flatMap(item => item.system.skillList.map(row => ({ name: row.skillName, level: row.learnLevel })));
   } else if (actor.type === "human") {
-    rows = game.settings.get("smt-rpg", "characterOptions")?.subclasses?.[actor.system.subclass]?.skills ?? [];
+    rows = humanClassSchedule(actor).rows;
   } else if (actor.type === "demon") rows = actor.system.classSkills ?? [];
   const owned = new Set(actor.items.filter(item => item.type === "skill").map(item => skillKey(item.name)));
   const seen = new Set();

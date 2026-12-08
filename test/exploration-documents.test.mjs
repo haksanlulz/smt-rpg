@@ -82,4 +82,48 @@ for (const [variable, fnName] of [["encounter", "runEncounterCheck"], ["button",
   await callback(event, app, selectedGame, stale, async actual => calls.push(actual.id));
   eq(calls, ["current"]);
 }
+// A fresh world can run the p.291 builder with hand-authored opponents.
+// Distinct world documents may have the same name, so creating by name would
+// lose the GM's selected form. Only skills, not a carried recovery item,
+// determine whether a candidate is a healing demon.
+const {showEncounterBuilder} = await import("../module/helpers/exploration-ui.mjs");
+const {loadDemonStats} = await import("../module/helpers/compendium.mjs");
+const pc = {id:"pc", type:"demon", name:"Party member", system:{level:2}, effects:[
+  {getFlag:()=>({kind:"estoma", level:2})}
+]};
+const manual = (id, level, items = []) => ({
+  id, name:"Same name", type:"npc", system:{level, affinities:{}, drops:{exp:8}}, items,
+  async clone(data, {save}) { assert.deepEqual(data,{}); assert.equal(save,true); return {source:this.id, exp:this.system.drops.exp}; }
+});
+const guard = manual("fighter",2,[{type:"consumable", name:"Medicine", system:{element:"recovery"}}]);
+const healer = manual("healer",2,[{type:"skill", name:"Handmade heal", system:{skillType:"recovery", element:"none"}}]);
+healer.system.affinities={fire:"weak"};
+const boss = manual("boss",9); boss.system.isBoss=true;
+const secondPC = {...pc,id:"pc2",type:"human",effects:[]};
+game.actors = [pc,secondPC,manual("weak",1),guard,healer,boss];
+game.actors.get=id=>game.actors.find(actor=>actor.id===id);
+state.memberIds=["pc","pc2"];
+game.packs=new Map();
+globalThis.fetch=async()=>({ok:false,status:404});
+foundry.utils={escapeHTML:String};
+await loadDemonStats({refresh:true});
+let group="weak", indices=[1];
+foundry.applications.api.DialogV2.prompt=async ({content})=>{
+  eq(content.match(/Same name/g)?.length,2);
+  return {group,indices};
+};
+eq(await showEncounterBuilder(),[{source:"healer",exp:8},{source:"healer",exp:8}]);
+group="mixed"; indices=[0,1];
+eq(await showEncounterBuilder(),[{source:"fighter",exp:8},{source:"fighter",exp:8}]);
+game.actors = [pc,secondPC,boss];
+let notice;
+ui.notifications.info=message=>{ notice=message; };
+eq(await showEncounterBuilder(),[]);
+eq(notice,"SMT.Encounter.NoCandidates");
+globalThis.fetch=async()=>({ok:true,json:async()=>({demons:[{name:"Imported",level:4,boss:false,skills:[]}]})});
+await loadDemonStats({refresh:true});
+let offered;
+foundry.applications.api.DialogV2.prompt=async ({content})=>{offered=content;return null;};
+eq(await showEncounterBuilder(),null);
+assert.match(offered,/Imported \(4\)/); passed++;
 console.log(passed + " passed, 0 failed");

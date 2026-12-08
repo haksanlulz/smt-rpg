@@ -14,7 +14,8 @@ export default class SMTItemSheet extends HandlebarsApplicationMixin(ItemSheetV2
       editImage: SMTItemSheet.#onEditImage,
       equipOwnedItem: SMTItemSheet.#onEquipOwnedItem,
       addSkillRow: SMTItemSheet.#onAddSkillRow,
-      removeSkillRow: SMTItemSheet.#onRemoveSkillRow
+      removeSkillRow: SMTItemSheet.#onRemoveSkillRow,
+      editTalkConditions: SMTItemSheet.#onEditTalkConditions
     },
     form: {
       submitOnChange: true
@@ -87,6 +88,13 @@ export default class SMTItemSheet extends HandlebarsApplicationMixin(ItemSheetV2
 
     context.isTalkSkill = this.document.type === "skill"
       && [SMT.talk.approachType, SMT.talk.supportType].includes(this.document.system.skillType);
+    if (context.isTalkSkill) {
+      const { impress, offend } = this.document.system.talk;
+      context.talkConditionGroups = [
+        { key: "impress", label: "SMT.Talk.ImpressType", rows: impress },
+        { key: "offend", label: "SMT.Talk.OffendType", rows: offend }
+      ];
+    }
 
     // Consumable-specific display flags
     if (this.document.type === "consumable") {
@@ -136,6 +144,18 @@ export default class SMTItemSheet extends HandlebarsApplicationMixin(ItemSheetV2
       .map(r => ({ ...r }))
       .filter((_, i) => i !== index);
     await this.document.update({ "system.skillList": rows });
+  }
+
+  static async #onEditTalkConditions(_event, target) {
+    const { group, index } = target.dataset;
+    if (!this.isEditable || !["impress", "offend"].includes(group)) return;
+    const rows = [...this.document.system.talk[group]];
+    if (index === undefined) rows.push({ speaker: "", subject: "" });
+    else {
+      if (!/^\d+$/.test(index) || Number(index) >= rows.length) return;
+      rows.splice(Number(index), 1);
+    }
+    await this.document.update({ [`system.talk.${group}`]: rows });
   }
 
   // v13+ FilePicker (replaces deprecated `new FilePicker`).
