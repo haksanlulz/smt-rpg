@@ -539,13 +539,51 @@ await check("p.67 an ailment icon turned off from the HUD clears that ailment on
   assert.equal(await hud.ailmentStatusRemoved(a, "curse"), true); assert.equal(a.system.curseAilment, false);
 });
 await check("the system's own icon writes are tagged so the HUD hooks ignore them", () => {
-  const main = source("smt-rpg.mjs");
+  const main = source("smt-rpg.mjs").replace(/\r\n/g, "\n");
   const sync = main.slice(main.indexOf("async function _syncAilmentStatus"), main.indexOf('Hooks.on("createActiveEffect", async (effect, options, userId) => {\n  if (game.user.id !== userId || options?.smtAilmentMirror)'));
   assert.match(sync, /deleteEmbeddedDocuments\("ActiveEffect", stale\.map\(e => e\.id\), \{ smtAilmentMirror: true \}\)/);
   assert.match(sync, /createEmbeddedDocuments\("ActiveEffect", toCreate, \{ smtAilmentMirror: true \}\)/);
   assert.match(main, /Hooks\.on\("createActiveEffect", async \(effect, options, userId\) => \{\n  if \(game\.user\.id !== userId \|\| options\?\.smtAilmentMirror\) return;[\s\S]*?ailmentStatusAdded\(actor, id\)/);
   assert.match(main, /Hooks\.on\("deleteActiveEffect", async \(effect, options, userId\) => \{\n  if \(game\.user\.id !== userId \|\| options\?\.smtAilmentMirror\) return;[\s\S]*?ailmentStatusRemoved\(actor, id\)/);
   assert.equal(hud.MIRROR_OPTION, "smtAilmentMirror");
+});
+
+// ---------------------------------------- a repelled or drained hit queues on the attacker
+const slowWrites = a => { a.update = async changes => { await new Promise(r => setTimeout(r, 5)); for (const [p, v] of Object.entries(changes)) setProperty(a, p, v); }; };
+await check("p.65 a repelled hit and a direct hit on the attacker both land", async () => {
+  const caster = actor("caster23"), mirror = actor("mirror23");
+  mirror.system.affinities.phys = "repel";
+  slowWrites(caster); slowWrites(mirror);
+  await Promise.all([
+    mirror.applyDamage({ rawPower: 20, element: "phys", isPhysical: true, isCritical: false, attacker: caster }),
+    caster.applyDamage({ rawPower: 30, element: "phys", isPhysical: true, isCritical: false })
+  ]);
+  assert.equal(caster.system.hp.value, 50);
+  assert.equal(mirror.system.hp.value, 100);
+});
+await check("p.103 a drain heal and a direct hit on the caster both land", async () => {
+  const caster = actor("leech23"), victim = actor("victim23");
+  caster.system.hp.value = 60;
+  slowWrites(caster); slowWrites(victim);
+  await Promise.all([
+    victim.applyDamage({ rawPower: 20, element: "phys", isPhysical: true, isCritical: false, attacker: caster, drains: { hp: true, mp: false } }),
+    caster.applyDamage({ rawPower: 30, element: "phys", isPhysical: true, isCritical: false })
+  ]);
+  assert.equal(caster.system.hp.value, 50);
+  assert.equal(victim.system.hp.value, 80);
+});
+await check("two actors repelling each other's hits at once both resolve", async () => {
+  const a = actor("mirrorA"), b = actor("mirrorB");
+  a.system.affinities.phys = "repel"; b.system.affinities.phys = "repel";
+  slowWrites(a); slowWrites(b);
+  const both = Promise.all([
+    a.applyDamage({ rawPower: 10, element: "phys", isPhysical: true, isCritical: false, attacker: b }),
+    b.applyDamage({ rawPower: 10, element: "phys", isPhysical: true, isCritical: false, attacker: a })
+  ]);
+  const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error("deadlock")), 2000));
+  await Promise.race([both, timeout]);
+  assert.equal(a.system.hp.value, 90);
+  assert.equal(b.system.hp.value, 90);
 });
 
 console.log(`${passed} passed, ${failed} failed`);

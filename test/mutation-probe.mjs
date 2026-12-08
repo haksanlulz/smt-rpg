@@ -127,7 +127,7 @@ const MUTATIONS = [
     // exists, which JS accepts and silently lets win.
     rung: "C14b duplicate class member", expect: "C14b",
     apply: (d) => edit(d, "module/documents/actor.mjs", s =>
-      s.replace(/^\}\s*$/m, "  async levelUp() { return null; }\n}\n"))
+      s.replace(/\}\s*$/, "  async levelUp() { return null; }\n}\n"))
   },
   {
     // The 2026-07-28 play report in one line: a class applied by the system with no

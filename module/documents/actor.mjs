@@ -15,6 +15,15 @@ const MAX_HP_DELTA = 1_000_000;
 const actionLocks = new WeakSet();
 const damageQueues = new Map();
 
+// Runs `fn` once every earlier HP write queued on `actor` has settled.
+function queueDamage(actor, fn) {
+  const key = actor.uuid ?? actor.id;
+  const job = (damageQueues.get(key) ?? Promise.resolve()).then(fn);
+  const tail = job.catch(() => {});
+  damageQueues.set(key, tail);
+  return job.finally(() => { if (damageQueues.get(key) === tail) damageQueues.delete(key); });
+}
+
 export default class SMTActor extends Actor {
 
   // Non-finite -> 0; else floor at 0, cap at MAX_HP_DELTA.
@@ -584,16 +593,19 @@ export default class SMTActor extends Actor {
   // Damage against one actor resolves one hit at a time: each hit reads the HP the
   // last one left, so two rows resolved together cannot both start from the same HP
   // and have the second write erase the first.
+  // A repelled or drained hit also writes the attacker's HP. That write joins the
+  // attacker's own queue, after this target's turn is released, so it cannot race a
+  // hit landing on the attacker, and two actors repelling each other cannot deadlock.
   async applyDamage(args) {
-    const key = this.uuid ?? this.id;
-    const job = (damageQueues.get(key) ?? Promise.resolve()).then(() => this._applyDamageNow(args));
-    const tail = job.catch(() => {});
-    damageQueues.set(key, tail);
-    try { return await job; }
-    finally { if (damageQueues.get(key) === tail) damageQueues.delete(key); }
+    const after = [];
+    const result = await queueDamage(this, () => this._applyDamageNow(args, after));
+    for (const step of after) await step();
+    return result;
   }
 
-  async _applyDamageNow({ rawPower, element, isPhysical, isCritical, attacker, skillName, dodgeFumble = false, damageMultiplier = 1, fractional = null, fpImmune = false, drains = null, resistanceOverride = null }) {
+  async _applyDamageNow({ rawPower, element, isPhysical, isCritical, attacker, skillName, dodgeFumble = false, damageMultiplier = 1, fractional = null, fpImmune = false, drains = null, resistanceOverride = null }, after = null) {
+    const later = async fn => { if (after) after.push(fn); else await fn(); };
+    const onAttacker = fn => later(() => queueDamage(attacker, fn));
     rawPower = SMTActor.#clampHpDelta(rawPower);
 
     const printedAffinity = this.system.affinities[element] ?? "normal";
@@ -686,7 +698,7 @@ export default class SMTActor extends Actor {
       chatData.healedAmount = newHp - this.system.hp.value;
       await this.update({ "system.hp.value": newHp });
     } else if (result.isRepel) {
-      if (attacker) {
+      if (attacker) await onAttacker(async () => {
         const { mitigateIncomingDamage } = await import("../helpers/damage-mitigation.mjs");
         const mitigation = await mitigateIncomingDamage(attacker, SMTActor.#clampHpDelta(result.reflectedDamage), { fpImmune });
         const reflectAmount = mitigation.damage;
@@ -706,7 +718,7 @@ export default class SMTActor extends Actor {
         if (attackerHp <= 0) update["system.deathAilment"] = true;
         if (reflectAmount > 0 && CONFIG.SMT.wakeOnDamageAilments.includes(attacker.system.ailment)) update["system.ailment"] = "none";
         await attacker.update(update);
-      }
+      });
     } else if (!result.isNull && result.finalDamage > 0 && !(drains?.mp && !drains?.hp)) {
       // HP at the moment the hit lands. Stashed on the flag below so the FP halve
       // resolves from it rather than from the post-hit HP — an overkilled hit floors
@@ -756,22 +768,22 @@ export default class SMTActor extends Actor {
         hpDealt, mpBefore: this.system.mp.value, finalDamage: result.finalDamage,
         drainsHP: !!drains.hp, drainsMP: !!drains.mp
       });
-      const attackerUpdate = {};
-      if (hpDrained > 0) {
-        const newHp = Math.min(attacker.system.hp.value + hpDrained, attacker.system.hp.max);
-        chatData.drainedHP = newHp - attacker.system.hp.value;
-        attackerUpdate["system.hp.value"] = newHp;
-      }
-      if (mpDrained > 0) {
-        await this.update({ "system.mp.value": this.system.mp.value - mpDrained });
-        const newMp = Math.min(attacker.system.mp.value + mpDrained, attacker.system.mp.max);
-        chatData.drainedMP = newMp - attacker.system.mp.value;
-        attackerUpdate["system.mp.value"] = newMp;
-      }
-      if (Object.keys(attackerUpdate).length) {
+      if (mpDrained > 0) await this.update({ "system.mp.value": this.system.mp.value - mpDrained });
+      if (hpDrained > 0 || mpDrained > 0) await onAttacker(async () => {
+        const attackerUpdate = {};
+        if (hpDrained > 0) {
+          const newHp = Math.min(attacker.system.hp.value + hpDrained, attacker.system.hp.max);
+          chatData.drainedHP = newHp - attacker.system.hp.value;
+          attackerUpdate["system.hp.value"] = newHp;
+        }
+        if (mpDrained > 0) {
+          const newMp = Math.min(attacker.system.mp.value + mpDrained, attacker.system.mp.max);
+          chatData.drainedMP = newMp - attacker.system.mp.value;
+          attackerUpdate["system.mp.value"] = newMp;
+        }
         chatData.attackerName = attacker.name;
         await attacker.update(attackerUpdate);
-      }
+      });
     }
 
     // Resulting HP for the card; read after the mutation above.
@@ -780,35 +792,37 @@ export default class SMTActor extends Actor {
     chatData.targetDefeated = this.system.hp.value <= 0;
     if (fpImmune) chatData.fpImmune = true;
 
-    const content = await foundry.applications.handlebars.renderTemplate(
-      "systems/smt-rpg/templates/chat/damage-result.hbs",
-      chatData
-    );
-    const dmgMsg = await ChatMessage.create({
-      speaker: ChatMessage.getSpeaker({ actor: attacker }),
-      content
-    });
-
-    // Stash for the FP "Halve Damage" button. `fpImmune` rides the flag so both the
-    // button gate and the resolver refuse it — "Fate points cannot reduce this
-    // amount" (p.102-103) is a property of the card.
-    if (result.finalDamage > 0 && !result.isNull && !result.isDrain && !result.isRepel) {
-      const { getTokenUuid } = await import("../helpers/combat.mjs");
-      await dmgMsg.setFlag("smt-rpg", "damageData", {
-        targetTokenUuid: getTokenUuid(this) ?? this.id,
-        originalDamage: result.finalDamage,
-        currentDamage: result.finalDamage,
-        hpBefore,
-        fpImmune: !!fpImmune,
-        resolved: true
-      });
-    }
-
     // The HP actually LOST, which is not finalDamage when the hit overkills. Already
     // computed inline by the p.103 drain path above; surfaced on the result so callers
     // that pay out a fraction of the real loss — Drain Attack (p.110) — do not have to
     // re-derive it from a `hpBefore` they cannot see.
     result.hpDealt = hpBefore !== null ? Math.max(0, hpBefore - this.system.hp.value) : 0;
+
+    await later(async () => {
+      const content = await foundry.applications.handlebars.renderTemplate(
+        "systems/smt-rpg/templates/chat/damage-result.hbs",
+        chatData
+      );
+      const dmgMsg = await ChatMessage.create({
+        speaker: ChatMessage.getSpeaker({ actor: attacker }),
+        content
+      });
+
+      // Stash for the FP "Halve Damage" button. `fpImmune` rides the flag so both the
+      // button gate and the resolver refuse it — "Fate points cannot reduce this
+      // amount" (p.102-103) is a property of the card.
+      if (result.finalDamage > 0 && !result.isNull && !result.isDrain && !result.isRepel) {
+        const { getTokenUuid } = await import("../helpers/combat.mjs");
+        await dmgMsg.setFlag("smt-rpg", "damageData", {
+          targetTokenUuid: getTokenUuid(this) ?? this.id,
+          originalDamage: result.finalDamage,
+          currentDamage: result.finalDamage,
+          hpBefore,
+          fpImmune: !!fpImmune,
+          resolved: true
+        });
+      }
+    });
 
     return result;
   }
