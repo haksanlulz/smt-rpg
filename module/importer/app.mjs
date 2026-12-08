@@ -115,8 +115,10 @@ export default class SMTImporterApp extends HandlebarsApplicationMixin(Applicati
   }
 
   #progress(done, total) {
+    const percent = Math.round((done / total) * 100);
     const bar = this.element.querySelector(".smt-importer-bar");
-    if (bar) bar.style.width = `${Math.round((done / total) * 100)}%`;
+    if (bar) bar.style.width = `${percent}%`;
+    this.element.querySelector(".smt-importer-progress")?.setAttribute("aria-valuenow", String(percent));
   }
 
   async #run() {

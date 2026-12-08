@@ -7,9 +7,9 @@ const { ItemSheetV2 } = foundry.applications.sheets;
 export default class SMTItemSheet extends HandlebarsApplicationMixin(ItemSheetV2) {
 
   static DEFAULT_OPTIONS = {
-    classes: ["smt-rpg", "item-sheet"],
+    classes: ["smt-rpg", "item-sheet", "themed", "theme-dark"],
     tag: "form",
-    position: { width: 520, height: 480 },
+    position: { width: 560, height: 560 },
     actions: {
       editImage: SMTItemSheet.#onEditImage,
       equipOwnedItem: SMTItemSheet.#onEquipOwnedItem,
@@ -27,7 +27,8 @@ export default class SMTItemSheet extends HandlebarsApplicationMixin(ItemSheetV2
 
   static PARTS = {
     sheet: {
-      template: "systems/smt-rpg/templates/item/skill-sheet.hbs"
+      template: "systems/smt-rpg/templates/item/skill-sheet.hbs",
+      scrollable: [".sheet-body"]
     }
   };
 
@@ -65,6 +66,8 @@ export default class SMTItemSheet extends HandlebarsApplicationMixin(ItemSheetV2
 
   async _prepareContext(options) {
     const context = {
+      // Prefix for label/field ids, unique per open sheet.
+      rootId: this.id,
       item: this.document,
       system: this.document.system,
       source: this.document.toObject().system,

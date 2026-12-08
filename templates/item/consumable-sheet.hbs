@@ -1,42 +1,45 @@
 <section class="smt-item-sheet consumable">
   <header class="sheet-header">
-    <img class="profile-img" src="{{item.img}}" data-action="editImage" title="{{item.name}}" />
+    <button type="button" class="profile-img-btn" data-action="editImage" aria-label="{{localize 'SMT.UI.EditPortrait'}}" data-tooltip="{{localize 'SMT.UI.EditPortrait'}}">
+      <img class="profile-img" src="{{item.img}}" alt="" />
+    </button>
     <div class="header-fields">
-      <h1><input name="name" type="text" value="{{item.name}}" placeholder="{{localize 'SMT.ItemName'}}" /></h1>
+      <h1 class="item-title"><input type="text" name="name" value="{{item.name}}" placeholder="{{localize 'SMT.ItemName'}}" aria-label="{{localize 'SMT.ItemName'}}" /></h1>
     </div>
   </header>
 
   <section class="sheet-body">
-    <div class="form-group">
-      <label>{{localize "SMT.ConsumableType.Label"}}</label>
-      <select name="system.consumableType">
-        {{#each consumableTypeChoices as |label key|}}
-          <option value="{{key}}" {{#if (eq key ../system.consumableType)}}selected{{/if}}>{{localize label}}</option>
-        {{/each}}
-      </select>
+    <div class="form-row">
+      <div class="form-group">
+        <label for="{{rootId}}-type">{{localize "SMT.ConsumableType.Label"}}</label>
+        <select id="{{rootId}}-type" name="system.consumableType">
+          {{#each consumableTypeChoices as |label key|}}
+            <option value="{{key}}" {{#if (eq key ../system.consumableType)}}selected{{/if}}>{{localize label}}</option>
+          {{/each}}
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="{{rootId}}-quantity">{{localize "SMT.Quantity"}}</label>
+        <input type="number" id="{{rootId}}-quantity" name="system.quantity" value="{{system.quantity}}" min="0" />
+      </div>
+      <div class="form-group">
+        <label class="smt-check-label"><input type="checkbox" name="system.reusable" {{checked system.reusable}} /> {{localize "SMT.ItemReusable"}}</label>
+      </div>
     </div>
 
     <div class="form-row">
       <div class="form-group">
-        <label>{{localize "SMT.Quantity"}}</label>
-        <input type="number" name="system.quantity" value="{{system.quantity}}" min="0" />
+        <label for="{{rootId}}-price">{{localize "SMT.Shop.PurchasePrice"}}</label>
+        <input type="number" id="{{rootId}}-price" name="system.price" value="{{system.price}}" min="0" />
       </div>
-      <div class="form-group">
-        <label>{{localize "SMT.Shop.PurchasePrice"}}</label>
-        <input type="number" name="system.price" value="{{system.price}}" min="0" />
-      </div>
-      <div class="form-group"><label>{{localize "SMT.Shop.SalePrice"}}</label><input type="number" name="system.sellPrice" value="{{system.sellPrice}}" min="0" /></div>
-      <div class="form-group">
-        <label>{{localize "SMT.ItemReusable"}}</label>
-        <input type="checkbox" name="system.reusable" {{checked system.reusable}} />
-      </div>
+      <div class="form-group"><label for="{{rootId}}-sell">{{localize "SMT.Shop.SalePrice"}}</label><input type="number" id="{{rootId}}-sell" name="system.sellPrice" value="{{system.sellPrice}}" min="0" /></div>
+      <div class="form-group"><label for="{{rootId}}-price-qty">{{localize "SMT.Shop.PriceQuantity"}}</label><input type="number" id="{{rootId}}-price-qty" name="system.priceQuantity" value="{{system.priceQuantity}}" min="1" step="1" /></div>
     </div>
-    <div class="form-group"><label>{{localize "SMT.Shop.PriceQuantity"}}</label><input type="number" name="system.priceQuantity" value="{{system.priceQuantity}}" min="1" step="1" /></div>
     <p class="hint">{{localize "SMT.Shop.BlankPrice"}}</p>
 
     <div class="form-group full-width">
-      <label>{{localize "SMT.Effect"}}</label>
-      <textarea name="system.effect" rows="2">{{system.effect}}</textarea>
+      <label for="{{rootId}}-effect">{{localize "SMT.Effect"}}</label>
+      <textarea id="{{rootId}}-effect" name="system.effect" rows="2">{{system.effect}}</textarea>
     </div>
 
     {{!-- Healing (medicine/gem/bead) --}}
@@ -45,44 +48,32 @@
       <legend>{{localize "SMT.ItemHealing"}}</legend>
       <div class="form-row">
         <div class="form-group">
-          <label>{{localize "SMT.ItemHealHP"}}</label>
-          <input type="number" name="system.healHP" value="{{system.healHP}}" min="0" />
+          <label for="{{rootId}}-heal-hp">{{localize "SMT.ItemHealHP"}}</label>
+          <input type="number" id="{{rootId}}-heal-hp" name="system.healHP" value="{{system.healHP}}" min="0" />
         </div>
         <div class="form-group">
-          <label>{{localize "SMT.ItemHealMP"}}</label>
-          <input type="number" name="system.healMP" value="{{system.healMP}}" min="0" />
+          <label for="{{rootId}}-heal-mp">{{localize "SMT.ItemHealMP"}}</label>
+          <input type="number" id="{{rootId}}-heal-mp" name="system.healMP" value="{{system.healMP}}" min="0" />
         </div>
       </div>
-      <div class="form-row">
-        <div class="form-group"><label>{{localize "SMT.ItemHealFullHP"}}</label><input type="checkbox" name="system.healFullHP" {{checked system.healFullHP}} /></div>
-        <div class="form-group"><label>{{localize "SMT.ItemHealFullMP"}}</label><input type="checkbox" name="system.healFullMP" {{checked system.healFullMP}} /></div>
-        <div class="form-group">
-          <label>{{localize "SMT.ItemHealFull"}}</label>
-          <input type="checkbox" name="system.healFull" {{checked system.healFull}} />
-        </div>
-        <div class="form-group">
-          <label>{{localize "SMT.ItemHealAllAllies"}}</label>
-          <input type="checkbox" name="system.healAllAllies" {{checked system.healAllAllies}} />
-        </div>
+      <div class="form-row check-row">
+        <label class="smt-check-label"><input type="checkbox" name="system.healFullHP" {{checked system.healFullHP}} /> {{localize "SMT.ItemHealFullHP"}}</label>
+        <label class="smt-check-label"><input type="checkbox" name="system.healFullMP" {{checked system.healFullMP}} /> {{localize "SMT.ItemHealFullMP"}}</label>
+        <label class="smt-check-label"><input type="checkbox" name="system.healFull" {{checked system.healFull}} /> {{localize "SMT.ItemHealFull"}}</label>
+        <label class="smt-check-label"><input type="checkbox" name="system.healAllAllies" {{checked system.healAllAllies}} /> {{localize "SMT.ItemHealAllAllies"}}</label>
       </div>
     </fieldset>
 
     {{!-- Ailment Cure / Revival (medicine/gem/bead) --}}
     <fieldset>
       <legend>{{localize "SMT.ItemCureRevive"}}</legend>
-      <div class="form-row">
-        <div class="form-group">
-          <label>{{localize "SMT.ItemCuresAilment"}}</label>
-          <input name="system.curesAilment" value="{{system.curesAilment}}" title="{{localize 'SMT.ItemCuresList'}}" />
-        </div>
-        <div class="form-group">
-          <label>{{localize "SMT.ItemRevive"}}</label>
-          <input type="checkbox" name="system.revive" {{checked system.revive}} />
-        </div>
-        <div class="form-group">
-          <label>{{localize "SMT.ItemReviveFull"}}</label>
-          <input type="checkbox" name="system.reviveFull" {{checked system.reviveFull}} />
-        </div>
+      <div class="form-group">
+        <label for="{{rootId}}-cures">{{localize "SMT.ItemCuresAilment"}}</label>
+        <input type="text" id="{{rootId}}-cures" name="system.curesAilment" value="{{system.curesAilment}}" data-tooltip="{{localize 'SMT.ItemCuresList'}}" />
+      </div>
+      <div class="form-row check-row">
+        <label class="smt-check-label"><input type="checkbox" name="system.revive" {{checked system.revive}} /> {{localize "SMT.ItemRevive"}}</label>
+        <label class="smt-check-label"><input type="checkbox" name="system.reviveFull" {{checked system.reviveFull}} /> {{localize "SMT.ItemReviveFull"}}</label>
       </div>
     </fieldset>
     {{/if}}
@@ -93,26 +84,25 @@
       <legend>{{localize "SMT.ItemAttack"}}</legend>
       <div class="form-row">
         <div class="form-group">
-          <label>{{localize "SMT.Power"}}</label>
-          <input type="number" name="system.attackPower" value="{{system.attackPower}}" min="0" />
+          <label for="{{rootId}}-attack-power">{{localize "SMT.Power"}}</label>
+          <input type="number" id="{{rootId}}-attack-power" name="system.attackPower" value="{{system.attackPower}}" min="0" />
         </div>
         <div class="form-group">
-          <label>{{localize "SMT.Element.Label"}}</label>
-          <select name="system.attackElement">
+          <label for="{{rootId}}-attack-element">{{localize "SMT.Element.Label"}}</label>
+          <select id="{{rootId}}-attack-element" name="system.attackElement">
             {{#each @root.elementChoices as |label key|}}
               <option value="{{key}}" {{#if (eq key ../system.attackElement)}}selected{{/if}}>{{localize label}}</option>
             {{/each}}
           </select>
         </div>
         <div class="form-group">
-          <label>{{localize "SMT.ItemAttackAll"}}</label>
-          <input type="checkbox" name="system.attackAll" {{checked system.attackAll}} />
+          <label class="smt-check-label"><input type="checkbox" name="system.attackAll" {{checked system.attackAll}} /> {{localize "SMT.ItemAttackAll"}}</label>
         </div>
       </div>
       <div class="form-row">
         <div class="form-group">
-          <label>{{localize "SMT.AilmentType"}}</label>
-          <select name="system.attackAilment.type">
+          <label for="{{rootId}}-attack-ailment">{{localize "SMT.AilmentType"}}</label>
+          <select id="{{rootId}}-attack-ailment" name="system.attackAilment.type">
             <option value="none" {{#if (eq system.attackAilment.type "none")}}selected{{/if}}>{{localize "SMT.None"}}</option>
             {{#each @root.ailmentChoices as |label key|}}
               <option value="{{key}}" {{#if (eq key ../system.attackAilment.type)}}selected{{/if}}>{{localize label}}</option>
@@ -120,24 +110,24 @@
           </select>
         </div>
         <div class="form-group">
-          <label>{{localize "SMT.AilmentRate"}}</label>
-          <input type="number" name="system.attackAilment.rate" value="{{system.attackAilment.rate}}" min="0" max="100" />
+          <label for="{{rootId}}-attack-rate">{{localize "SMT.AilmentRate"}}</label>
+          <input type="number" id="{{rootId}}-attack-rate" name="system.attackAilment.rate" value="{{system.attackAilment.rate}}" min="0" max="100" />
         </div>
       </div>
     </fieldset>
     {{/if}}
 
-    <div class="form-group">
-      <label>{{localize "SMT.ItemEffect.Label"}}</label>
-      <select name="system.specialEffect">{{#each itemSpecialEffectChoices as |label key|}}<option value="{{key}}" {{#if (eq key ../system.specialEffect)}}selected{{/if}}>{{localize label}}</option>{{/each}}</select>
-    </div>
     <div class="form-row">
-      <div class="form-group"><label>{{localize "SMT.ItemStatIncrease"}}</label><select name="system.statIncrease"><option value="none">{{localize "SMT.None"}}</option>{{#each statChoices as |label key|}}<option value="{{key}}" {{#if (eq key ../system.statIncrease)}}selected{{/if}}>{{localize label}}</option>{{/each}}</select></div>
-      <div class="form-group"><label>{{localize "SMT.ItemStatIncreaseAmount"}}</label><input type="number" name="system.statIncreaseAmount" value="{{system.statIncreaseAmount}}" min="0" /></div>
+      <div class="form-group">
+        <label for="{{rootId}}-special">{{localize "SMT.ItemEffect.Label"}}</label>
+        <select id="{{rootId}}-special" name="system.specialEffect">{{#each itemSpecialEffectChoices as |label key|}}<option value="{{key}}" {{#if (eq key ../system.specialEffect)}}selected{{/if}}>{{localize label}}</option>{{/each}}</select>
+      </div>
+      <div class="form-group"><label for="{{rootId}}-stat-inc">{{localize "SMT.ItemStatIncrease"}}</label><select id="{{rootId}}-stat-inc" name="system.statIncrease"><option value="none">{{localize "SMT.None"}}</option>{{#each statChoices as |label key|}}<option value="{{key}}" {{#if (eq key ../system.statIncrease)}}selected{{/if}}>{{localize label}}</option>{{/each}}</select></div>
+      <div class="form-group"><label for="{{rootId}}-stat-inc-amount">{{localize "SMT.ItemStatIncreaseAmount"}}</label><input type="number" id="{{rootId}}-stat-inc-amount" name="system.statIncreaseAmount" value="{{system.statIncreaseAmount}}" min="0" /></div>
     </div>
     <div class="form-group full-width">
-      <label>{{localize "SMT.Description"}}</label>
-      <textarea name="system.description" rows="3">{{system.description}}</textarea>
+      <label for="{{rootId}}-description">{{localize "SMT.Description"}}</label>
+      <textarea id="{{rootId}}-description" name="system.description" rows="3">{{system.description}}</textarea>
     </div>
   </section>
 </section>

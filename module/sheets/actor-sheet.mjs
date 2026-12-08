@@ -6,8 +6,8 @@ import { humanClassSchedule } from "../helpers/character-creation.mjs";
 export default class SMTActorSheet extends SMTBaseActorSheet {
 
   static DEFAULT_OPTIONS = {
-    classes: ["smt-rpg", "actor-sheet"],
-    position: { width: 700, height: 680 },
+    classes: ["smt-rpg", "actor-sheet", "themed", "theme-dark"],
+    position: { width: 720, height: 720 },
     actions: {
       switchTab: SMTActorSheet.#onSwitchTab,
       addSubclassSkill: SMTActorSheet.#changeSubclassSkillRows,
@@ -17,7 +17,8 @@ export default class SMTActorSheet extends SMTBaseActorSheet {
 
   static PARTS = {
     sheet: {
-      template: "systems/smt-rpg/templates/actor/actor-sheet.hbs"
+      template: "systems/smt-rpg/templates/actor/actor-sheet.hbs",
+      scrollable: [".sheet-body"]
     }
   };
 
@@ -50,6 +51,8 @@ export default class SMTActorSheet extends SMTBaseActorSheet {
     }
     const humanSchedule = this.document.type === "human" ? humanClassSchedule(this.document) : null;
     const context = {
+      // Prefix for label/field ids, unique per open sheet.
+      rootId: this.id,
       actor: this.document,
       system: this.document.system,
       source: this.document.toObject().system,

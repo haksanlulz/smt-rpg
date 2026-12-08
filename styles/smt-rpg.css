@@ -2,6 +2,11 @@
    SMT: Tokyo Conception - Foundry VTT System
    ============================================ */
 
+/* Everything below sits in core's `system` cascade layer: above core's own layers,
+   below modules and core's exceptions, so a module can still restyle a sheet. */
+@layer system {
+
+
 :root {
   --smt-primary: #1a1a2e;
   --smt-secondary: #16213e;
@@ -18,13 +23,39 @@
   --smt-fumble: #9c27b0;
   --smt-weak: #f44336;
   --smt-strong: #2196f3;
-  --smt-null: #607d8b;
+  --smt-null: #78909c;
   --smt-drain: #4caf50;
   --smt-repel: #ff9800;
-  --smt-hp: #e94560;
+  --smt-hp: #ff6b81;
   --smt-mp: #4a90d9;
   --smt-fate: #f5c542;
   --smt-defend: #4a90d9;
+
+  /* Text-on-surface colours. The fill colours above stay for borders, bars and badge
+     backgrounds; text uses these lighter cuts, which read at 4.5:1 or better on every
+     sheet surface (bg, bg-light, secondary, primary). */
+  --smt-accent-text: #ff6b81;
+  --smt-fumble-text: #ce93d8;
+  --smt-failure-text: #ff6659;
+  /* Dark ink for text on the bright badge fills (success, failure, strong, gold...). */
+  --smt-ink: #0f0f23;
+
+  /* Form controls: one fill for inputs and selects, and a boundary that reaches 3:1
+     against every surface so an empty field is still visibly a field. */
+  --smt-control-bg: #14142e;
+  --smt-control-border: #6b6b8a;
+
+  /* Type scale. rem, so it follows the user's font-size setting and never compounds
+     through nested containers. 0.75rem (12px at default) is the floor. */
+  --smt-font-xs: 0.75rem;
+  --smt-font-sm: 0.8125rem;
+  --smt-font-md: 0.875rem;
+  --smt-font-lg: 1rem;
+  --smt-font-xl: 1.25rem;
+  --smt-font-name: 1.5rem;
+
+  /* Minimum hit target for icon and text controls. */
+  --smt-target: 24px;
 }
 
 /* ---- Sheet Container ---- */
@@ -68,48 +99,61 @@
 .smt-actor-sheet .sheet-header,
 .smt-item-sheet .sheet-header {
   display: flex;
+  align-items: flex-start;
   gap: 12px;
   padding: 8px;
   background: var(--smt-secondary);
   border-bottom: 2px solid var(--smt-accent);
 }
 
+/* The portrait is a button so the keyboard reaches it; the image inside is decorative. */
+.profile-img-btn {
+  flex: 0 0 auto;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.profile-img-btn:focus-visible {
+  outline: 2px solid var(--smt-accent-text);
+  outline-offset: 2px;
+}
+
 .smt-actor-sheet .profile-img,
 .smt-item-sheet .profile-img {
+  display: block;
   width: 80px;
   height: 80px;
   border: 2px solid var(--smt-accent);
   border-radius: 4px;
   object-fit: cover;
-  cursor: pointer;
 }
 
 .smt-actor-sheet .header-fields,
 .smt-item-sheet .header-fields {
   flex: 1;
-}
-
-.smt-item-sheet h1 input {
-  font-weight: bold;
-  color: var(--smt-text);
-  background: transparent;
-  border: none;
-  border-bottom: 1px solid var(--smt-border);
-  width: 100%;
+  min-width: 0;
 }
 
 .smt-actor-sheet .actor-class {
-  color: var(--smt-accent);
+  color: var(--smt-accent-text);
   font-weight: bold;
   text-transform: uppercase;
   letter-spacing: 1px;
 }
 
+/* Wraps: a demon header holds class, Create character, clan and favoured stat; the
+   resource row holds level, EXP, next, Level Up and macca. */
 .smt-actor-sheet .header-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  margin-top: 4px;
+  gap: 6px 14px;
+  margin-top: 6px;
 }
 
 .smt-actor-sheet .resource-row {
@@ -122,15 +166,23 @@
   gap: 4px;
 }
 
-.smt-actor-sheet .resource label {
-  font-size: 0.8em;
+.smt-actor-sheet .resource > label:not(.smt-check-label),
+.smt-actor-sheet .resource .resource-label {
+  font-size: var(--smt-font-xs);
   color: var(--smt-text-dim);
   text-transform: uppercase;
+  letter-spacing: 0.5px;
+  white-space: nowrap;
 }
 
-.smt-actor-sheet .resource input {
-  width: 60px;
+.smt-actor-sheet .resource input[type="number"] {
+  width: 4.5rem;
   text-align: center;
+}
+
+.smt-actor-sheet .resource select {
+  width: auto;
+  max-width: 11rem;
 }
 
 /* EXP-ready indicator + level-up control (p.48). */
@@ -143,13 +195,16 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  height: auto;
+  min-height: var(--smt-target);
   padding: 3px 8px;
   background: var(--smt-fate);
   border: 1px solid var(--smt-fate);
   border-radius: 3px;
-  color: #fff;
+  color: var(--smt-ink);
+  font-weight: bold;
   cursor: pointer;
-  font-size: 0.75em;
+  font-size: var(--smt-font-xs);
   text-transform: uppercase;
   letter-spacing: 0.5px;
   width: auto;
@@ -159,30 +214,48 @@
   filter: brightness(1.15);
 }
 
-/* ---- Tabs ---- */
+/* ---- Tabs ----
+   Button tabs: core's changeTab keeps aria-pressed in step. The strip wraps rather
+   than clipping when the window is narrowed. */
 .smt-actor-sheet .sheet-tabs.tabs {
   display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  padding: 0 4px;
   background: var(--smt-primary);
   border-bottom: 1px solid var(--smt-border);
 }
 
 .smt-actor-sheet .sheet-tabs .item {
-  padding: 6px 14px;
+  flex: 0 0 auto;
+  width: auto;
+  height: auto;
+  min-height: var(--smt-target);
+  margin: 0;
+  padding: 8px 12px;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
   color: var(--smt-text-dim);
   cursor: pointer;
-  border-bottom: 2px solid transparent;
   text-transform: uppercase;
-  font-size: 0.8em;
+  font-size: var(--smt-font-sm);
   letter-spacing: 0.5px;
 }
 
 .smt-actor-sheet .sheet-tabs .item.active {
-  color: var(--smt-accent);
+  color: var(--smt-accent-text);
   border-bottom-color: var(--smt-accent);
 }
 
-.smt-actor-sheet .sheet-tabs .item:hover {
+.smt-actor-sheet .sheet-tabs .item:hover:not(.active) {
   color: var(--smt-text);
+}
+
+.smt-actor-sheet .sheet-tabs .item:focus-visible {
+  outline: 2px solid var(--smt-accent-text);
+  outline-offset: -2px;
 }
 
 /* ---- Sheet Body ---- */
@@ -212,7 +285,7 @@
 .resource-bar label {
   font-weight: bold;
   text-transform: uppercase;
-  font-size: 0.8em;
+  font-size: var(--smt-font-xs);
   letter-spacing: 1px;
 }
 
@@ -227,9 +300,9 @@
 }
 
 .bar-container input {
-  width: 50px;
+  width: 4.5rem;
   text-align: center;
-  font-size: 1.1em;
+  font-size: var(--smt-font-lg);
   font-weight: bold;
 }
 
@@ -242,45 +315,51 @@
   color: var(--smt-text-dim);
 }
 
-/* ---- Resistances & Base Power ---- */
-.resistances,
-.base-power,
-.derived-tns {
-  display: flex;
-  gap: 16px;
-  margin-bottom: 8px;
+/* ---- Resistances, Base Power & Derived TNs ----
+   One grid of label/value pairs, so the seven read-outs line up in columns and wrap
+   by the width the sheet has. */
+.derived-values {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+  gap: 6px 12px;
+  margin: 0 0 10px;
 }
 
-.resistance,
-.power-value,
-.tn-value {
+.derived-value {
   display: flex;
-  align-items: center;
+  align-items: baseline;
+  justify-content: space-between;
   gap: 6px;
+  padding: 3px 8px;
+  background: var(--smt-bg-light);
+  border-radius: 3px;
 }
 
-.resistance label,
-.power-value label,
-.tn-value label {
-  font-size: 0.8em;
+.derived-value dt {
+  font-size: var(--smt-font-xs);
   color: var(--smt-text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
 }
 
-.resistance span,
-.power-value span {
+.derived-value dd {
+  margin: 0;
   font-weight: bold;
 }
 
-/* ---- Stats Grid ---- */
+/* ---- Stats Grid ----
+   Fixed columns inside each row, and rows that pair up when the sheet is wide, so the
+   TN sits beside its stat instead of across an empty band. */
 .stats-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  gap: 4px 8px;
   margin: 8px 0;
 }
 
 .stat-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: 3rem 4.5rem 2.5rem 3.5rem 1fr;
   align-items: center;
   gap: 8px;
   padding: 4px 8px;
@@ -289,132 +368,189 @@
 }
 
 .stat-label {
-  width: 40px;
   font-weight: bold;
   text-transform: uppercase;
   text-align: right;
-  color: var(--smt-accent);
+  color: var(--smt-accent-text);
 }
 
 .stat-base {
-  width: 40px;
+  width: 100%;
   text-align: center;
 }
 
 .stat-bonus {
   color: var(--smt-success);
-  font-size: 0.85em;
-  width: 30px;
+  font-size: var(--smt-font-sm);
   text-align: center;
 }
 
 .stat-total {
   font-weight: bold;
-  width: 40px;
 }
 
 .stat-tn {
-  margin-left: auto;
-  color: var(--smt-text-dim);
+  justify-self: end;
 }
 
 /* ---- Affinities Grid ---- */
 .affinities-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
-  gap: 4px;
-  margin: 8px 0;
+  grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr));
+  gap: 6px;
+  margin: 8px 0 12px;
 }
 
 .affinity-cell {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  padding: 4px;
+  align-items: stretch;
+  gap: 3px;
+  padding: 6px;
   border-radius: 3px;
   background: var(--smt-bg-light);
-  font-size: 0.85em;
+  border-left: 3px solid transparent;
 }
 
 .affinity-cell label {
-  font-size: 0.75em;
+  font-size: var(--smt-font-xs);
   text-transform: uppercase;
+  letter-spacing: 0.5px;
   color: var(--smt-text-dim);
-  margin-bottom: 2px;
+  text-align: center;
 }
 
 .affinity-cell select {
-  width: 80px;
-  font-size: 0.8em;
+  width: 100%;
+  font-size: var(--smt-font-sm);
   text-align: center;
 }
 
-.affinity-cell.weak { border-left: 3px solid #f44336; }
-.affinity-cell.strong { border-left: 3px solid #4caf50; }
-.affinity-cell.null { border-left: 3px solid #9e9e9e; }
-.affinity-cell.drain { border-left: 3px solid #2196f3; }
-.affinity-cell.repel { border-left: 3px solid #ff9800; }
-
-/* ---- Skills Table ---- */
-.skill-count {
-  font-size: 0.85em;
-  color: var(--smt-text-dim);
-  margin-bottom: 4px;
+/* The rating in play when a magatama or effect overrides the stored one. */
+.affinity-effective {
+  font-size: var(--smt-font-xs);
+  font-weight: bold;
+  text-align: center;
+  color: var(--smt-text);
 }
 
-.items-list {
-  font-size: 0.85em;
-}
+.affinity-cell.weak { border-left-color: var(--smt-weak); }
+.affinity-cell.strong { border-left-color: var(--smt-success); }
+.affinity-cell.null { border-left-color: #9e9e9e; }
+.affinity-cell.drain { border-left-color: var(--smt-strong); }
+.affinity-cell.repel { border-left-color: var(--smt-repel); }
 
-.items-header {
+/* ---- Item Tables (skills, magatama, gear, inventory, effects) ----
+   Real tables: one set of column tracks for header and rows, row headers for the item
+   name, and text that wraps inside its cell instead of pushing the controls out. */
+.list-actions {
   display: flex;
-  gap: 4px;
-  padding: 4px 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.skill-count {
+  font-size: var(--smt-font-sm);
+  color: var(--smt-text-dim);
+  margin-inline-end: auto;
+}
+
+.items-table {
+  width: 100%;
+  margin: 0 0 8px;
+  border-collapse: collapse;
+  background: none;
+  border: none;
+  font-size: var(--smt-font-sm);
+}
+
+.items-table caption {
+  padding: 4px 0;
+  text-align: start;
+  font-weight: bold;
+  color: var(--smt-text-dim);
+}
+
+.items-table thead th {
+  padding: 5px 6px;
   background: var(--smt-secondary);
+  border-bottom: 1px solid var(--smt-accent);
+  color: var(--smt-text-dim);
+  font-size: var(--smt-font-xs);
   font-weight: bold;
   text-transform: uppercase;
-  font-size: 0.8em;
-  color: var(--smt-text-dim);
-  border-bottom: 1px solid var(--smt-accent);
+  letter-spacing: 0.5px;
+  text-align: center;
+  white-space: nowrap;
 }
 
-.items-list .item {
-  display: flex;
-  gap: 4px;
-  padding: 4px 8px;
-  align-items: center;
+.items-table tbody tr {
   border-bottom: 1px solid var(--smt-border);
+  background: none;
 }
 
-.items-list .item:hover {
+.items-table tbody tr:nth-child(odd) {
+  background: none;
+}
+
+.items-table tbody tr:hover {
   background: var(--smt-bg-light);
 }
 
-.items-list .item-name {
-  flex: 2;
+.items-table tbody :is(th, td) {
+  padding: 4px 6px;
+  text-align: center;
+  vertical-align: middle;
+  white-space: nowrap;
 }
 
-.items-list .item-detail {
-  flex: 1;
+/* Only the name and effect columns wrap; values such as 140% or 30 MP stay whole. */
+.items-table tbody :is(th, td):is(.item-name, .item-effect) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.items-table :is(th, td).item-name {
+  text-align: start;
+  font-weight: normal;
+  width: 30%;
+}
+
+.items-table thead th.item-name {
+  font-weight: bold;
+}
+
+.items-table .item-effect {
+  text-align: start;
+  color: var(--smt-text-dim);
+  width: 32%;
+}
+
+.items-table :is(th, td).item-controls {
+  width: 1%;
+  white-space: nowrap;
+  text-align: end;
+}
+
+.items-table td input[type="number"] {
+  width: 4.5rem;
   text-align: center;
 }
 
-.items-list .item-detail.effect {
-  flex: 3;
-  text-align: left;
-  font-size: 0.9em;
+.items-empty td {
+  padding: 10px 6px;
   color: var(--smt-text-dim);
+  font-style: italic;
+  text-align: center;
 }
 
-.items-list .item-controls {
-  display: flex;
-  gap: 4px;
-  min-width: 50px;
-  flex: 0 0 auto;
-  justify-content: flex-end;
-}
-
-.tab[data-tab="inventory"] .item-controls { min-width: 100px; }
+/* Per-table column weights: the skill table carries an effect column, the effects
+   table only a value, the talk-condition tables two text inputs. */
+.skill-table :is(th, td).item-name { width: 22%; }
+.effects-table :is(th, td).item-name { width: 55%; }
+.talk-conditions td input[type="text"] { width: 100%; }
 .smt-party-dialog { max-width: calc(100vw - 24px); }
 .smt-party-dialog .form-footer {
   display: grid;
@@ -424,29 +560,108 @@
 .smt-party-members { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
 .smt-party-members label { display: flex; align-items: center; gap: 6px; }
 
+/* Icon controls: buttons with a 24px hit target and no core button chrome. */
 .item-control {
-  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  height: auto;
+  min-width: var(--smt-target);
+  min-height: var(--smt-target);
+  margin: 0;
+  padding: 0 4px;
+  background: none;
+  border: none;
+  border-radius: 3px;
   color: var(--smt-text-dim);
+  cursor: pointer;
+  font-size: var(--smt-font-md);
 }
 
 .item-control:hover {
-  color: var(--smt-accent);
+  color: var(--smt-accent-text);
+  background: var(--smt-bg-light);
+}
+
+.item-control:focus-visible {
+  outline: 2px solid var(--smt-accent-text);
+  outline-offset: 0;
+}
+
+/* Text actions (roll a TN, use a skill, open an item): buttons that read as links. */
+.smt-link {
+  display: inline;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  line-height: inherit;
+  cursor: pointer;
+  text-decoration: underline dotted var(--smt-text-dim);
+  text-underline-offset: 3px;
+}
+
+.smt-link:hover:not(:disabled) {
+  color: var(--smt-accent-text);
+  text-decoration-color: currentColor;
+}
+
+.smt-link:focus-visible {
+  outline: 2px solid var(--smt-accent-text);
+  outline-offset: 2px;
+}
+
+.smt-link:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+/* Readable only by assistive technology: names for icon-only columns. */
+.smt-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* A checkbox with its text: box and words centred on one line with a gap. */
+.smt-check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
 }
 
 /* Effects panel: colour-code rows by kind, dim disabled ones. */
-.effect-row .item-name img {
-  vertical-align: middle;
+.effect-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.effect-label img {
   border: none;
-  margin-right: 4px;
 }
 .effect-row.disabled {
   opacity: 0.45;
 }
-.effect-row.buff { border-left: 3px solid #4caf50; }
-.effect-row.debuff { border-left: 3px solid #e05a5a; }
-.effect-row.concentrate,
-.effect-row.defend { border-left: 3px solid var(--smt-accent); }
-.effect-row.ailment { border-left: 3px solid #9c5ab8; }
+.effect-row.buff > :first-child { box-shadow: inset 3px 0 var(--smt-success); }
+.effect-row.debuff > :first-child { box-shadow: inset 3px 0 var(--smt-failure); }
+.effect-row.concentrate > :first-child,
+.effect-row.defend > :first-child { box-shadow: inset 3px 0 var(--smt-accent); }
+.effect-row.ailment > :first-child { box-shadow: inset 3px 0 var(--smt-fumble); }
 .npc-effects { margin-top: 10px; }
 
 .skill-row.passive {
@@ -463,16 +678,11 @@
   border-left: 3px solid var(--smt-accent);
 }
 
-.basic-strike h3 {
-  margin: 0 0 4px 0;
-  font-size: 0.9em;
-  color: var(--smt-accent);
-}
-
 .strike-row {
   display: flex;
-  gap: 16px;
-  font-size: 0.9em;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 16px;
 }
 
 /* ---- Buffs / Debuffs & Combat Actions ---- */
@@ -493,12 +703,24 @@
   margin-bottom: 6px;
 }
 
-.effects-header > label {
-  font-size: 0.8em;
+/* One heading style for every sheet section (buffs, basic attack, affinities,
+   behaviour, drops, magatama sections). */
+.smt-rpg .section-title {
+  margin: 0 0 6px;
+  padding: 0 0 3px;
+  border-bottom: 1px solid var(--smt-border);
+  color: var(--smt-accent-text);
+  font-family: inherit;
+  font-size: var(--smt-font-sm);
+  font-weight: bold;
   text-transform: uppercase;
   letter-spacing: 1px;
-  color: var(--smt-fate);
-  font-weight: bold;
+}
+
+.effects-header > .section-title {
+  margin: 0;
+  padding: 0;
+  border-bottom: none;
 }
 
 /* Wraps because this row grew from two buttons to three (Aid, 2026-07-28) and a
@@ -516,13 +738,15 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  height: auto;
+  min-height: var(--smt-target);
   padding: 3px 8px;
   background: var(--smt-bg);
-  border: 1px solid var(--smt-border);
+  border: 1px solid var(--smt-control-border);
   border-radius: 3px;
-  color: var(--smt-text-dim);
+  color: var(--smt-text);
   cursor: pointer;
-  font-size: 0.75em;
+  font-size: var(--smt-font-xs);
   text-transform: uppercase;
   letter-spacing: 0.5px;
   width: auto;
@@ -564,12 +788,13 @@
   margin-top: 4px;
   padding-left: 6px;
   border-left: 2px solid var(--smt-accent);
-  font-size: 0.9em;
+  font-size: var(--smt-font-sm);
   opacity: 0.85;
   overflow-wrap: anywhere;
 }
 
-.effects-list {
+/* The combat tab's chip row. Its own name: the Effects tab's table must not inherit it. */
+.effect-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -579,11 +804,11 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 6px 2px 2px;
+  padding: 2px 2px 2px 2px;
   background: var(--smt-bg);
   border: 1px solid var(--smt-border);
   border-radius: 12px;
-  font-size: 0.8em;
+  font-size: var(--smt-font-sm);
 }
 
 .effect-chip.defend { border-color: var(--smt-defend); }
@@ -600,16 +825,30 @@
 }
 
 .effect-chip .effect-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--smt-target);
+  height: var(--smt-target);
+  min-height: 0;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 50%;
   color: var(--smt-text-dim);
   cursor: pointer;
 }
 
 .effect-chip .effect-remove:hover {
-  color: var(--smt-accent);
+  color: var(--smt-accent-text);
+}
+
+.effect-chip .effect-remove:focus-visible {
+  outline: 2px solid var(--smt-accent-text);
 }
 
 .effects-empty {
-  font-size: 0.8em;
+  font-size: var(--smt-font-sm);
   color: var(--smt-text-dim);
   font-style: italic;
   margin: 0;
@@ -628,12 +867,27 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
-  border-radius: 10px;
-  font-size: 0.75em;
+  width: auto;
+  height: auto;
+  min-height: var(--smt-target);
+  margin: 0;
+  padding: 2px 10px;
+  border: none;
+  border-radius: 12px;
+  font-family: inherit;
+  font-size: var(--smt-font-xs);
   font-weight: bold;
   text-transform: uppercase;
   letter-spacing: 0.5px;
+}
+
+button.condition-pip {
+  cursor: pointer;
+}
+
+button.condition-pip:focus-visible {
+  outline: 2px solid var(--smt-accent-text);
+  outline-offset: 2px;
 }
 
 .condition-pip.ailment {
@@ -645,6 +899,7 @@
 .condition-pip.ailment.curse { background: var(--smt-accent-dim); }
 
 .condition-pip.mark {
+  min-height: 0;
   padding: 2px;
   background: var(--smt-bg-light);
   border: 1px solid var(--smt-border);
@@ -663,19 +918,21 @@ button.condition-pip.ailment-save {
 
 button.condition-pip.ailment-save:hover {
   background: var(--smt-fate);
-  color: #fff;
+  color: var(--smt-ink);
 }
 
 /* ---- Ailment ---- */
 .ailment-status {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  margin: 8px 0;
+  gap: 8px 14px;
+  margin: 10px 0;
 }
 
 .ailment-status select {
-  width: 120px;
+  width: auto;
+  min-width: 8rem;
 }
 
 /* ---- Bio Fields ---- */
@@ -693,82 +950,98 @@ button.condition-pip.ailment-save:hover {
   width: 100%;
 }
 
-.bio-fields label {
+.bio-fields .form-group {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.smt-rpg .field-label {
   display: block;
-  font-size: 0.8em;
+  font-size: var(--smt-font-xs);
   color: var(--smt-text-dim);
   text-transform: uppercase;
+  letter-spacing: 0.5px;
   margin-bottom: 2px;
 }
 
-/* Rich text editor containers */
-.editor-container {
+/* Frame around a bio ProseMirror. Own class: core's `.editor-container` lives inside
+   every prose-mirror, journals and chat included, and is not ours to style. */
+.smt-editor-frame {
   min-height: 80px;
-  border: 1px solid var(--smt-border);
+  border: 1px solid var(--smt-control-border);
   border-radius: 3px;
 }
 
-.editor-container.large {
+.smt-editor-frame.large {
   min-height: 160px;
 }
 
-.editor-container .editor {
+.smt-editor-frame > prose-mirror {
   min-height: inherit;
-}
-
-.editor-container .editor-content {
-  min-height: inherit;
-  padding: 4px;
   color: var(--smt-text);
 }
 
-/* ---- Form Inputs (global) ---- */
+/* ---- Form Inputs (global) ----
+   One fill and one visible boundary for every text field, number field, select and
+   textarea, so they read as the same kind of control side by side. */
 .smt-rpg input[type="text"],
 .smt-rpg input[type="number"],
 .smt-rpg select,
 .smt-rpg textarea {
-  background: rgba(255,255,255,0.08);
-  border: 1px solid var(--smt-border);
+  background: var(--smt-control-bg);
+  border: 1px solid var(--smt-control-border);
   color: var(--smt-text);
   padding: 3px 6px;
   border-radius: 3px;
+  font-size: var(--smt-font-md);
 }
 
-/* Fix dropdown/select styling — dark background and light text for options */
-.smt-rpg select {
-  background-color: var(--smt-bg-light);
-  color: var(--smt-text);
-}
-
+/* Dark background and light text for the open option list. */
 .smt-rpg select option {
   background-color: var(--smt-bg);
   color: var(--smt-text);
 }
 
-.smt-rpg input:focus,
-.smt-rpg select:focus,
-.smt-rpg textarea:focus {
-  border-color: var(--smt-accent);
-  outline: none;
+.smt-rpg input:focus-visible,
+.smt-rpg select:focus-visible,
+.smt-rpg textarea:focus-visible {
+  border-color: var(--smt-accent-text);
+  outline: 2px solid var(--smt-accent-text);
+  outline-offset: 0;
 }
 
-/* ---- Name Input Fix ---- */
-.smt-actor-sheet .actor-name {
+.smt-rpg input:disabled,
+.smt-rpg select:disabled {
+  opacity: 0.55;
+}
+
+/* ---- Name Field ----
+   Sized here, not inherited: core's h1 is 48px and an input takes its parent's size. */
+.smt-actor-sheet .actor-name,
+.smt-item-sheet .item-title {
   margin: 0;
+  border: none;
+  font-size: var(--smt-font-name);
+  line-height: 1.2;
 }
 
 .smt-actor-sheet .actor-name input,
-.smt-item-sheet h1 input {
-  font-size: 1.1em;
-  padding: 2px 4px;
+.smt-item-sheet .item-title input {
+  width: 100%;
   height: auto;
-  line-height: 1.3;
+  padding: 2px 6px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom-color: var(--smt-control-border);
+  color: var(--smt-text);
+  font-size: var(--smt-font-name);
+  font-weight: bold;
+  line-height: 1.2;
 }
 
-/* ---- Portrait / Token Image ---- */
-.smt-actor-sheet .profile-img,
-.smt-item-sheet .profile-img {
-  cursor: pointer;
+.smt-actor-sheet .actor-name input:hover,
+.smt-item-sheet .item-title input:hover {
+  border-color: var(--smt-control-border);
 }
 
 /* ---- Add Item Buttons ---- */
@@ -776,19 +1049,27 @@ button.condition-pip.ailment-save:hover {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  width: auto;
+  height: auto;
+  min-height: var(--smt-target);
   padding: 4px 10px;
-  margin-bottom: 6px;
+  margin: 0;
   background: var(--smt-bg-light);
-  border: 1px solid var(--smt-border);
+  border: 1px solid var(--smt-control-border);
   border-radius: 3px;
-  color: var(--smt-text-dim);
+  color: var(--smt-text);
   cursor: pointer;
-  font-size: 0.85em;
+  font-size: var(--smt-font-sm);
 }
 
 .add-item-btn:hover {
-  color: var(--smt-accent);
+  color: var(--smt-accent-text);
   border-color: var(--smt-accent);
+}
+
+:is(.add-item-btn, .effect-action-btn, .level-up-btn):focus-visible {
+  outline: 2px solid var(--smt-accent-text);
+  outline-offset: 1px;
 }
 
 /* ---- Item Sheet ---- */
@@ -798,35 +1079,78 @@ button.condition-pip.ailment-save:hover {
   flex: 1;
 }
 
-.smt-item-sheet .form-group {
+/* Field groups on item sheets and the actor bio/NPC panels: label above control. */
+.smt-rpg :is(.smt-item-sheet, .npc-behavior, .npc-drops) .form-group {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  margin: 0 0 8px;
+}
+
+.smt-rpg :is(.smt-item-sheet, .npc-behavior, .npc-drops) .form-group > label:not(.smt-check-label) {
+  display: block;
+  flex: none;
+  font-size: var(--smt-font-xs);
+  color: var(--smt-text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  line-height: 1.3;
+}
+
+/* Rows of fields: as many columns as fit, never squeezed below a usable width. */
+.smt-rpg .form-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 0 12px;
+  align-items: end;
+}
+
+.smt-rpg .form-row.check-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
   margin-bottom: 8px;
 }
 
-.smt-item-sheet .form-group label {
-  display: block;
-  font-size: 0.8em;
-  color: var(--smt-text-dim);
-  text-transform: uppercase;
-  margin-bottom: 2px;
+/* A checkbox group sits on the baseline of its neighbours' controls. */
+.smt-rpg .form-row .form-group:has(> .smt-check-label) {
+  justify-content: flex-end;
+  min-height: 2.25rem;
 }
 
-.smt-item-sheet .form-row {
-  display: flex;
-  gap: 12px;
-}
-
-.smt-item-sheet .form-row .form-group {
-  flex: 1;
-}
-
-.smt-item-sheet .form-group.full-width {
-  width: 100%;
-}
-
-.smt-item-sheet .form-group input,
+.smt-item-sheet .form-group input:not([type="checkbox"]),
 .smt-item-sheet .form-group select,
-.smt-item-sheet .form-group textarea {
+.smt-item-sheet .form-group textarea,
+:is(.npc-behavior, .npc-drops) .form-group input {
   width: 100%;
+}
+
+.smt-item-sheet fieldset {
+  margin: 0 0 10px;
+  padding: 6px 10px 2px;
+  border: 1px solid var(--smt-border);
+  border-radius: 4px;
+}
+
+.smt-item-sheet legend {
+  padding: 0 4px;
+  color: var(--smt-accent-text);
+  font-size: var(--smt-font-xs);
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+.smt-rpg .hint,
+.smt-rpg .field-note {
+  margin: -4px 0 10px;
+  color: var(--smt-text-dim);
+  font-size: var(--smt-font-xs);
+}
+
+.smt-item-sheet .section-title {
+  margin-top: 10px;
 }
 
 /* ---- Magatama skill list editor ---- */
@@ -842,22 +1166,23 @@ button.condition-pip.ailment-save:hover {
 }
 
 .skill-list-editor .skill-entry input[type="number"] {
-  width: 50px;
+  width: 4.5rem;
+}
+
+.skill-list-editor .skill-entry label {
+  font-size: var(--smt-font-xs);
+  color: var(--smt-text-dim);
 }
 
 /* ---- Stat Bonuses Grid (magatama) ---- */
 .stat-bonuses-grid {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.stat-bonuses-grid .form-group {
-  flex: 1 1 80px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr));
+  gap: 0 8px;
 }
 
 .stat-bonuses-grid input {
-  width: 50px;
+  width: 100%;
 }
 
 /* ---- NPC sheet ---- */
@@ -869,20 +1194,29 @@ button.condition-pip.ailment-save:hover {
   border-radius: 4px;
 }
 
-.npc-behavior h3,
-.npc-drops h3 {
-  color: var(--smt-accent);
-  margin: 0 0 8px 0;
+/* The talk disclosure: its buttons wrap, its fields sit label-beside-input. */
+.talk-actions {
+  justify-content: flex-start;
+  margin: 6px 0;
 }
 
-/* ---- Clickable Elements ---- */
-.clickable {
-  cursor: pointer;
+.grid-instructions {
+  margin: 4px 0 8px;
+  color: var(--smt-text-dim);
+  font-size: var(--smt-font-sm);
 }
 
-.clickable:hover {
-  color: var(--smt-accent);
-  text-decoration: underline;
+.subclass-schedule {
+  margin: 8px 0;
+  border: 1px solid var(--smt-border);
+  border-radius: 4px;
+}
+
+.subclass-schedule .form-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
 }
 
 /* ---- Chat Roll Messages ---- */
@@ -895,12 +1229,27 @@ button.condition-pip.ailment-save:hover {
 
 .smt-roll h3 {
   margin: 0 0 4px 0;
-  font-size: 1em;
+  font-size: var(--smt-font-md);
   color: var(--smt-text);
 }
 
+/* Card buttons grow with their labels and wrap; core's fixed button height would clip
+   a two-line label inside the message's overflow:hidden content box. */
+.smt-roll button {
+  height: auto;
+  min-height: var(--smt-target);
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.smt-roll button:focus-visible {
+  outline: 2px solid var(--smt-accent-text);
+  outline-offset: 1px;
+}
+
 .smt-roll .roll-result {
-  font-size: 1.3em;
+  font-size: var(--smt-font-xl);
   font-weight: bold;
   margin: 4px 0;
 }
@@ -919,16 +1268,16 @@ button.condition-pip.ailment-save:hover {
   display: inline-block;
 }
 
-.smt-roll .roll-outcome.success { background: var(--smt-success); color: #fff; }
-.smt-roll .roll-outcome.critical { background: var(--smt-critical); color: #000; }
-.smt-roll .roll-outcome.failure { background: var(--smt-failure); color: #fff; }
-.smt-roll .roll-outcome.auto-fail { background: var(--smt-failure); color: #fff; }
+.smt-roll .roll-outcome.success { background: var(--smt-success); color: var(--smt-ink); }
+.smt-roll .roll-outcome.critical { background: var(--smt-critical); color: var(--smt-ink); }
+.smt-roll .roll-outcome.failure { background: var(--smt-failure); color: var(--smt-ink); }
+.smt-roll .roll-outcome.auto-fail { background: var(--smt-failure); color: var(--smt-ink); }
 .smt-roll .roll-outcome.fumble { background: var(--smt-fumble); color: #fff; }
 
 .smt-roll.power .roll-breakdown {
   display: flex;
   flex-direction: column;
-  font-size: 0.85em;
+  font-size: var(--smt-font-sm);
   color: var(--smt-text-dim);
   margin: 4px 0;
 }
@@ -943,7 +1292,7 @@ button.condition-pip.ailment-save:hover {
 .smt-roll.damage .damage-breakdown {
   display: flex;
   flex-direction: column;
-  font-size: 0.85em;
+  font-size: var(--smt-font-sm);
   color: var(--smt-text-dim);
   margin: 4px 0;
 }
@@ -953,15 +1302,15 @@ button.condition-pip.ailment-save:hover {
   font-weight: bold;
 }
 
-.smt-roll.damage .roll-outcome.weak { background: var(--smt-weak); color: #fff; }
-.smt-roll.damage .roll-outcome.strong { background: var(--smt-strong); color: #fff; }
-.smt-roll.damage .roll-outcome.null { background: var(--smt-null); color: #fff; }
-.smt-roll.damage .roll-outcome.drain { background: var(--smt-drain); color: #fff; }
-.smt-roll.damage .roll-outcome.repel { background: var(--smt-repel); color: #000; }
+.smt-roll.damage .roll-outcome.weak { background: var(--smt-weak); color: var(--smt-ink); }
+.smt-roll.damage .roll-outcome.strong { background: var(--smt-strong); color: var(--smt-ink); }
+.smt-roll.damage .roll-outcome.null { background: var(--smt-null); color: var(--smt-ink); }
+.smt-roll.damage .roll-outcome.drain { background: var(--smt-drain); color: var(--smt-ink); }
+.smt-roll.damage .roll-outcome.repel { background: var(--smt-repel); color: var(--smt-ink); }
 
 .smt-roll.damage .roll-result .roll-label {
   display: block;
-  font-size: 0.7em;
+  font-size: var(--smt-font-xs);
   font-weight: normal;
   color: var(--smt-text-dim);
   text-transform: uppercase;
@@ -971,38 +1320,39 @@ button.condition-pip.ailment-save:hover {
 /* ---- Pending Attack & Dodge Cards ---- */
 .smt-roll.attack-pending .attack-buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   margin-top: 8px;
 }
 
 .smt-roll.attack-pending .attack-buttons button {
-  flex: 1;
+  flex: 1 1 6rem;
   padding: 4px 8px;
-  border: 1px solid var(--smt-border);
+  border: 1px solid var(--smt-control-border);
   border-radius: 3px;
   background: var(--smt-bg-light);
   color: var(--smt-text);
   cursor: pointer;
   font-weight: bold;
   text-transform: uppercase;
-  font-size: 0.8em;
+  font-size: var(--smt-font-xs);
   letter-spacing: 1px;
 }
 
-.smt-roll.attack-pending .attack-buttons button:hover {
+.smt-roll.attack-pending .attack-buttons button:hover:not(:disabled) {
   background: var(--smt-accent);
   border-color: var(--smt-accent);
-  color: #fff;
+  color: var(--smt-ink);
 }
 
-.smt-roll.dodge .roll-outcome.miss { background: var(--smt-success); color: #fff; }
-.smt-roll.dodge .roll-outcome.downgrade { background: var(--smt-strong); color: #fff; }
+.smt-roll.dodge .roll-outcome.miss { background: var(--smt-success); color: var(--smt-ink); }
+.smt-roll.dodge .roll-outcome.downgrade { background: var(--smt-strong); color: var(--smt-ink); }
 .smt-roll.dodge .roll-outcome.fumble { background: var(--smt-fumble); color: #fff; }
-.smt-roll.dodge .roll-outcome.fail { background: var(--smt-failure); color: #fff; }
+.smt-roll.dodge .roll-outcome.fail { background: var(--smt-failure); color: var(--smt-ink); }
 
 /* ---- Ailment Result Cards ---- */
 .smt-roll.ailment.inflicted .roll-outcome { background: var(--smt-fumble); color: #fff; }
-.smt-roll.ailment.resisted .roll-outcome { background: var(--smt-success); color: #fff; }
+.smt-roll.ailment.resisted .roll-outcome { background: var(--smt-success); color: var(--smt-ink); }
 
 /* ---- Ailment Save Cards (p.69) ---- */
 .smt-roll.ailment-save .save-result {
@@ -1012,11 +1362,11 @@ button.condition-pip.ailment-save:hover {
   text-align: center;
   font-weight: bold;
   text-transform: uppercase;
-  font-size: 0.8em;
+  font-size: var(--smt-font-xs);
   letter-spacing: 1px;
 }
-.smt-roll.ailment-save .save-result.success { background: var(--smt-success); color: #fff; }
-.smt-roll.ailment-save .save-result.failure { background: var(--smt-failure); color: #fff; }
+.smt-roll.ailment-save .save-result.success { background: var(--smt-success); color: var(--smt-ink); }
+.smt-roll.ailment-save .save-result.failure { background: var(--smt-failure); color: var(--smt-ink); }
 
 /* ---- Negotiation Card (p.73-76) ----
    Added 2026-07-29. The card had shipped with NO rules at all: every class on it was
@@ -1024,57 +1374,25 @@ button.condition-pip.ailment-save:hover {
    card and the two group labels were invisible. Reported from play with a screenshot.
    C13 could not see it — those classes are not `smt-` prefixed, which is the cost of
    scoping that scan to the project namespace. */
-.smt-roll.negotiation .negotiation-skill {
-  font-size: 0.85em;
-  color: var(--smt-text-dim);
-  margin-bottom: 4px;
-}
-
-.smt-roll.negotiation .negotiation-hint {
-  font-size: 0.8em;
-  color: var(--smt-text-dim);
-  font-style: italic;
-  margin: 6px 0 4px;
-  overflow-wrap: anywhere;
-}
-
 .smt-roll.negotiation .negotiation-buttons {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.smt-roll.negotiation .negotiation-demands,
-.smt-roll.negotiation .negotiation-outcomes {
-  display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  align-items: center;
-}
-
-.smt-roll.negotiation .negotiation-group-label {
-  flex: 1 0 100%;
-  font-size: 0.75em;
-  text-transform: uppercase;
-  letter-spacing: 1px;
-  color: var(--smt-fate);
-  font-weight: bold;
+  gap: 6px;
 }
 
 .smt-roll.negotiation .negotiation-buttons button {
-  flex: 1 1 auto;
+  flex: 1 1 7rem;
   min-width: 0;
   padding: 4px 8px;
-  border: 1px solid var(--smt-border);
+  border: 1px solid var(--smt-control-border);
   border-radius: 3px;
   background: var(--smt-bg-light);
   color: var(--smt-text);
   cursor: pointer;
   font-weight: bold;
   text-transform: uppercase;
-  font-size: 0.75em;
+  font-size: var(--smt-font-xs);
   letter-spacing: 1px;
-  white-space: nowrap;
 }
 
 .smt-roll.negotiation .negotiation-buttons button:hover:not(:disabled) {
@@ -1101,13 +1419,13 @@ button.condition-pip.ailment-save:hover {
    Added 2026-07-29. Shipped the previous day with no rules at all — the same defect as
    the negotiation card, in a card written the same week. Caught by the widened C13. */
 .smt-roll.counter-offer .counter-parties {
-  font-size: 0.85em;
+  font-size: var(--smt-font-sm);
   color: var(--smt-text-dim);
   margin: 2px 0 6px;
 }
 
 .smt-roll.counter-offer .counter-note {
-  font-size: 0.75em;
+  font-size: var(--smt-font-xs);
   color: var(--smt-text-dim);
   font-style: italic;
   margin-top: 4px;
@@ -1124,14 +1442,14 @@ button.condition-pip.ailment-save:hover {
   flex: 1 1 auto;
   min-width: 0;
   padding: 4px 8px;
-  border: 1px solid var(--smt-border);
+  border: 1px solid var(--smt-control-border);
   border-radius: 3px;
   background: var(--smt-bg-light);
   color: var(--smt-text);
   cursor: pointer;
   font-weight: bold;
   text-transform: uppercase;
-  font-size: 0.8em;
+  font-size: var(--smt-font-xs);
   letter-spacing: 1px;
 }
 
@@ -1143,6 +1461,7 @@ button.condition-pip.ailment-save:hover {
 /* ---- Fate Point Buttons ---- */
 .smt-roll .fate-buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   margin-top: 6px;
 }
@@ -1152,14 +1471,14 @@ button.condition-pip.ailment-save:hover {
 }
 
 .smt-roll .fate-buttons button {
-  flex: 1;
+  flex: 1 1 6rem;
   padding: 3px 6px;
   border: 1px solid var(--smt-fate);
   border-radius: 3px;
   background: transparent;
   color: var(--smt-fate);
   cursor: pointer;
-  font-size: 0.75em;
+  font-size: var(--smt-font-xs);
   font-weight: bold;
   text-transform: uppercase;
   letter-spacing: 0.5px;
@@ -1175,13 +1494,13 @@ button.condition-pip.ailment-save:hover {
   margin-top: 6px;
   padding-top: 4px;
   border-top: 1px solid var(--smt-border);
-  font-size: 0.85em;
+  font-size: var(--smt-font-sm);
   color: var(--smt-hp);
   font-weight: bold;
 }
 
 .smt-roll.damage .target-hp.defeated {
-  color: var(--smt-fumble);
+  color: var(--smt-fumble-text);
 }
 
 .smt-roll.damage .target-hp .defeated-tag {
@@ -1191,7 +1510,7 @@ button.condition-pip.ailment-save:hover {
   background: var(--smt-fumble);
   color: #fff;
   text-transform: uppercase;
-  font-size: 0.9em;
+  font-size: var(--smt-font-xs);
   letter-spacing: 1px;
 }
 
@@ -1199,7 +1518,7 @@ button.condition-pip.ailment-save:hover {
 .smt-roll.buff .roll-breakdown {
   display: flex;
   flex-direction: column;
-  font-size: 0.85em;
+  font-size: var(--smt-font-sm);
   color: var(--smt-text-dim);
   margin: 4px 0;
 }
@@ -1216,15 +1535,15 @@ button.condition-pip.ailment-save:hover {
 }
 
 .smt-roll.buff .buff-stacks {
-  font-size: 0.85em;
+  font-size: var(--smt-font-sm);
   color: var(--smt-text-dim);
 }
 
-.smt-roll.buff.buff-up .roll-outcome.success { background: var(--smt-success); color: #fff; }
-.smt-roll.buff.buff-down .roll-outcome.fumble { background: var(--smt-accent); color: #fff; }
+.smt-roll.buff.buff-up .roll-outcome.success { background: var(--smt-success); color: var(--smt-ink); }
+.smt-roll.buff.buff-down .roll-outcome.failure { background: var(--smt-accent); color: var(--smt-ink); }
 
 .smt-roll.effect-notice {
-  font-size: 0.9em;
+  font-size: var(--smt-font-sm);
   color: var(--smt-text);
 }
 
@@ -1243,38 +1562,23 @@ button.condition-pip.ailment-save:hover {
 .smt-roll.fusion-result .fusion-ingredients .ingredient { color: var(--smt-text-dim); }
 .smt-roll.fusion-result .fusion-ingredients .fusion-output {
   font-weight: bold;
-  color: var(--smt-accent);
+  color: var(--smt-accent-text);
 }
-.smt-roll.fusion-result .fusion-ingredients i { color: var(--smt-text-dim); font-size: 0.85em; }
+.smt-roll.fusion-result .fusion-ingredients i { color: var(--smt-text-dim); font-size: var(--smt-font-sm); }
 
 .smt-roll.fusion-result .inherited-skills {
   margin: 2px 0 0;
   padding-left: 1.2em;
-  font-size: 0.9em;
+  font-size: var(--smt-font-sm);
 }
-.smt-roll.fusion-result .fusion-inheritance .none { color: var(--smt-text-dim); font-size: 0.9em; }
-
-.smt-fusion-dialog .form-group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-bottom: 6px;
-}
-.smt-fusion-dialog .hint { color: var(--smt-text-dim); font-size: 0.9em; margin: 0 0 8px; }
-.smt-fusion-dialog .fusion-preview {
-  margin-top: 8px;
-  padding: 6px;
-  border-top: 1px solid var(--smt-border);
-}
-.smt-fusion-dialog .fusion-preview .preview-line.element { color: var(--smt-strong); font-size: 0.9em; }
-.smt-fusion-dialog .fusion-preview .warn { color: var(--smt-failure); }
+.smt-roll.fusion-result .fusion-inheritance .none { color: var(--smt-text-dim); font-size: var(--smt-font-sm); }
 
 /* Combat-end rewards (p.46, p.48) — result card + tracker control */
 .smt-roll.reward-result .reward-section-label {
   display: block;
   font-weight: bold;
   color: var(--smt-text-dim);
-  font-size: 0.85em;
+  font-size: var(--smt-font-xs);
   text-transform: uppercase;
   letter-spacing: 0.04em;
   margin-top: 6px;
@@ -1283,18 +1587,18 @@ button.condition-pip.ailment-save:hover {
 .smt-roll.reward-result .reward-loot-list {
   margin: 2px 0 0;
   padding-left: 1.2em;
-  font-size: 0.9em;
+  font-size: var(--smt-font-sm);
 }
-.smt-roll.reward-result .reward-foe-list .foe-detail { color: var(--smt-text-dim); font-size: 0.9em; }
+.smt-roll.reward-result .reward-foe-list .foe-detail { color: var(--smt-text-dim); font-size: var(--smt-font-sm); }
 .smt-roll.reward-result .reward-totals {
   display: flex;
   flex-direction: column;
   gap: 2px;
   margin: 6px 0;
 }
-.smt-roll.reward-result .reward-totals strong { color: var(--smt-accent); }
-.smt-roll.reward-result .reward-note { color: var(--smt-text-dim); font-size: 0.85em; }
-.smt-roll.reward-result .recipient-names { font-size: 0.9em; }
+.smt-roll.reward-result .reward-totals strong { color: var(--smt-accent-text); }
+.smt-roll.reward-result .reward-note { color: var(--smt-text-dim); font-size: var(--smt-font-sm); }
+.smt-roll.reward-result .recipient-names { font-size: var(--smt-font-sm); }
 
 /* REMOVED 2026-07-28. This was the reported defect, not a missing rule:
      flex: 0 0 auto;  width: 100%;
@@ -1303,6 +1607,23 @@ button.condition-pip.ailment-save:hover {
    refused to shrink, so everything in that row was pushed off the sidebar.
    The button now carries core's own `combat-control combat-control-lg` (flex: 1) and
    this system styles it not at all. */
+
+/* The system's own row under the tracker (Pay Out Rewards, Bonus Drop, Encounter Check).
+   The buttons keep core's classes; only the row is ours. It wraps, and a two-word label
+   gets normal line height and an auto-height button instead of core's 32px line in a
+   32px box, which painted the second line outside the button. */
+.smt-tracker-row {
+  flex-wrap: wrap;
+}
+
+.smt-tracker-row > .combat-control {
+  height: auto;
+  min-height: var(--sidebar-header-height, 32px);
+}
+
+.smt-tracker-row > .combat-control span {
+  line-height: 1.2;
+}
 
 /* Demon compendium picker — the dialog is resizable, so the list has to grow with
    it. Without the flex chain the select keeps its `size` height and dragging the
@@ -1386,12 +1707,11 @@ button.condition-pip.ailment-save:hover {
   width: auto;
 }
 
+/* Wraps rather than truncating, so the whole chosen file name stays readable. */
 .smt-importer-filename {
   flex: 1 1 8rem;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   opacity: 0.85;
 }
 
@@ -1411,7 +1731,7 @@ button.condition-pip.ailment-save:hover {
 
 .smt-importer-status {
   margin: 0;
-  font-size: 0.9em;
+  font-size: var(--smt-font-sm);
   opacity: 0.85;
   overflow-wrap: anywhere;
 }
@@ -1423,13 +1743,13 @@ button.condition-pip.ailment-save:hover {
   max-height: 16rem;
   overflow-y: auto;
   overflow-wrap: anywhere;
-  font-size: 0.9em;
+  font-size: var(--smt-font-sm);
 }
 
 /* "Fate points cannot reduce this amount" (p.102-103) — the card says why the
    halve button is absent, instead of leaving a silent gap. */
 .fp-immune-note {
-  font-size: 0.85em;
+  font-size: var(--smt-font-sm);
   font-style: italic;
   opacity: 0.85;
   margin-top: 2px;
@@ -1450,7 +1770,7 @@ button.condition-pip.ailment-save:hover {
 .smt-importer-report-bar button {
   flex: 0 1 auto;
   width: auto;
-  font-size: 0.85em;
+  font-size: var(--smt-font-sm);
 }
 
 /* ---- Checkboxes and radios ----
@@ -1484,6 +1804,14 @@ button.condition-pip.ailment-save:hover {
 
 .smt-rpg input[type="checkbox"] { border-radius: 3px; }
 .smt-rpg input[type="radio"] { border-radius: 50%; }
+
+/* Core draws its own 20px glyph in ::before on every checkbox and radio. This control
+   draws its own box and marker, so the core glyph would sit misaligned behind it. */
+.smt-rpg input[type="checkbox"]::before,
+.smt-rpg input[type="radio"]::before {
+  content: none;
+  display: none;
+}
 
 .smt-rpg input[type="checkbox"]:hover,
 .smt-rpg input[type="radio"]:hover {
@@ -1555,7 +1883,7 @@ button.condition-pip.ailment-save:hover {
 
 .smt-onboarding-note {
   opacity: 0.85;
-  font-size: 0.9em;
+  font-size: var(--smt-font-sm);
 }
 
 /* Focus's doubling on the power card (p.105) — sits beside the critical marker,
@@ -1565,7 +1893,10 @@ button.condition-pip.ailment-save:hover {
   font-weight: bold;
 }
 /* Negotiation inputs stay compact within the combat sheet. */
-.smt-talk-controls { margin: 0.5rem 0; padding: 0.5rem; border: 1px solid var(--smt-border, #777); }
+.smt-talk-controls { margin: 0.5rem 0; padding: 0.5rem; border: 1px solid var(--smt-border); border-radius: 4px; }
 .smt-talk-controls summary { cursor: pointer; font-weight: bold; }
+.smt-talk-controls summary:focus-visible { outline: 2px solid var(--smt-accent-text); }
 .smt-talk-controls label { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.25rem; }
 .smt-talk-controls input { flex: 1; min-width: 0; }
+
+} /* @layer system */

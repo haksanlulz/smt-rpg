@@ -1073,5 +1073,20 @@
   "SMT.LevelEvent.power": "Power up a skill",
   "SMT.LevelEvent.change": "Change a skill",
   "SMT.LevelEvent.Skill": "Choose the skill to replace",
-  "SMT.LevelEvent.SkillResolved": "The selected skill is replaced with {name}."
+  "SMT.LevelEvent.SkillResolved": "The selected skill is replaced with {name}.",
+  "SMT.UI.EditPortrait": "Change portrait",
+  "SMT.UI.SheetSections": "Sheet sections",
+  "SMT.UI.Actions": "Actions",
+  "SMT.UI.Subclass": "Subclass",
+  "SMT.UI.QuantityOf": "Quantity of {name}",
+  "SMT.UI.EquippedOf": "{name} equipped",
+  "SMT.UI.IngestedOf": "{name} ingested",
+  "SMT.UI.ActiveOf": "{name} active",
+  "SMT.UI.BaseOf": "{stat} base",
+  "SMT.UI.EffectiveRating": "Effective: {rating}",
+  "SMT.UI.NoSkills": "No skills yet.",
+  "SMT.UI.NoMagatama": "No magatama yet.",
+  "SMT.UI.NoGear": "No gear yet.",
+  "SMT.UI.NoItems": "No items yet.",
+  "SMT.UI.ImportProgress": "Import progress"
 }

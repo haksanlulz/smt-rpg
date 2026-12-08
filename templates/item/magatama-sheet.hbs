@@ -1,45 +1,48 @@
 <section class="smt-item-sheet magatama">
   <header class="sheet-header">
-    <img class="profile-img" src="{{item.img}}" data-action="editImage" title="{{item.name}}" />
+    <button type="button" class="profile-img-btn" data-action="editImage" aria-label="{{localize 'SMT.UI.EditPortrait'}}" data-tooltip="{{localize 'SMT.UI.EditPortrait'}}">
+      <img class="profile-img" src="{{item.img}}" alt="" />
+    </button>
     <div class="header-fields">
-      <h1><input name="name" type="text" value="{{item.name}}" placeholder="{{localize 'SMT.MagatamaName'}}" /></h1>
+      <h1 class="item-title"><input type="text" name="name" value="{{item.name}}" placeholder="{{localize 'SMT.MagatamaName'}}" aria-label="{{localize 'SMT.MagatamaName'}}" /></h1>
     </div>
   </header>
 
   <section class="sheet-body">
     <div class="form-row">
-      <div class="form-group"><label>{{localize "SMT.Shop.PurchasePrice"}}</label><input type="number" name="system.price" value="{{system.price}}" min="0" /></div>
-      <div class="form-group"><label>{{localize "SMT.Shop.SalePrice"}}</label><input type="number" name="system.sellPrice" value="{{system.sellPrice}}" min="0" /></div>
+      <div class="form-group"><label for="{{rootId}}-price">{{localize "SMT.Shop.PurchasePrice"}}</label><input type="number" id="{{rootId}}-price" name="system.price" value="{{system.price}}" min="0" /></div>
+      <div class="form-group"><label for="{{rootId}}-sell">{{localize "SMT.Shop.SalePrice"}}</label><input type="number" id="{{rootId}}-sell" name="system.sellPrice" value="{{system.sellPrice}}" min="0" /></div>
     </div>
     <p class="hint">{{localize "SMT.Shop.BlankPrice"}}</p>
-    <div class="form-group">
-      <label>{{localize "SMT.Acquisition"}}</label>
-      <input type="text" name="system.acquisition" value="{{system.acquisition}}" />
+    <div class="form-row">
+      <div class="form-group">
+        <label for="{{rootId}}-acquisition">{{localize "SMT.Acquisition"}}</label>
+        <input type="text" id="{{rootId}}-acquisition" name="system.acquisition" value="{{system.acquisition}}" />
+      </div>
+      <div class="form-group">
+        <label class="smt-check-label">
+          <input type="checkbox" name="system.isStarter" {{#if system.isStarter}}checked{{/if}} />
+          {{localize "SMT.Starter"}}
+        </label>
+      </div>
     </div>
 
-    <div class="form-group">
-      <label>
-        <input type="checkbox" name="system.isStarter" {{#if system.isStarter}}checked{{/if}} />
-        {{localize "SMT.Starter"}}
-      </label>
-    </div>
-
-    <h3>{{localize "SMT.StatBonuses"}}</h3>
+    <h3 class="section-title">{{localize "SMT.StatBonuses"}}</h3>
     <div class="stat-bonuses-grid">
       {{#each statKeys as |stat|}}
       <div class="form-group">
-        <label>{{localize (lookup @root.statLabels stat)}}</label>
-        <input type="number" name="system.statBonuses.{{stat}}" value="{{lookup ../system.statBonuses stat}}" />
+        <label for="{{@root.rootId}}-bonus-{{stat}}">{{localize (lookup @root.statLabels stat)}}</label>
+        <input type="number" id="{{@root.rootId}}-bonus-{{stat}}" name="system.statBonuses.{{stat}}" value="{{lookup ../system.statBonuses stat}}" />
       </div>
       {{/each}}
     </div>
 
-    <h3>{{localize "SMT.Affinities"}}</h3>
+    <h3 class="section-title">{{localize "SMT.Affinities"}}</h3>
     <div class="affinities-grid">
       {{#each affinityEntries as |entry|}}
       <div class="affinity-cell {{entry.rating}}">
-        <label>{{localize entry.label}}</label>
-        <select name="system.affinities.{{entry.key}}">
+        <label for="{{@root.rootId}}-aff-{{entry.key}}">{{localize entry.label}}</label>
+        <select id="{{@root.rootId}}-aff-{{entry.key}}" name="system.affinities.{{entry.key}}">
           {{#each @root.affinityChoices as |label key|}}
             <option value="{{key}}" {{#if (eq key entry.rating)}}selected{{/if}}>{{localize label}}</option>
           {{/each}}
@@ -48,12 +51,12 @@
       {{/each}}
     </div>
 
-    <h3>{{localize "SMT.AffinityCategories"}}</h3>
+    <h3 class="section-title">{{localize "SMT.AffinityCategories"}}</h3>
     <div class="affinities-grid">
       {{#each categoryAffinityEntries as |entry|}}
       <div class="affinity-cell {{entry.rating}}">
-        <label>{{localize entry.label}}</label>
-        <select name="system.categoryAffinities.{{entry.key}}">
+        <label for="{{@root.rootId}}-cat-{{entry.key}}">{{localize entry.label}}</label>
+        <select id="{{@root.rootId}}-cat-{{entry.key}}" name="system.categoryAffinities.{{entry.key}}">
           {{#each @root.affinityChoices as |label key|}}
             <option value="{{key}}" {{#if (eq key entry.rating)}}selected{{/if}}>{{localize label}}</option>
           {{/each}}
@@ -62,22 +65,22 @@
       {{/each}}
     </div>
 
-    <h3>{{localize "SMT.SkillList"}}</h3>
+    <h3 class="section-title">{{localize "SMT.SkillList"}}</h3>
     <div class="skill-list-editor">
       {{#each system.skillList as |entry idx|}}
       <div class="skill-entry">
-        <input type="text" name="system.skillList.{{idx}}.skillName" value="{{entry.skillName}}" placeholder="{{localize 'SMT.SkillName'}}" />
-        <label>{{localize "SMT.LVShort"}}</label>
-        <input type="number" name="system.skillList.{{idx}}.learnLevel" value="{{entry.learnLevel}}" min="1" />
-        <a class="item-control" data-action="removeSkillRow" data-index="{{idx}}" data-tooltip="{{localize 'SMT.RemoveSkillRow'}}"><i class="fas fa-trash"></i></a>
+        <input type="text" name="system.skillList.{{idx}}.skillName" value="{{entry.skillName}}" placeholder="{{localize 'SMT.SkillName'}}" aria-label="{{localize 'SMT.SkillName'}}" />
+        <label for="{{@root.rootId}}-learn-{{idx}}">{{localize "SMT.LVShort"}}</label>
+        <input type="number" id="{{@root.rootId}}-learn-{{idx}}" name="system.skillList.{{idx}}.learnLevel" value="{{entry.learnLevel}}" min="1" />
+        <button type="button" class="item-control" data-action="removeSkillRow" data-index="{{idx}}" aria-label="{{localize 'SMT.RemoveSkillRow'}}" data-tooltip="{{localize 'SMT.RemoveSkillRow'}}"><i class="fas fa-trash" inert></i></button>
       </div>
       {{/each}}
-      <a class="add-item-btn" data-action="addSkillRow"><i class="fas fa-plus"></i> {{localize "SMT.AddSkillRow"}}</a>
+      <button type="button" class="add-item-btn" data-action="addSkillRow"><i class="fas fa-plus" inert></i> {{localize "SMT.AddSkillRow"}}</button>
     </div>
 
     <div class="form-group full-width">
-      <label>{{localize "SMT.Description"}}</label>
-      <textarea name="system.description" rows="3">{{system.description}}</textarea>
+      <label for="{{rootId}}-description">{{localize "SMT.Description"}}</label>
+      <textarea id="{{rootId}}-description" name="system.description" rows="3">{{system.description}}</textarea>
     </div>
   </section>
 </section>

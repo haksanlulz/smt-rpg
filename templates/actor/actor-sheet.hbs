@@ -1,17 +1,20 @@
 <section class="smt-actor-sheet {{actorType}}">
   {{!-- Header --}}
   <header class="sheet-header">
-    <img class="profile-img" src="{{actor.img}}" title="{{actor.name}}" data-action="editImage" />
+    <button type="button" class="profile-img-btn" data-action="editImage" aria-label="{{localize 'SMT.UI.EditPortrait'}}" data-tooltip="{{localize 'SMT.UI.EditPortrait'}}">
+      <img class="profile-img" src="{{actor.img}}" alt="" />
+    </button>
     <div class="header-fields">
       <h1 class="actor-name">
-        <input name="name" type="text" value="{{actor.name}}" placeholder="{{localize 'SMT.Name'}}" />
+        <input type="text" name="name" value="{{actor.name}}" placeholder="{{localize 'SMT.Name'}}" aria-label="{{localize 'SMT.Name'}}" />
       </h1>
       <div class="header-row">
         <span class="actor-class">{{localize classLabel}}</span>
-        {{#if needsInitialization}}<button type="button" data-action="initializeCharacter">{{localize "SMT.Creation.Initialize"}}</button>{{/if}}
+        {{#if needsInitialization}}<button type="button" class="effect-action-btn" data-action="initializeCharacter">{{localize "SMT.Creation.Initialize"}}</button>{{/if}}
         {{#if isHuman}}
           <div class="resource">
-            <select name="system.subclass">
+            <label for="{{rootId}}-subclass">{{localize "SMT.UI.Subclass"}}</label>
+            <select id="{{rootId}}-subclass" name="system.subclass">
               {{#each @root.subclassChoices as |label key|}}
                 <option value="{{key}}" {{#if (eq key ../system.subclass)}}selected{{/if}}>{{localize label}}</option>
               {{/each}}
@@ -20,16 +23,16 @@
         {{/if}}
         {{#if isDemon}}
           <div class="resource">
-            <label>{{localize "SMT.ClanLabel"}}</label>
-            <select name="system.clan">
+            <label for="{{rootId}}-clan">{{localize "SMT.ClanLabel"}}</label>
+            <select id="{{rootId}}-clan" name="system.clan">
               {{#each @root.clanChoices as |label key|}}
                 <option value="{{key}}" {{#if (eq key ../system.clan)}}selected{{/if}}>{{localize label}}</option>
               {{/each}}
             </select>
           </div>
           <div class="resource">
-            <label>{{localize "SMT.FavoredStat"}}</label>
-            <select name="system.favoredStat">
+            <label for="{{rootId}}-favored">{{localize "SMT.FavoredStat"}}</label>
+            <select id="{{rootId}}-favored" name="system.favoredStat">
               <option value="" {{#unless system.favoredStat}}selected{{/unless}}>—</option>
               {{#each @root.statChoices as |label key|}}
                 <option value="{{key}}" {{#if (eq key ../system.favoredStat)}}selected{{/if}}>{{localize label}}</option>
@@ -40,15 +43,15 @@
       </div>
       <div class="header-row resource-row">
         <div class="resource">
-          <label>{{localize "SMT.Level"}}</label>
-          <input type="number" name="system.level" value="{{system.level}}" />
+          <label for="{{rootId}}-level">{{localize "SMT.Level"}}</label>
+          <input type="number" id="{{rootId}}-level" name="system.level" value="{{system.level}}" />
         </div>
         <div class="resource">
-          <label>{{localize "SMT.EXP"}}</label>
-          <input type="number" name="system.exp" value="{{system.exp}}" />
+          <label for="{{rootId}}-exp">{{localize "SMT.EXP"}}</label>
+          <input type="number" id="{{rootId}}-exp" name="system.exp" value="{{system.exp}}" />
         </div>
         <div class="resource">
-          <label>{{localize "SMT.Next"}}</label>
+          <span class="resource-label">{{localize "SMT.Next"}}</span>
           <span class="{{#if system.canLevelUp}}exp-ready{{/if}}">{{system.expNext}}</span>
         </div>
         {{!-- EXP-ready level-up control (p.48); shown once canLevelUp. --}}
@@ -56,184 +59,210 @@
         <div class="resource level-up">
           <button type="button" class="level-up-btn" data-action="levelUp"
             data-tooltip="{{localize 'SMT.LevelUp.Hint'}}">
-            <i class="fas fa-arrow-up"></i> {{#if pendingLevelEvent}}{{localize "SMT.LevelEvent.Retry"}}{{else}}{{localize "SMT.LevelUp.Action"}}{{/if}}
+            <i class="fas fa-arrow-up" inert></i> {{#if pendingLevelEvent}}{{localize "SMT.LevelEvent.Retry"}}{{else}}{{localize "SMT.LevelUp.Action"}}{{/if}}
           </button>
         </div>
         {{/if}}
         <div class="resource">
-          <label>{{localize "SMT.Macca"}}</label>
-          <input type="number" name="system.macca" value="{{system.macca}}" />
+          <label for="{{rootId}}-macca">{{localize "SMT.Macca"}}</label>
+          <input type="number" id="{{rootId}}-macca" name="system.macca" value="{{system.macca}}" />
         </div>
       </div>
       {{> "systems/smt-rpg/templates/actor/partials/conditions.hbs"}}
     </div>
   </header>
 
-  {{!-- Navigation Tabs --}}
-  <nav class="sheet-tabs tabs" data-group="primary">
-    <a class="item {{#if (eq activeTab 'combat')}}active{{/if}}" data-tab="combat" data-group="primary" data-action="switchTab">{{localize "SMT.Tab.Combat"}}</a>
-    <a class="item {{#if (eq activeTab 'skills')}}active{{/if}}" data-tab="skills" data-group="primary" data-action="switchTab">{{localize "SMT.Tab.Skills"}}</a>
+  {{!-- Navigation Tabs. Buttons, so keyboard users reach them; core's changeTab sets
+        aria-pressed on button tabs. --}}
+  <nav class="sheet-tabs tabs" data-group="primary" aria-label="{{localize 'SMT.UI.SheetSections'}}">
+    <button type="button" class="item {{#if (eq activeTab 'combat')}}active{{/if}}" data-tab="combat" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-combat" aria-pressed="{{#if (eq activeTab 'combat')}}true{{else}}false{{/if}}">{{localize "SMT.Tab.Combat"}}</button>
+    <button type="button" class="item {{#if (eq activeTab 'skills')}}active{{/if}}" data-tab="skills" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-skills" aria-pressed="{{#if (eq activeTab 'skills')}}true{{else}}false{{/if}}">{{localize "SMT.Tab.Skills"}}</button>
     {{#if isFiend}}
-      <a class="item {{#if (eq activeTab 'magatama')}}active{{/if}}" data-tab="magatama" data-group="primary" data-action="switchTab">{{localize "SMT.Tab.Magatama"}}</a>
+      <button type="button" class="item {{#if (eq activeTab 'magatama')}}active{{/if}}" data-tab="magatama" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-magatama" aria-pressed="{{#if (eq activeTab 'magatama')}}true{{else}}false{{/if}}">{{localize "SMT.Tab.Magatama"}}</button>
     {{/if}}
     {{#if showGear}}
-      <a class="item {{#if (eq activeTab 'gear')}}active{{/if}}" data-tab="gear" data-group="primary" data-action="switchTab">{{localize "SMT.Tab.Gear"}}</a>
+      <button type="button" class="item {{#if (eq activeTab 'gear')}}active{{/if}}" data-tab="gear" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-gear" aria-pressed="{{#if (eq activeTab 'gear')}}true{{else}}false{{/if}}">{{localize "SMT.Tab.Gear"}}</button>
     {{/if}}
-    <a class="item {{#if (eq activeTab 'inventory')}}active{{/if}}" data-tab="inventory" data-group="primary" data-action="switchTab">{{localize "SMT.Tab.Inventory"}}</a>
-    <a class="item {{#if (eq activeTab 'effects')}}active{{/if}}" data-tab="effects" data-group="primary" data-action="switchTab">{{localize "SMT.Tab.Effects"}}</a>
-    <a class="item {{#if (eq activeTab 'bio')}}active{{/if}}" data-tab="bio" data-group="primary" data-action="switchTab">{{localize "SMT.Tab.Bio"}}</a>
+    <button type="button" class="item {{#if (eq activeTab 'inventory')}}active{{/if}}" data-tab="inventory" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-inventory" aria-pressed="{{#if (eq activeTab 'inventory')}}true{{else}}false{{/if}}">{{localize "SMT.Tab.Inventory"}}</button>
+    <button type="button" class="item {{#if (eq activeTab 'effects')}}active{{/if}}" data-tab="effects" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-effects" aria-pressed="{{#if (eq activeTab 'effects')}}true{{else}}false{{/if}}">{{localize "SMT.Tab.Effects"}}</button>
+    <button type="button" class="item {{#if (eq activeTab 'bio')}}active{{/if}}" data-tab="bio" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-bio" aria-pressed="{{#if (eq activeTab 'bio')}}true{{else}}false{{/if}}">{{localize "SMT.Tab.Bio"}}</button>
   </nav>
 
   {{!-- Tab Content --}}
   <section class="sheet-body">
 
     {{!-- COMBAT TAB --}}
-    <div class="tab combat {{#if (eq activeTab 'combat')}}active{{/if}}" data-tab="combat" data-group="primary">
+    <div class="tab combat {{#if (eq activeTab 'combat')}}active{{/if}}" id="{{rootId}}-tab-combat" data-tab="combat" data-group="primary">
       {{> "systems/smt-rpg/templates/actor/partials/combat.hbs"}}
       {{> "systems/smt-rpg/templates/actor/partials/stats.hbs"}}
       {{> "systems/smt-rpg/templates/actor/partials/affinities.hbs"}}
     </div>
 
     {{!-- SKILLS TAB --}}
-    <div class="tab skills {{#if (eq activeTab 'skills')}}active{{/if}}" data-tab="skills" data-group="primary">
+    <div class="tab skills {{#if (eq activeTab 'skills')}}active{{/if}}" id="{{rootId}}-tab-skills" data-tab="skills" data-group="primary">
       {{> "systems/smt-rpg/templates/actor/partials/skills.hbs"}}
       {{#if showManualSubclassSkills}}
-      <fieldset>
+      <fieldset class="subclass-schedule">
         <legend>{{localize "SMT.Creation.SubclassSchedule"}} ({{localize subclassLabel}})</legend>
         {{#each subclassSkillRows as |row idx|}}
         <div class="form-group">
-          <label>{{localize "SMT.SkillName"}} <input name="system.subclassSkills.{{@root.system.subclass}}.{{idx}}.name" value="{{row.name}}" /></label>
+          <label>{{localize "SMT.SkillName"}} <input type="text" name="system.subclassSkills.{{@root.system.subclass}}.{{idx}}.name" value="{{row.name}}" /></label>
           <label>{{localize "SMT.Level"}} <input type="number" name="system.subclassSkills.{{@root.system.subclass}}.{{idx}}.level" value="{{row.level}}" min="1" max="100" /></label>
-          <button type="button" data-action="removeSubclassSkill" data-index="{{idx}}" data-subclass="{{@root.system.subclass}}" aria-label="{{localize 'SMT.RemoveSkillRow'}}"><i class="fas fa-trash"></i></button>
+          <button type="button" class="item-control" data-action="removeSubclassSkill" data-index="{{idx}}" data-subclass="{{@root.system.subclass}}" aria-label="{{localize 'SMT.RemoveSkillRow'}}" data-tooltip="{{localize 'SMT.RemoveSkillRow'}}"><i class="fas fa-trash" inert></i></button>
         </div>
         {{/each}}
-        <button type="button" data-action="addSubclassSkill" data-subclass="{{system.subclass}}"><i class="fas fa-plus"></i> {{localize "SMT.AddSkillRow"}}</button>
+        <button type="button" class="add-item-btn" data-action="addSubclassSkill" data-subclass="{{system.subclass}}"><i class="fas fa-plus" inert></i> {{localize "SMT.AddSkillRow"}}</button>
       </fieldset>
       {{/if}}
     </div>
 
     {{!-- MAGATAMA TAB (Fiend only) --}}
     {{#if isFiend}}
-    <div class="tab magatama {{#if (eq activeTab 'magatama')}}active{{/if}}" data-tab="magatama" data-group="primary">
-      <a class="add-item-btn" data-action="createItem" data-type="magatama"><i class="fas fa-plus"></i> {{localize "SMT.AddMagatama"}}</a>
-      <div class="items-list">
-        <div class="items-header">
-          <span class="item-name">{{localize "SMT.Name"}}</span>
-          <span class="item-detail">{{localize "SMT.Magatama.Ingested"}}</span>
-          <span class="item-detail">{{localize "SMT.Active"}}</span>
-          <span class="item-controls"></span>
-        </div>
-        {{#each magatamas as |mag|}}
-        <div class="item" data-item-id="{{mag._id}}">
-          <span class="item-name clickable" data-action="viewItem">{{mag.name}}</span>
-          <span class="item-detail"><input type="checkbox" data-action="toggleIngested" {{checked mag.isIngested}} /></span>
-          <span class="item-detail">
-            {{!-- Wrapped in a label so the whole cell is a hit target, not just the
-                  ~13px control. --}}
-            <label class="smt-active-toggle">
-              <input type="radio" data-action="activateMagatama" value="{{mag._id}}" {{#unless mag.isIngested}}disabled{{/unless}}
-                {{#if (eq mag._id ../system.activeMagatama)}}checked{{/if}} />
-            </label>
-          </span>
-          <span class="item-controls">
-            <a class="item-control" data-action="transferItem" title="{{localize 'SMT.Inventory.Transfer'}}"><i class="fas fa-hand-holding"></i></a>
-            <a class="item-control" data-action="editItem" title="{{localize 'SMT.ItemControl.Edit'}}"><i class="fas fa-edit"></i></a>
-            <a class="item-control" data-action="deleteItem" title="{{localize 'SMT.ItemControl.Delete'}}"><i class="fas fa-trash"></i></a>
-          </span>
-        </div>
-        {{/each}}
+    <div class="tab magatama {{#if (eq activeTab 'magatama')}}active{{/if}}" id="{{rootId}}-tab-magatama" data-tab="magatama" data-group="primary">
+      <div class="list-actions">
+        <button type="button" class="add-item-btn" data-action="createItem" data-type="magatama"><i class="fas fa-plus" inert></i> {{localize "SMT.AddMagatama"}}</button>
       </div>
+      <table class="items-table">
+        <thead>
+          <tr>
+            <th scope="col" class="item-name">{{localize "SMT.Name"}}</th>
+            <th scope="col">{{localize "SMT.Magatama.Ingested"}}</th>
+            <th scope="col">{{localize "SMT.Active"}}</th>
+            <th scope="col" class="item-controls"><span class="smt-visually-hidden">{{localize "SMT.UI.Actions"}}</span></th>
+          </tr>
+        </thead>
+        <tbody>
+        {{#each magatamas as |mag|}}
+        <tr data-item-id="{{mag._id}}">
+          <th scope="row" class="item-name"><button type="button" class="smt-link" data-action="viewItem">{{mag.name}}</button></th>
+          <td><input type="checkbox" data-action="toggleIngested" {{checked mag.isIngested}} aria-label="{{localize 'SMT.UI.IngestedOf' name=mag.name}}" /></td>
+          <td>
+            {{!-- The whole cell is the hit target, not just the ~15px control. The group name
+                  is per-sheet and outside the form's fields, so it groups the radios without
+                  being submitted. --}}
+            <label class="smt-active-toggle">
+              <input type="radio" name="{{@root.rootId}}-active-magatama" form="{{@root.rootId}}-no-form" data-action="activateMagatama" value="{{mag._id}}" {{#unless mag.isIngested}}disabled{{/unless}}
+                {{#if (eq mag._id ../system.activeMagatama)}}checked{{/if}} aria-label="{{localize 'SMT.UI.ActiveOf' name=mag.name}}" />
+            </label>
+          </td>
+          <td class="item-controls">
+            <button type="button" class="item-control" data-action="transferItem" aria-label="{{localize 'SMT.Inventory.Transfer'}}" data-tooltip="{{localize 'SMT.Inventory.Transfer'}}"><i class="fas fa-hand-holding" inert></i></button>
+            <button type="button" class="item-control" data-action="editItem" aria-label="{{localize 'SMT.ItemControl.Edit'}}" data-tooltip="{{localize 'SMT.ItemControl.Edit'}}"><i class="fas fa-edit" inert></i></button>
+            <button type="button" class="item-control" data-action="deleteItem" aria-label="{{localize 'SMT.ItemControl.Delete'}}" data-tooltip="{{localize 'SMT.ItemControl.Delete'}}"><i class="fas fa-trash" inert></i></button>
+          </td>
+        </tr>
+        {{else}}
+        <tr class="items-empty"><td colspan="4">{{localize "SMT.UI.NoMagatama"}}</td></tr>
+        {{/each}}
+        </tbody>
+      </table>
     </div>
     {{/if}}
 
     {{!-- Gear may be carried by all classes; only humans can equip it. --}}
     {{#if showGear}}
-    <div class="tab gear {{#if (eq activeTab 'gear')}}active{{/if}}" data-tab="gear" data-group="primary">
-      <a class="add-item-btn" data-action="createItem" data-type="gear"><i class="fas fa-plus"></i> {{localize "SMT.AddGear"}}</a>
-      <div class="items-list">
-        <div class="items-header">
-          <span class="item-name">{{localize "SMT.Name"}}</span>
-          <span class="item-detail">{{localize "SMT.GearType.Label"}}</span>
-          <span class="item-detail">{{localize "SMT.Power"}}</span>
-          <span class="item-detail">{{localize "SMT.Equipped"}}</span>
-          <span class="item-controls"></span>
-        </div>
-        {{#each gear as |item|}}
-        <div class="item" data-item-id="{{item._id}}">
-          <span class="item-name clickable" data-action="viewItem">{{item.name}}</span>
-          <span class="item-detail">{{localize (lookup @root.gearTypeLabels item.system.gearType)}}</span>
-          <span class="item-detail">{{item.system.powerBonus}}</span>
-          <span class="item-detail">
-            {{#if @root.isHuman}}<input type="checkbox" data-action="toggleEquip" {{#if item.system.equipped}}checked{{/if}} />{{else}}{{localize "SMT.Gear.Carried"}}{{/if}}
-          </span>
-          <span class="item-controls">
-            <a class="item-control" data-action="transferItem" title="{{localize 'SMT.Inventory.Transfer'}}"><i class="fas fa-hand-holding"></i></a>
-            <a class="item-control" data-action="editItem" title="{{localize 'SMT.ItemControl.Edit'}}"><i class="fas fa-edit"></i></a>
-            <a class="item-control" data-action="deleteItem" title="{{localize 'SMT.ItemControl.Delete'}}"><i class="fas fa-trash"></i></a>
-          </span>
-        </div>
-        {{/each}}
+    <div class="tab gear {{#if (eq activeTab 'gear')}}active{{/if}}" id="{{rootId}}-tab-gear" data-tab="gear" data-group="primary">
+      <div class="list-actions">
+        <button type="button" class="add-item-btn" data-action="createItem" data-type="gear"><i class="fas fa-plus" inert></i> {{localize "SMT.AddGear"}}</button>
       </div>
+      <table class="items-table">
+        <thead>
+          <tr>
+            <th scope="col" class="item-name">{{localize "SMT.Name"}}</th>
+            <th scope="col">{{localize "SMT.GearType.Label"}}</th>
+            <th scope="col">{{localize "SMT.Power"}}</th>
+            <th scope="col">{{localize "SMT.Equipped"}}</th>
+            <th scope="col" class="item-controls"><span class="smt-visually-hidden">{{localize "SMT.UI.Actions"}}</span></th>
+          </tr>
+        </thead>
+        <tbody>
+        {{#each gear as |item|}}
+        <tr data-item-id="{{item._id}}">
+          <th scope="row" class="item-name"><button type="button" class="smt-link" data-action="viewItem">{{item.name}}</button></th>
+          <td>{{localize (lookup @root.gearTypeLabels item.system.gearType)}}</td>
+          <td>{{item.system.powerBonus}}</td>
+          <td>
+            {{#if @root.isHuman}}<input type="checkbox" data-action="toggleEquip" {{#if item.system.equipped}}checked{{/if}} aria-label="{{localize 'SMT.UI.EquippedOf' name=item.name}}" />{{else}}{{localize "SMT.Gear.Carried"}}{{/if}}
+          </td>
+          <td class="item-controls">
+            <button type="button" class="item-control" data-action="transferItem" aria-label="{{localize 'SMT.Inventory.Transfer'}}" data-tooltip="{{localize 'SMT.Inventory.Transfer'}}"><i class="fas fa-hand-holding" inert></i></button>
+            <button type="button" class="item-control" data-action="editItem" aria-label="{{localize 'SMT.ItemControl.Edit'}}" data-tooltip="{{localize 'SMT.ItemControl.Edit'}}"><i class="fas fa-edit" inert></i></button>
+            <button type="button" class="item-control" data-action="deleteItem" aria-label="{{localize 'SMT.ItemControl.Delete'}}" data-tooltip="{{localize 'SMT.ItemControl.Delete'}}"><i class="fas fa-trash" inert></i></button>
+          </td>
+        </tr>
+        {{else}}
+        <tr class="items-empty"><td colspan="5">{{localize "SMT.UI.NoGear"}}</td></tr>
+        {{/each}}
+        </tbody>
+      </table>
     </div>
     {{/if}}
 
     {{!-- INVENTORY TAB --}}
-    <div class="tab inventory {{#if (eq activeTab 'inventory')}}active{{/if}}" data-tab="inventory" data-group="primary">
-      {{#if isDemon}}{{#if isGM}}<label><input type="checkbox" data-action="toggleItemPermission" {{checked itemUseAllowed}} /> {{localize "SMT.ItemUsePermission"}}</label>{{/if}}{{/if}}
-      <a class="add-item-btn" data-action="pickupItem"><i class="fas fa-hand"></i> {{localize "SMT.Inventory.Pickup"}}</a>
-      {{#if isGM}}
-      <a class="add-item-btn" data-action="buyItems"><i class="fas fa-coins"></i> {{localize "SMT.Inventory.Buy"}}</a>
-      <a class="add-item-btn" data-action="sellItems"><i class="fas fa-coins"></i> {{localize "SMT.Inventory.Sell"}}</a>
-      {{/if}}
-      <a class="add-item-btn" data-action="createItem" data-type="consumable"><i class="fas fa-plus"></i> {{localize "SMT.AddItem"}}</a>
-      <div class="items-list">
-        <div class="items-header">
-          <span class="item-name">{{localize "SMT.Name"}}</span>
-          <span class="item-detail">{{localize "SMT.Type"}}</span>
-          <span class="item-detail">{{localize "SMT.Quantity"}}</span>
-          <span class="item-controls"></span>
-        </div>
-        {{#each consumables as |item|}}
-        <div class="item" data-item-id="{{item._id}}">
-          <span class="item-name clickable" data-action="viewItem">{{item.name}}</span>
-          <span class="item-detail">{{localize (lookup @root.consumableTypeLabels item.system.consumableType)}}</span>
-          <span class="item-detail">
-            <input type="number" value="{{item.system.quantity}}" data-quantity-input min="0" />
-          </span>
-          <span class="item-controls">
-            <a class="item-control" data-action="useItem" title="{{localize 'SMT.ItemControl.Use'}}"><i class="fas fa-flask"></i></a>
-            <a class="item-control" data-action="useItemMulti" title="{{localize 'SMT.MultiAction.Title'}}"><i class="fas fa-layer-group"></i></a>
-            <a class="item-control" data-action="transferItem" title="{{localize 'SMT.Inventory.Transfer'}}"><i class="fas fa-hand-holding"></i></a>
-            <a class="item-control" data-action="editItem" title="{{localize 'SMT.ItemControl.Edit'}}"><i class="fas fa-edit"></i></a>
-            <a class="item-control" data-action="deleteItem" title="{{localize 'SMT.ItemControl.Delete'}}"><i class="fas fa-trash"></i></a>
-          </span>
-        </div>
-        {{/each}}
+    <div class="tab inventory {{#if (eq activeTab 'inventory')}}active{{/if}}" id="{{rootId}}-tab-inventory" data-tab="inventory" data-group="primary">
+      {{#if isDemon}}{{#if isGM}}<label class="smt-check-label"><input type="checkbox" data-action="toggleItemPermission" {{checked itemUseAllowed}} /> {{localize "SMT.ItemUsePermission"}}</label>{{/if}}{{/if}}
+      <div class="list-actions">
+        <button type="button" class="add-item-btn" data-action="pickupItem"><i class="fas fa-hand" inert></i> {{localize "SMT.Inventory.Pickup"}}</button>
+        {{#if isGM}}
+        <button type="button" class="add-item-btn" data-action="buyItems"><i class="fas fa-coins" inert></i> {{localize "SMT.Inventory.Buy"}}</button>
+        <button type="button" class="add-item-btn" data-action="sellItems"><i class="fas fa-coins" inert></i> {{localize "SMT.Inventory.Sell"}}</button>
+        {{/if}}
+        <button type="button" class="add-item-btn" data-action="createItem" data-type="consumable"><i class="fas fa-plus" inert></i> {{localize "SMT.AddItem"}}</button>
       </div>
+      <table class="items-table">
+        <thead>
+          <tr>
+            <th scope="col" class="item-name">{{localize "SMT.Name"}}</th>
+            <th scope="col">{{localize "SMT.Type"}}</th>
+            <th scope="col">{{localize "SMT.Quantity"}}</th>
+            <th scope="col" class="item-controls"><span class="smt-visually-hidden">{{localize "SMT.UI.Actions"}}</span></th>
+          </tr>
+        </thead>
+        <tbody>
+        {{#each consumables as |item|}}
+        <tr data-item-id="{{item._id}}">
+          <th scope="row" class="item-name"><button type="button" class="smt-link" data-action="viewItem">{{item.name}}</button></th>
+          <td>{{localize (lookup @root.consumableTypeLabels item.system.consumableType)}}</td>
+          <td>
+            <input type="number" value="{{item.system.quantity}}" data-quantity-input min="0" aria-label="{{localize 'SMT.UI.QuantityOf' name=item.name}}" />
+          </td>
+          <td class="item-controls">
+            <button type="button" class="item-control" data-action="useItem" aria-label="{{localize 'SMT.ItemControl.Use'}}" data-tooltip="{{localize 'SMT.ItemControl.Use'}}"><i class="fas fa-flask" inert></i></button>
+            <button type="button" class="item-control" data-action="useItemMulti" aria-label="{{localize 'SMT.MultiAction.Title'}}" data-tooltip="{{localize 'SMT.MultiAction.Title'}}"><i class="fas fa-layer-group" inert></i></button>
+            <button type="button" class="item-control" data-action="transferItem" aria-label="{{localize 'SMT.Inventory.Transfer'}}" data-tooltip="{{localize 'SMT.Inventory.Transfer'}}"><i class="fas fa-hand-holding" inert></i></button>
+            <button type="button" class="item-control" data-action="editItem" aria-label="{{localize 'SMT.ItemControl.Edit'}}" data-tooltip="{{localize 'SMT.ItemControl.Edit'}}"><i class="fas fa-edit" inert></i></button>
+            <button type="button" class="item-control" data-action="deleteItem" aria-label="{{localize 'SMT.ItemControl.Delete'}}" data-tooltip="{{localize 'SMT.ItemControl.Delete'}}"><i class="fas fa-trash" inert></i></button>
+          </td>
+        </tr>
+        {{else}}
+        <tr class="items-empty"><td colspan="4">{{localize "SMT.UI.NoItems"}}</td></tr>
+        {{/each}}
+        </tbody>
+      </table>
     </div>
 
     {{!-- EFFECTS TAB --}}
-    <div class="tab effects {{#if (eq activeTab 'effects')}}active{{/if}}" data-tab="effects" data-group="primary">
+    <div class="tab effects {{#if (eq activeTab 'effects')}}active{{/if}}" id="{{rootId}}-tab-effects" data-tab="effects" data-group="primary">
       {{> "systems/smt-rpg/templates/actor/partials/effects.hbs"}}
     </div>
 
     {{!-- BIO TAB --}}
-    <div class="tab bio {{#if (eq activeTab 'bio')}}active{{/if}}" data-tab="bio" data-group="primary">
+    <div class="tab bio {{#if (eq activeTab 'bio')}}active{{/if}}" id="{{rootId}}-tab-bio" data-tab="bio" data-group="primary">
       {{#if isDemon}}
       <div class="npc-behavior">
         <h3>{{localize "SMT.Behavior"}}</h3>
         <div class="form-row">
           <div class="form-group">
-            <label>{{localize "SMT.Personality"}}</label>
-            <input type="text" name="system.behavior.personality" value="{{system.behavior.personality}}" />
+            <label for="{{rootId}}-personality">{{localize "SMT.Personality"}}</label>
+            <input type="text" id="{{rootId}}-personality" name="system.behavior.personality" value="{{system.behavior.personality}}" />
           </div>
           <div class="form-group">
-            <label>{{localize "SMT.Gender"}}</label>
-            <input type="text" name="system.behavior.gender" value="{{system.behavior.gender}}" />
+            <label for="{{rootId}}-gender">{{localize "SMT.Gender"}}</label>
+            <input type="text" id="{{rootId}}-gender" name="system.behavior.gender" value="{{system.behavior.gender}}" />
           </div>
           <div class="form-group">
-            <label>{{localize "SMT.Age"}}</label>
-            <input type="text" name="system.behavior.age" value="{{system.behavior.age}}" />
+            <label for="{{rootId}}-age">{{localize "SMT.Age"}}</label>
+            <input type="text" id="{{rootId}}-age" name="system.behavior.age" value="{{system.behavior.age}}" />
           </div>
         </div>
       </div>
@@ -241,54 +270,54 @@
         <h3>{{localize "SMT.EvolvePath"}}</h3>
         <div class="form-row">
           <div class="form-group">
-            <label>{{localize "SMT.EvolveDemon"}}</label>
-            <input type="text" name="system.evolvePath.demonName" value="{{system.evolvePath.demonName}}" />
+            <label for="{{rootId}}-evolve-demon">{{localize "SMT.EvolveDemon"}}</label>
+            <input type="text" id="{{rootId}}-evolve-demon" name="system.evolvePath.demonName" value="{{system.evolvePath.demonName}}" />
           </div>
           <div class="form-group">
-            <label>{{localize "SMT.EvolveLevel"}}</label>
-            <input type="number" name="system.evolvePath.level" value="{{system.evolvePath.level}}" min="0" />
+            <label for="{{rootId}}-evolve-level">{{localize "SMT.EvolveLevel"}}</label>
+            <input type="number" id="{{rootId}}-evolve-level" name="system.evolvePath.level" value="{{system.evolvePath.level}}" min="0" />
           </div>
           <div class="form-group">
-            <label>{{localize "SMT.EvolvePartyLevel"}}</label>
-            <input type="number" name="system.evolvePath.partyLevel" value="{{system.evolvePath.partyLevel}}" min="0" />
+            <label for="{{rootId}}-evolve-party">{{localize "SMT.EvolvePartyLevel"}}</label>
+            <input type="number" id="{{rootId}}-evolve-party" name="system.evolvePath.partyLevel" value="{{system.evolvePath.partyLevel}}" min="0" />
           </div>
         </div>
       </div>
       {{/if}}
       <div class="bio-fields">
         <div class="form-group full-width">
-          <label>{{localize "SMT.Background"}} 1</label>
-          <div class="editor-container">
+          <span class="field-label">{{localize "SMT.Background"}} 1</span>
+          <div class="smt-editor-frame">
             <prose-mirror name="system.background1" value="{{system.background1}}" button="true" toggled="false">{{{enriched.background1}}}</prose-mirror>
           </div>
         </div>
         <div class="form-group full-width">
-          <label>{{localize "SMT.Background"}} 2</label>
-          <div class="editor-container">
+          <span class="field-label">{{localize "SMT.Background"}} 2</span>
+          <div class="smt-editor-frame">
             <prose-mirror name="system.background2" value="{{system.background2}}" button="true" toggled="false">{{{enriched.background2}}}</prose-mirror>
           </div>
         </div>
         <div class="form-group full-width">
-          <label>{{localize "SMT.Goal"}}</label>
-          <div class="editor-container">
+          <span class="field-label">{{localize "SMT.Goal"}}</span>
+          <div class="smt-editor-frame">
             <prose-mirror name="system.goal" value="{{system.goal}}" button="true" toggled="false">{{{enriched.goal}}}</prose-mirror>
           </div>
         </div>
         <div class="form-group full-width">
-          <label>{{localize "SMT.Contacts"}}</label>
-          <div class="editor-container">
+          <span class="field-label">{{localize "SMT.Contacts"}}</span>
+          <div class="smt-editor-frame">
             <prose-mirror name="system.contacts" value="{{system.contacts}}" button="true" toggled="false">{{{enriched.contacts}}}</prose-mirror>
           </div>
         </div>
         <div class="form-group full-width">
-          <label>{{localize "SMT.Bonds"}}</label>
-          <div class="editor-container">
+          <span class="field-label">{{localize "SMT.Bonds"}}</span>
+          <div class="smt-editor-frame">
             <prose-mirror name="system.bonds" value="{{system.bonds}}" button="true" toggled="false">{{{enriched.bonds}}}</prose-mirror>
           </div>
         </div>
         <div class="form-group full-width">
-          <label>{{localize "SMT.Notes"}}</label>
-          <div class="editor-container large">
+          <span class="field-label">{{localize "SMT.Notes"}}</span>
+          <div class="smt-editor-frame large">
             <prose-mirror name="system.notes" value="{{system.notes}}" button="true" toggled="false">{{{enriched.notes}}}</prose-mirror>
           </div>
         </div>
