@@ -9,6 +9,7 @@ import {
 import { actionState, spendActions, turnKey, sameActor } from "../helpers/actions.mjs";
 import { usesFixedPower, explodingPowerDice } from "../helpers/power.mjs";
 import { canUseFate } from "../helpers/fate.mjs";
+import { withHitReceipt } from "../helpers/hit-receipts.mjs";
 
 // Cap on any single HP delta, guarding against NaN/Infinity or corrupted flag values.
 const MAX_HP_DELTA = 1_000_000;
@@ -603,7 +604,7 @@ export default class SMTActor extends Actor {
     return result;
   }
 
-  async _applyDamageNow({ rawPower, element, isPhysical, isCritical, attacker, skillName, dodgeFumble = false, damageMultiplier = 1, fractional = null, fpImmune = false, drains = null, resistanceOverride = null }, after = null) {
+  async _applyDamageNow({ rawPower, element, isPhysical, isCritical, attacker, skillName, dodgeFumble = false, damageMultiplier = 1, fractional = null, fpImmune = false, drains = null, resistanceOverride = null, receipt = null }, after = null) {
     const later = async fn => { if (after) after.push(fn); else await fn(); };
     const onAttacker = fn => later(() => queueDamage(attacker, fn));
     rawPower = SMTActor.#clampHpDelta(rawPower);
@@ -657,6 +658,17 @@ export default class SMTActor extends Actor {
       if (mitigation.spent) result.fateMitigation = game.i18n.format("SMT.Combat.FateSpent", mitigation);
     }
     let hpBefore = null;
+    // `receipt` names the attack row this hit belongs to. It rides the target's own
+    // write, so the HP change and the record that it happened land together.
+    let stamped = !receipt;
+    const stamp = hpDealt => {
+      if (stamped) return {};
+      stamped = true;
+      return withHitReceipt(this, { ...receipt, hpDealt,
+        isNull: !!result.isNull, isDrain: !!result.isDrain, isRepel: !!result.isRepel,
+        finalDamage: result.finalDamage ?? 0, drainedAmount: result.drainedAmount ?? 0,
+        reflectedDamage: result.reflectedDamage ?? 0 });
+    };
 
     if (CONFIG.SMT.debug) console.log("smt-rpg | Damage Calculation", {
       attacker: attacker?.name, target: this.name, skillName,
@@ -696,7 +708,7 @@ export default class SMTActor extends Actor {
       const healAmount = SMTActor.#clampHpDelta(result.drainedAmount);
       const newHp = Math.min(this.system.hp.value + healAmount, this.system.hp.max);
       chatData.healedAmount = newHp - this.system.hp.value;
-      await this.update({ "system.hp.value": newHp });
+      await this.update({ "system.hp.value": newHp, ...stamp(0) });
     } else if (result.isRepel) {
       if (attacker) await onAttacker(async () => {
         const { mitigateIncomingDamage } = await import("../helpers/damage-mitigation.mjs");
@@ -749,6 +761,7 @@ export default class SMTActor extends Actor {
       }
       update["system.hp.value"] = newHp;
       if (newHp <= 0) update["system.deathAilment"] = true;
+      Object.assign(update, stamp(Math.max(0, hpBefore - newHp)));
       // Damage wakes Sleep etc. (p.66); folded into the same write.
       if (CONFIG.SMT.wakeOnDamageAilments.includes(this.system.ailment)) {
         const ailmentLabel = game.i18n.localize(CONFIG.SMT.ailments[this.system.ailment] ?? this.system.ailment);
@@ -768,7 +781,7 @@ export default class SMTActor extends Actor {
         hpDealt, mpBefore: this.system.mp.value, finalDamage: result.finalDamage,
         drainsHP: !!drains.hp, drainsMP: !!drains.mp
       });
-      if (mpDrained > 0) await this.update({ "system.mp.value": this.system.mp.value - mpDrained });
+      if (mpDrained > 0) await this.update({ "system.mp.value": this.system.mp.value - mpDrained, ...stamp(hpDealt) });
       if (hpDrained > 0 || mpDrained > 0) await onAttacker(async () => {
         const attackerUpdate = {};
         if (hpDrained > 0) {
@@ -785,6 +798,9 @@ export default class SMTActor extends Actor {
         await attacker.update(attackerUpdate);
       });
     }
+
+    // A hit that changed nothing on the target (null, repel) still records its row.
+    if (!stamped) await this.update(stamp(0));
 
     // Resulting HP for the card; read after the mutation above.
     chatData.targetHp = this.system.hp.value;

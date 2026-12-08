@@ -29,6 +29,17 @@ const pendingReplies = new Map();
 export async function runRelayedAwait(action, data) {
   if (!validRelayPayload(action, data)) return false;
   if (game.user.isGM) return !!await dispatchRelay(action, data);
+  return requestActiveGM(action, data);
+}
+
+// Hands a GM-side action from a second GM client to the active GM and waits for its
+// answer, so work that must run once (reward payouts) has a single owner.
+export async function runOnActiveGM(action, data) {
+  if (!validRelayPayload(action, data)) return false;
+  return requestActiveGM(action, data);
+}
+
+function requestActiveGM(action, data) {
   const requestedGM = game.users.activeGM;
   if (!requestedGM) return false;
   const requestId = foundry.utils.randomID();
@@ -59,6 +70,7 @@ export const RELAY_ACTIONS = {
   counterAttack: { messageId: "string" },
   negotiationDemand: { messageId: "string", kind: "string" },
   negotiationOutcome: { messageId: "string", outcome: "string" },
+  grantRewards: { combatId: "string", notify: "boolean", resumeOnly: "boolean" },
   negotiationStart: { talkerTokenUuid: "string", targetTokenUuid: "string", skillId: "string", relation: "string", sudden: "boolean" },
   negotiationPay: { messageId: "string", met: "boolean" },
   negotiationConfirm: { messageId: "string" },
@@ -141,7 +153,7 @@ export function authorizedRelay(action, data, senderId) {
   const sender = game.users.get(senderId);
   if (!sender) return false;
   if (sender.isGM) return true;
-  if (["negotiationDemand", "negotiationOutcome"].includes(action)) return false;
+  if (["negotiationDemand", "negotiationOutcome", "grantRewards"].includes(action)) return false;
   const message = "messageId" in data ? game.messages.get(data.messageId) : null;
   if ("messageId" in data && !message) return false;
   const owns = uuid => relayActor(uuid)?.testUserPermission?.(sender, "OWNER") === true;
@@ -360,6 +372,12 @@ async function dispatchRelay(action, data) {
     case "negotiationOutcome": {
       const { resolveNegotiationOutcome } = await import("./negotiation.mjs");
       return resolveNegotiationOutcome(message, data.outcome);
+    }
+    case "grantRewards": {
+      const combat = game.combats.get(data.combatId);
+      if (!combat) return false;
+      const { grantCombatRewards } = await import("./rewards.mjs");
+      return grantCombatRewards(combat, { notifyEmpty: data.notify, resumeOnly: data.resumeOnly });
     }
     case "buffCast": {
       const { applyBuff, postBuffCard } = await import("./effects.mjs");

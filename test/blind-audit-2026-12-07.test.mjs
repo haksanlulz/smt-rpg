@@ -586,5 +586,38 @@ await check("two actors repelling each other's hits at once both resolve", async
   assert.equal(b.system.hp.value, 90);
 });
 
+// --------------------------------------------- a retried attack row resumes, never re-hits
+function attackCard(id, data) {
+  return { id, flags: { "smt-rpg": { attackData: data } },
+    getFlag(_s, k) { return this.flags["smt-rpg"][k]; },
+    async update(changes) { for (const [p, v] of Object.entries(changes)) setProperty(this, p, v); } };
+}
+await check("a retried attack row whose damage already landed does not hit again", async () => {
+  actor("atk24"); const tgt = actor("tgt24");
+  const msg = attackCard("m24", { attackerTokenUuid: "atk24", rawPower: 20, element: "phys", isPhysical: true,
+    isCritical: false, noDodge: true, skillName: "Strike", targets: [{ targetTokenUuid: "tgt24", resolved: false }] });
+  const create = ChatMessage.create; let fail = true;
+  ChatMessage.create = async d => { if (fail) { fail = false; throw new Error("chat down"); } return create(d); };
+  try { await assert.rejects(combat.resolveAttack(msg, 0, true), /chat down/); } finally { ChatMessage.create = create; }
+  assert.equal(tgt.system.hp.value, 80);
+  await combat.resolveAttack(msg, 0, true);
+  assert.equal(tgt.system.hp.value, 80);
+  assert.equal(msg.flags["smt-rpg"].attackData.targets[0].resolved, true);
+});
+await check("a retried row after a failed later stage keeps its first hit", async () => {
+  actor("atk24b"); const tgt = actor("tgt24b");
+  const msg = attackCard("m24b", { attackerTokenUuid: "atk24b", rawPower: 20, element: "phys", isPhysical: true,
+    isCritical: false, noDodge: true, skillName: "Strike", targets: [{ targetTokenUuid: "tgt24b", resolved: false }],
+    riders: { weakensPhys: true } });
+  const create = tgt.createEmbeddedDocuments; let fail = true;
+  tgt.createEmbeddedDocuments = async (...a) => { if (fail) { fail = false; throw new Error("effect write failed"); } return create(...a); };
+  await assert.rejects(combat.resolveAttack(msg, 0, true), /effect write failed/);
+  assert.equal(tgt.system.hp.value, 80);
+  await combat.resolveAttack(msg, 0, true);
+  assert.equal(tgt.system.hp.value, 80);
+  assert.equal(tgt.effects.length, 1);
+  assert.equal(msg.flags["smt-rpg"].attackData.targets[0].resolved, true);
+});
+
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

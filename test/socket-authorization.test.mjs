@@ -54,7 +54,7 @@ await check('every registered action has the correct controlling actor and fails
   for(const[action,spec]of Object.entries(socket.RELAY_ACTIONS)){
     const data=Object.fromEntries(Object.entries(spec).map(([key,type])=>[key,key==='messageId'?'m':key==='index'?0:key.endsWith('TokenUuid')?'own':key==='targetTokenUuids'?['foreign']:type==='number'?1:type==='boolean'?false:'key']));
     castSetup[action]?.(data);
-    const gmOnly=['negotiationDemand','negotiationOutcome'].includes(action);
+    const gmOnly=['negotiationDemand','negotiationOutcome','grantRewards'].includes(action);
     assert.equal(socket.authorizedRelay(action,data,player.id),!gmOnly,action);assert.equal(socket.authorizedRelay(action,data,gm.id),true,`${action} GM`);
     assert.equal(socket.authorizedRelay(action,data,'unknown'),false,`${action} unknown sender`);
     const original=own.testUserPermission;own.testUserPermission=()=>false;

@@ -374,6 +374,13 @@ export async function grantCombatRewards(combat, { notifyEmpty = false, resumeOn
     return false;
   }
   if (!combat) return false;
+  // One GM client pays. The payout lock and the payment plan live in that client, so
+  // a second connected GM hands the request over instead of harvesting the same foes.
+  const activeGM = game.users?.activeGM;
+  if (activeGM && !activeGM.isSelf) {
+    const { runOnActiveGM } = await import("./socket.mjs");
+    return runOnActiveGM("grantRewards", { combatId: combat.id, notify: notifyEmpty, resumeOnly });
+  }
 
   if (_inFlight.has(combat.id)) return false;
   let resolvePayment, rejectPayment;
