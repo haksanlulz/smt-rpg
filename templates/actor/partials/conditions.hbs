@@ -6,35 +6,35 @@
 {{#if conditions.any}}
 <div class="condition-pips">
   {{#if conditions.ailment}}
-    <span class="condition-pip ailment clickable" data-action="clearAilment"
+    <button type="button" class="condition-pip ailment" data-action="clearAilment"
       data-tooltip="{{localize conditions.ailment.label}} — {{localize 'SMT.ClearCondition'}}">
-      <i class="fas fa-skull-crossbones"></i>
+      <i class="fas fa-skull-crossbones" inert></i>
       {{localize conditions.ailment.label}}
-    </span>
+    </button>
     {{#if conditions.ailment.canSave}}
       <button type="button" class="condition-pip ailment-save" data-action="saveAilment"
         data-tooltip="{{localize 'SMT.Save.Hint'}}">
-        <i class="fas fa-dice-d20"></i> {{localize "SMT.Save.Action"}}
+        <i class="fas fa-dice-d20" inert></i> {{localize "SMT.Save.Action"}}
       </button>
     {{/if}}
   {{/if}}
   {{#if conditions.death}}
-    <span class="condition-pip ailment death clickable" data-action="clearDeath"
+    <button type="button" class="condition-pip ailment death" data-action="clearDeath"
       data-tooltip="{{localize 'SMT.Ailment.Death'}} — {{localize 'SMT.ClearCondition'}}">
-      <i class="fas fa-skull"></i>
+      <i class="fas fa-skull" inert></i>
       {{localize "SMT.Ailment.Death"}}
-    </span>
+    </button>
   {{/if}}
   {{#if conditions.curse}}
-    <span class="condition-pip ailment curse clickable" data-action="clearCurse"
+    <button type="button" class="condition-pip ailment curse" data-action="clearCurse"
       data-tooltip="{{localize 'SMT.Ailment.Curse'}} — {{localize 'SMT.ClearCondition'}}">
-      <i class="fas fa-ghost"></i>
+      <i class="fas fa-ghost" inert></i>
       {{localize "SMT.Ailment.Curse"}}
-    </span>
+    </button>
   {{/if}}
   {{#each conditions.marks as |mark|}}
     <span class="condition-pip mark" data-tooltip="{{mark.name}}">
-      <img src="{{mark.img}}" alt="" width="16" height="16" />
+      <img src="{{mark.img}}" alt="{{mark.name}}" width="16" height="16" />
     </span>
   {{/each}}
 </div>

@@ -12,11 +12,13 @@
 import { readdirSync, statSync, mkdirSync, copyFileSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { join, dirname, resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
+import { spawn } from "node:child_process";
+import { tmpdir, availableParallelism } from "node:os";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const SCRATCH = join(tmpdir(), "smt-rpg-mutation-probe");
+// One scratch copy per run, so the control and every mutation can run at once.
+const SCRATCH = join(tmpdir(), `smt-rpg-mutation-probe-${process.pid}`);
+const WORKERS = Math.max(1, Math.min(8, availableParallelism() - 1));
 
 // Only what the contract suite reads. Copying the whole tree would drag the rulebook PDF.
 // `styles` is required even though no scan reads its contents: C6b asserts every
@@ -125,7 +127,7 @@ const MUTATIONS = [
     // exists, which JS accepts and silently lets win.
     rung: "C14b duplicate class member", expect: "C14b",
     apply: (d) => edit(d, "module/documents/actor.mjs", s =>
-      s.replace(/^\}\s*$/m, "  async levelUp() { return null; }\n}\n"))
+      s.replace(/\}\s*$/, "  async levelUp() { return null; }\n}\n"))
   },
   {
     // The 2026-07-28 play report in one line: a class applied by the system with no
@@ -153,30 +155,57 @@ const MUTATIONS = [
   }
 ];
 
-const run = (dir) => {
-  const r = spawnSync(process.execPath, [join(dir, "test/contract.test.mjs")], { cwd: dir, encoding: "utf8" });
-  return { status: r.status, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
-};
+const run = (dir) => new Promise((done) => {
+  const child = spawn(process.execPath, [join(dir, "test/contract.test.mjs")], { cwd: dir });
+  let out = "";
+  child.stdout.on("data", (b) => { out += b; });
+  child.stderr.on("data", (b) => { out += b; });
+  child.on("error", (e) => done({ status: null, out: `${out}${e}` }));
+  child.on("close", (status) => done({ status, out }));
+});
+
+// Each job copies the project into its own folder, plants at most one defect and runs the
+// contract suite there. Results come back in MUTATIONS order whatever order they finish in.
+const jobs = [{ control: true }, ...MUTATIONS];
+const results = new Array(jobs.length);
+let next = 0;
+async function worker() {
+  while (next < jobs.length) {
+    const i = next++;
+    const dir = join(SCRATCH, String(i));
+    try {
+      copyInto(dir);
+      if (!jobs[i].control) jobs[i].apply(dir);
+      results[i] = await run(dir);
+    } catch (e) {
+      // A mutation that cannot be planted proves nothing; report it instead of aborting the run.
+      results[i] = { status: null, out: "", setupError: String(e?.message ?? e) };
+    }
+  }
+}
+rmSync(SCRATCH, { recursive: true, force: true });
+try {
+  await Promise.all(Array.from({ length: Math.min(WORKERS, jobs.length) }, worker));
+} finally {
+  rmSync(SCRATCH, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
 
 let failed = 0;
 const rows = [];
 
 // CONTROL — an unmutated copy must pass. Without this, every "red" below could be
 // an artifact of the copy itself rather than of the planted defect.
-copyInto(SCRATCH);
-const control = run(SCRATCH);
+const control = results[0];
 const controlOk = control.status === 0;
 if (!controlOk) failed++;
-rows.push({ rung: "CONTROL (no mutation)", want: "GREEN", got: controlOk ? "GREEN" : "RED", ok: controlOk });
+rows.push({ rung: "CONTROL (no mutation)", want: "GREEN", got: controlOk ? "GREEN" : control.setupError ? "SETUP ERROR" : "RED", ok: controlOk });
 if (!controlOk) {
   console.log("CONTROL FAILED — the scratch copy does not pass clean, so no mutation result below is meaningful.\n");
-  console.log(control.out);
+  console.log(control.setupError ?? control.out);
 }
 
-for (const m of MUTATIONS) {
-  copyInto(SCRATCH);
-  m.apply(SCRATCH);
-  const r = run(SCRATCH);
+MUTATIONS.forEach((m, k) => {
+  const r = results[k + 1];
   const wentRed = r.status !== 0;
   // Red is not enough: it must be red for the RIGHT reason.
   const rightReason = wentRed && r.out.includes(m.expect);
@@ -184,12 +213,10 @@ for (const m of MUTATIONS) {
   rows.push({
     rung: m.rung,
     want: "RED",
-    got: wentRed ? (rightReason ? "RED" : "RED (wrong rung)") : "GREEN",
+    got: r.setupError ? `SETUP ERROR: ${r.setupError}` : wentRed ? (rightReason ? "RED" : "RED (wrong rung)") : "GREEN",
     ok: rightReason
   });
-}
-
-rmSync(SCRATCH, { recursive: true, force: true });
+});
 
 console.log("\nMutation                     Want   Got");
 console.log("---------------------------- ------ ---------------");

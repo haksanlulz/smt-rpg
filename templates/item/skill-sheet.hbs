@@ -1,15 +1,17 @@
 <section class="smt-item-sheet skill">
   <header class="sheet-header">
-    <img class="profile-img" src="{{item.img}}" data-action="editImage" title="{{item.name}}" />
+    <button type="button" class="profile-img-btn" data-action="editImage" aria-label="{{localize 'SMT.UI.EditPortrait'}}" data-tooltip="{{localize 'SMT.UI.EditPortrait'}}">
+      <img class="profile-img" src="{{item.img}}" alt="" />
+    </button>
     <div class="header-fields">
-      <h1><input name="name" type="text" value="{{item.name}}" placeholder="{{localize 'SMT.SkillName'}}" /></h1>
+      <h1 class="item-title"><input type="text" name="name" value="{{item.name}}" placeholder="{{localize 'SMT.SkillName'}}" aria-label="{{localize 'SMT.SkillName'}}" /></h1>
     </div>
   </header>
 
   <section class="sheet-body">
     <div class="form-group">
-      <label>{{localize "SMT.SkillType.Label"}}</label>
-      <select name="system.skillType">
+      <label for="{{rootId}}-skill-type">{{localize "SMT.SkillType.Label"}}</label>
+      <select id="{{rootId}}-skill-type" name="system.skillType">
         {{#each skillTypeChoices as |label key|}}
           <option value="{{key}}" {{#if (eq key ../system.skillType)}}selected{{/if}}>{{localize label}}</option>
         {{/each}}
@@ -18,17 +20,17 @@
 
     {{#if isTalkSkill}}
     <div class="form-group">
-      <label>{{localize "SMT.Talk.Modifier"}}</label>
-      <input type="number" name="system.talk.modifier" value="{{system.talk.modifier}}" />
+      <label for="{{rootId}}-talk-mod">{{localize "SMT.Talk.Modifier"}}</label>
+      <input type="number" id="{{rootId}}-talk-mod" name="system.talk.modifier" value="{{system.talk.modifier}}" />
     </div>
     {{#each talkConditionGroups as |group|}}
-    <table>
+    <table class="items-table talk-conditions">
       <caption>{{localize group.label}}</caption>
       <thead>
         <tr>
-          <th>{{localize "SMT.Talk.Speaker"}}</th>
-          <th>{{localize "SMT.Talk.Subject"}}</th>
-          <th></th>
+          <th scope="col">{{localize "SMT.Talk.Speaker"}}</th>
+          <th scope="col">{{localize "SMT.Talk.Subject"}}</th>
+          <th scope="col" class="item-controls"><span class="smt-visually-hidden">{{localize "SMT.UI.Actions"}}</span></th>
         </tr>
       </thead>
       <tbody>
@@ -36,119 +38,117 @@
         <tr>
           <td><input type="text" name="system.talk.{{group.key}}.{{index}}.speaker" value="{{row.speaker}}" aria-label="{{localize 'SMT.Talk.Speaker'}}"></td>
           <td><input type="text" name="system.talk.{{group.key}}.{{index}}.subject" value="{{row.subject}}" aria-label="{{localize 'SMT.Talk.Subject'}}"></td>
-          <td><button type="button" data-action="editTalkConditions" data-group="{{group.key}}" data-index="{{index}}" aria-label="{{localize 'SMT.Talk.RemoveCondition'}}"><i class="fa-solid fa-trash" inert></i></button></td>
+          <td class="item-controls"><button type="button" class="item-control" data-action="editTalkConditions" data-group="{{group.key}}" data-index="{{index}}" aria-label="{{localize 'SMT.Talk.RemoveCondition'}}" data-tooltip="{{localize 'SMT.Talk.RemoveCondition'}}"><i class="fa-solid fa-trash" inert></i></button></td>
         </tr>
         {{/each}}
       </tbody>
     </table>
-    <button type="button" data-action="editTalkConditions" data-group="{{group.key}}">{{localize "SMT.Talk.AddCondition"}}</button>
+    <button type="button" class="add-item-btn" data-action="editTalkConditions" data-group="{{group.key}}"><i class="fas fa-plus" inert></i> {{localize "SMT.Talk.AddCondition"}}</button>
     {{/each}}
     {{/if}}
 
     <div class="form-row">
       <div class="form-group">
-        <label>{{localize "SMT.Cost"}}</label>
-        <input type="number" name="system.cost.value" value="{{system.cost.value}}" min="0" />
+        <label for="{{rootId}}-cost">{{localize "SMT.Cost"}}</label>
+        <input type="number" id="{{rootId}}-cost" name="system.cost.value" value="{{system.cost.value}}" min="0" />
       </div>
       <div class="form-group">
-        <label>{{localize "SMT.Resource"}}</label>
-        <select name="system.cost.resource">
+        <label for="{{rootId}}-cost-resource">{{localize "SMT.Resource"}}</label>
+        <select id="{{rootId}}-cost-resource" name="system.cost.resource">
           <option value="hp" {{#if (eq system.cost.resource "hp")}}selected{{/if}}>{{localize "SMT.HP"}}</option>
           <option value="mp" {{#if (eq system.cost.resource "mp")}}selected{{/if}}>{{localize "SMT.MP"}}</option>
           <option value="none" {{#if (eq system.cost.resource "none")}}selected{{/if}}>{{localize "SMT.None"}}</option>
         </select>
       </div>
-    </div>
-
-    <div class="form-group">
-      <label>{{localize "SMT.CheckStat"}}</label>
-      <select name="system.checkStat">
-        {{#each statChoices as |label key|}}
-          <option value="{{key}}" {{#if (eq key ../system.checkStat)}}selected{{/if}}>{{localize label}}</option>
-        {{/each}}
-      </select>
+      <div class="form-group">
+        <label for="{{rootId}}-check-stat">{{localize "SMT.CheckStat"}}</label>
+        <select id="{{rootId}}-check-stat" name="system.checkStat">
+          {{#each statChoices as |label key|}}
+            <option value="{{key}}" {{#if (eq key ../system.checkStat)}}selected{{/if}}>{{localize label}}</option>
+          {{/each}}
+        </select>
+      </div>
     </div>
 
     <div class="form-row">
       <div class="form-group">
-        <label>
+        <label class="smt-check-label">
           <input type="checkbox" name="system.autoSuccess" {{#if system.autoSuccess}}checked{{/if}} />
           {{localize "SMT.AutoSuccess"}}
         </label>
       </div>
       <div class="form-group">
-        <label>
+        <label class="smt-check-label">
           <input type="checkbox" name="system.customTN" {{#if system.customTN}}checked{{/if}} />
           {{localize "SMT.CustomTN"}}
         </label>
       </div>
       <div class="form-group">
-        <label>{{localize "SMT.TN"}}</label>
-        <input type="number" name="system.tn" value="{{system.tn}}" min="0" {{#unless system.customTN}}disabled{{/unless}} />
+        <label for="{{rootId}}-tn">{{localize "SMT.TN"}}</label>
+        <input type="number" id="{{rootId}}-tn" name="system.tn" value="{{system.tn}}" min="0" {{#unless system.customTN}}disabled{{/unless}} />
       </div>
     </div>
 
     <div class="form-row">
       <div class="form-group">
-        <label>{{localize "SMT.Power"}}</label>
-        <input type="number" name="system.power" value="{{system.power}}" />
+        <label for="{{rootId}}-power">{{localize "SMT.Power"}}</label>
+        <input type="number" id="{{rootId}}-power" name="system.power" value="{{system.power}}" />
       </div>
       <div class="form-group">
-        <label>{{localize "SMT.Targets"}}</label>
-        <input type="text" name="system.targets" value="{{system.targets}}" />
+        <label for="{{rootId}}-targets">{{localize "SMT.Targets"}}</label>
+        <input type="text" id="{{rootId}}-targets" name="system.targets" value="{{system.targets}}" />
       </div>
       <div class="form-group">
-        <label>{{localize "SMT.Shots"}}</label>
-        <input type="number" name="system.shots" value="{{system.shots}}" min="1" />
+        <label for="{{rootId}}-shots">{{localize "SMT.Shots"}}</label>
+        <input type="number" id="{{rootId}}-shots" name="system.shots" value="{{system.shots}}" min="1" />
       </div>
-    </div>
-
-    <div class="form-group">
-      <label>{{localize "SMT.Element.Label"}}</label>
-      <select name="system.element">
-        {{#each elementChoices as |label key|}}
-          <option value="{{key}}" {{#if (eq key ../system.element)}}selected{{/if}}>{{localize label}}</option>
-        {{/each}}
-      </select>
-    </div>
-
-    <div class="form-group">
-      <label>{{localize "SMT.BuffEffect"}}</label>
-      <select name="system.buffEffect">
-        {{#each buffEffectChoices as |label key|}}
-          <option value="{{key}}" {{#if (eq key ../system.buffEffect)}}selected{{/if}}>{{localize label}}</option>
-        {{/each}}
-      </select>
-    </div>
-
-    <div class="form-group">
-      <label>{{localize "SMT.PassiveEffect.Label"}}</label>
-      <select name="system.passiveEffect">
-        {{#each passiveEffectChoices as |label key|}}
-          <option value="{{key}}" {{#if (eq key ../system.passiveEffect)}}selected{{/if}}>{{localize label}}</option>
-        {{/each}}
-      </select>
     </div>
 
     <div class="form-row">
       <div class="form-group">
-        <label>{{localize "SMT.AilmentType"}}</label>
-        <input type="text" name="system.ailment.type" value="{{system.ailment.type}}" />
+        <label for="{{rootId}}-element">{{localize "SMT.Element.Label"}}</label>
+        <select id="{{rootId}}-element" name="system.element">
+          {{#each elementChoices as |label key|}}
+            <option value="{{key}}" {{#if (eq key ../system.element)}}selected{{/if}}>{{localize label}}</option>
+          {{/each}}
+        </select>
       </div>
       <div class="form-group">
-        <label>{{localize "SMT.AilmentRate"}}</label>
-        <input type="number" name="system.ailment.rate" value="{{system.ailment.rate}}" min="0" max="100" />
+        <label for="{{rootId}}-buff">{{localize "SMT.BuffEffect"}}</label>
+        <select id="{{rootId}}-buff" name="system.buffEffect">
+          {{#each buffEffectChoices as |label key|}}
+            <option value="{{key}}" {{#if (eq key ../system.buffEffect)}}selected{{/if}}>{{localize label}}</option>
+          {{/each}}
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="{{rootId}}-passive">{{localize "SMT.PassiveEffect.Label"}}</label>
+        <select id="{{rootId}}-passive" name="system.passiveEffect">
+          {{#each passiveEffectChoices as |label key|}}
+            <option value="{{key}}" {{#if (eq key ../system.passiveEffect)}}selected{{/if}}>{{localize label}}</option>
+          {{/each}}
+        </select>
       </div>
     </div>
 
-    <div class="form-group">
-      <label>{{localize "SMT.InheritanceType"}}</label>
-      <input type="text" name="system.inheritanceType" value="{{system.inheritanceType}}" />
+    <div class="form-row">
+      <div class="form-group">
+        <label for="{{rootId}}-ailment-type">{{localize "SMT.AilmentType"}}</label>
+        <input type="text" id="{{rootId}}-ailment-type" name="system.ailment.type" value="{{system.ailment.type}}" />
+      </div>
+      <div class="form-group">
+        <label for="{{rootId}}-ailment-rate">{{localize "SMT.AilmentRate"}}</label>
+        <input type="number" id="{{rootId}}-ailment-rate" name="system.ailment.rate" value="{{system.ailment.rate}}" min="0" max="100" />
+      </div>
+      <div class="form-group">
+        <label for="{{rootId}}-inheritance">{{localize "SMT.InheritanceType"}}</label>
+        <input type="text" id="{{rootId}}-inheritance" name="system.inheritanceType" value="{{system.inheritanceType}}" />
+      </div>
     </div>
 
     <div class="form-group full-width">
-      <label>{{localize "SMT.Effect"}}</label>
-      <textarea name="system.effectDescription" rows="3">{{system.effectDescription}}</textarea>
+      <label for="{{rootId}}-effect">{{localize "SMT.Effect"}}</label>
+      <textarea id="{{rootId}}-effect" name="system.effectDescription" rows="3">{{system.effectDescription}}</textarea>
     </div>
   </section>
 </section>

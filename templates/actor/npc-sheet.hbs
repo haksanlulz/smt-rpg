@@ -1,44 +1,46 @@
 <section class="smt-actor-sheet npc">
   <header class="sheet-header">
-    <img class="profile-img" src="{{actor.img}}" title="{{actor.name}}" data-action="editImage" />
+    <button type="button" class="profile-img-btn" data-action="editImage" aria-label="{{localize 'SMT.UI.EditPortrait'}}" data-tooltip="{{localize 'SMT.UI.EditPortrait'}}">
+      <img class="profile-img" src="{{actor.img}}" alt="" />
+    </button>
     <div class="header-fields">
       <h1 class="actor-name">
-        <input name="name" type="text" value="{{actor.name}}" placeholder="{{localize 'SMT.Name'}}" />
+        <input type="text" name="name" value="{{actor.name}}" placeholder="{{localize 'SMT.Name'}}" aria-label="{{localize 'SMT.Name'}}" />
       </h1>
       <div class="header-row">
         <div class="resource">
-          <label>{{localize "SMT.ClanLabel"}}</label>
-          <input type="text" name="system.clan" value="{{system.clan}}" />
+          <label for="{{rootId}}-clan">{{localize "SMT.ClanLabel"}}</label>
+          <input type="text" id="{{rootId}}-clan" name="system.clan" value="{{system.clan}}" />
         </div>
         <div class="resource">
-          <label>{{localize "SMT.Level"}}</label>
-          <input type="number" name="system.level" value="{{system.level}}" />
+          <label for="{{rootId}}-level">{{localize "SMT.Level"}}</label>
+          <input type="number" id="{{rootId}}-level" name="system.level" value="{{system.level}}" />
         </div>
         <div class="resource">
-          <label>
+          <label class="smt-check-label">
             <input type="checkbox" name="system.isBoss" {{#if system.isBoss}}checked{{/if}} />
             {{localize "SMT.Boss"}}
           </label>
         </div>
         <div class="resource">
-          <label>
+          <label class="smt-check-label">
             <input type="checkbox" name="system.negotiable" {{#if system.negotiable}}checked{{/if}} />
             {{localize "SMT.Negotiable"}}
           </label>
         </div>
         <div class="resource">
-          <label>
+          <label class="smt-check-label">
             <input type="checkbox" name="system.recruited" {{#if system.recruited}}checked{{/if}} />
             {{localize "SMT.Recruited"}}
           </label>
-          {{#if system.recruitedBy}}<span class="recruited-by" title="{{localize 'SMT.RecruitedBy'}}">{{system.recruitedBy}}</span>{{/if}}
+          {{#if system.recruitedBy}}<span class="recruited-by" data-tooltip="{{localize 'SMT.RecruitedBy'}}">{{system.recruitedBy}}</span>{{/if}}
         </div>
       </div>
       {{> "systems/smt-rpg/templates/actor/partials/conditions.hbs"}}
     </div>
   </header>
 
-  <section class="sheet-body" style="overflow-y: auto; flex: 1;">
+  <section class="sheet-body">
     {{!-- Resources --}}
     {{> "systems/smt-rpg/templates/actor/partials/combat.hbs"}}
     {{> "systems/smt-rpg/templates/actor/partials/stats.hbs"}}
@@ -47,41 +49,45 @@
 
     {{!-- Effects --}}
     <div class="npc-effects">
-      <h3>{{localize "SMT.Tab.Effects"}}</h3>
+      <h3 class="section-title">{{localize "SMT.Tab.Effects"}}</h3>
       {{> "systems/smt-rpg/templates/actor/partials/effects.hbs"}}
     </div>
 
     {{!-- Behavior --}}
     <div class="npc-behavior">
-      <h3>{{localize "SMT.Behavior"}}</h3>
-      <div class="form-group">
-        <label>{{localize "SMT.Personality"}}</label>
-        <input type="text" name="system.behavior.personality" value="{{system.behavior.personality}}" />
-      </div>
-      <div class="form-group">
-        <label>{{localize "SMT.Gender"}}</label>
-        <input type="text" name="system.behavior.gender" value="{{system.behavior.gender}}" />
-      </div>
-      <div class="form-group">
-        <label>{{localize "SMT.Age"}}</label>
-        <input type="text" name="system.behavior.age" value="{{system.behavior.age}}" />
+      <h3 class="section-title">{{localize "SMT.Behavior"}}</h3>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="{{rootId}}-personality">{{localize "SMT.Personality"}}</label>
+          <input type="text" id="{{rootId}}-personality" name="system.behavior.personality" value="{{system.behavior.personality}}" />
+        </div>
+        <div class="form-group">
+          <label for="{{rootId}}-gender">{{localize "SMT.Gender"}}</label>
+          <input type="text" id="{{rootId}}-gender" name="system.behavior.gender" value="{{system.behavior.gender}}" />
+        </div>
+        <div class="form-group">
+          <label for="{{rootId}}-age">{{localize "SMT.Age"}}</label>
+          <input type="text" id="{{rootId}}-age" name="system.behavior.age" value="{{system.behavior.age}}" />
+        </div>
       </div>
     </div>
 
     {{!-- Drops --}}
     <div class="npc-drops">
-      <h3>{{localize "SMT.Drops"}}</h3>
-      <div class="form-group">
-        <label>{{localize "SMT.Items"}}</label>
-        <input type="text" name="system.drops.normalItems" value="{{system.drops.normalItems}}" />
-      </div>
-      <div class="form-group">
-        <label>{{localize "SMT.Macca"}}</label>
-        <input type="number" name="system.drops.macca" value="{{system.drops.macca}}" />
-      </div>
-      <div class="form-group">
-        <label>{{localize "SMT.EXP"}}</label>
-        <input type="number" name="system.drops.exp" value="{{system.drops.exp}}" />
+      <h3 class="section-title">{{localize "SMT.Drops"}}</h3>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="{{rootId}}-drop-items">{{localize "SMT.Items"}}</label>
+          <input type="text" id="{{rootId}}-drop-items" name="system.drops.normalItems" value="{{system.drops.normalItems}}" />
+        </div>
+        <div class="form-group">
+          <label for="{{rootId}}-drop-macca">{{localize "SMT.Macca"}}</label>
+          <input type="number" id="{{rootId}}-drop-macca" name="system.drops.macca" value="{{system.drops.macca}}" />
+        </div>
+        <div class="form-group">
+          <label for="{{rootId}}-drop-exp">{{localize "SMT.EXP"}}</label>
+          <input type="number" id="{{rootId}}-drop-exp" name="system.drops.exp" value="{{system.drops.exp}}" />
+        </div>
       </div>
     </div>
   </section>

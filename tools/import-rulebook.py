@@ -1539,6 +1539,10 @@ def main():
             "bossPages": list(BOSS_PAGES),
             "pages": pages,
         })
+    # Every output is verified before any is written, so a failure late in the run
+    # leaves the previous files as they were rather than a mix of old and new.
+    outputs = []
+
     demons = importer.run()
     errs, warns = verify(demons)
 
@@ -1561,8 +1565,8 @@ def main():
     else:
         print("verification passed: counts, per-demon completeness, and 4 page anchors")
 
-    write_json(args.out, {"source": "Tokyo Conception Ch.5",
-                          "count": len(demons), "demons": demons})
+    outputs.append((args.out, {"source": "Tokyo Conception Ch.5",
+                               "count": len(demons), "demons": demons}))
 
     magatama, table_errs, ignored = MagatamaImporter(importer.doc).run()
     m_errs, m_warns = verify_magatama(magatama)
@@ -1591,8 +1595,8 @@ def main():
         print("verification passed: counts, per-Magatama completeness, "
               "and 3 sample-character anchors")
 
-    write_json(args.out_magatama, {"source": "Tokyo Conception Ch.2",
-                                   "count": len(magatama), "magatama": magatama})
+    outputs.append((args.out_magatama, {"source": "Tokyo Conception Ch.2",
+                                        "count": len(magatama), "magatama": magatama}))
 
     skills, junk = SkillListImporter(importer.doc).run()
     s_errs, s_warns, stats = verify_skills(skills, demons, magatama, junk)
@@ -1617,8 +1621,8 @@ def main():
         print("verification passed: counts, page furniture, and every cost the ch4 list "
               "and the Ch.5 stat blocks both print")
 
-    write_json(args.out_skills, {"source": "Tokyo Conception Ch.4",
-                                 "count": len(skills), "skills": skills})
+    outputs.append((args.out_skills, {"source": "Tokyo Conception Ch.4",
+                                      "count": len(skills), "skills": skills}))
 
     consumables, gear, g_table_errs = GearItemImporter(importer.doc).run()
     g_errs, g_warns = verify_gear_items(consumables, gear, g_table_errs)
@@ -1638,13 +1642,15 @@ def main():
     else:
         print("verification passed: counts and seven row anchors across both lists")
 
-    write_json(args.out_gear, {"source": "Tokyo Conception Ch.4 p.116-118",
-                               "consumables": consumables, "gear": gear})
+    outputs.append((args.out_gear, {"source": "Tokyo Conception Ch.4 p.116-118",
+                                    "consumables": consumables, "gear": gear}))
 
     options, option_errs = CharacterOptionsImporter(importer.doc).run()
     if option_errs and not args.force:
         sys.exit("Character options refused: " + "; ".join(option_errs))
-    write_json(args.out_character, {"source": "Tokyo Conception Ch.2", "options": options})
+    outputs.append((args.out_character, {"source": "Tokyo Conception Ch.2", "options": options}))
+
+    write_all(outputs)
 
 
 def write_json(path, payload):
@@ -1652,6 +1658,28 @@ def write_json(path, payload):
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
         json.dump(payload, fh, ensure_ascii=False, indent=1)
     print(f"-> {path}")
+
+
+def write_all(outputs):
+    """Write every output to a temporary file first, then move them all into place."""
+    staged = []
+    try:
+        for path, payload in outputs:
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            tmp = f"{path}.tmp-{os.getpid()}"
+            with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+                json.dump(payload, fh, ensure_ascii=False, indent=1)
+            staged.append((tmp, path))
+    except BaseException:
+        for tmp, _ in staged:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise
+    for tmp, path in staged:
+        os.replace(tmp, path)
+        print(f"-> {path}")
 
 
 if __name__ == "__main__":

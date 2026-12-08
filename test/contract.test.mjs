@@ -433,7 +433,7 @@ const HBS_SRC = new Map(HBS.map(f => [f, readFileSync(f, "utf8")]));
     "consumable", "npc", "level-up", "cross", "rankshift",
     // genuinely unstyled sheet + chat-card pieces
     "affinities-section", "attack-target-row", "attack-targets", "auto-success",
-    "cost", "effect-name", "empty-note", "fusion-clan-source",
+    "effect-name", "fusion-clan-source",
     "inherit-count", "item-use", "recruited-by", "reward-foes", "reward-loot",
     "reward-recipients", "roll-boost", "roll-value", "skill-list", "skills-section",
     "target-name", "target-outcome", "targets", "tn"

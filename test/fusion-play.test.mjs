@@ -391,5 +391,34 @@ await check('Mitama fusion keeps the same demon per-form event limits',async()=>
   const a=fakePC(demon('Alpha','fairy',12));eventLedger={[a.uuid]:{power:true,change:true}};party.cards=[card('m',demon('Saki Mitama','mitama',35))];
   await transform.fusePartyDemons({pcId:a.id,cardIds:['m'],inheritNames:[]});assert.deepEqual(eventLedger[a.uuid],{power:true,change:true});
 });
+await check("p.49 a human becoming a same-level demon moves to the demon EXP floor", async () => {
+  const actor = fakePC({...demon("PC", "", 10), type: "human"}); actor.system.exp = 900;
+  party.cards = [card("even", demon("Form", "fairy", 10))];
+  await transform.manifestDemon({actor, cardId: "even", inheritNames: []});
+  assert.equal(actor.system.exp, 1300);
+});
+await check("p.84 Mitama keeps the card demon's current HP, MP, EXP, ailments and ledgers", async () => {
+  const hurt = demon("Alpha", "fairy", 2, [item("Old")]);
+  Object.assign(hurt.system, { hp: { value: 12, max: 40 }, mp: { value: 3, max: 20 }, exp: 77,
+    ailment: "poison", curseAilment: true, useLedger: { "scenario:fortune": 1 } });
+  party.cards = [card("a", hurt), card("m", demon("Saki Mitama", "mitama", 35))];
+  const result = await transform.fusePartyDemons({ cardIds: ["a", "m"], inheritNames: [] });
+  const sys = result.actorData.system;
+  assert.deepEqual([sys.hp.value, sys.mp.value, sys.exp, sys.ailment, sys.curseAilment], [12, 3, 77, "poison", true]);
+  assert.deepEqual(sys.useLedger, { "scenario:fortune": 1 });
+});
+await check("p.84 Mitama on a PC does not heal it or clear its ailment", async () => {
+  const a = fakePC(demon("Alpha", "fairy", 12)); a.system.hp.value = 9; a.system.mp.value = 4; a.system.ailment = "mute";
+  party.cards = [card("m", demon("Saki Mitama", "mitama", 35))];
+  await transform.fusePartyDemons({ pcId: a.id, cardIds: ["m"], inheritNames: [] });
+  assert.deepEqual([a.system.hp.value, a.system.mp.value, a.system.ailment], [9, 4, "mute"]);
+});
+await check("p.110 a second Luck Smiles can be inherited when both parents carry one", () => {
+  const luckA = item("Luck Smiles"), luckB = item("Luck Smiles"), strike = item("Strike"), strike2 = item("Strike");
+  assert.equal(transform.inheritanceOptions([luckA, luckB], {}, [item("Luck Smiles")], { count: 2 }).length, 2);
+  assert.equal(transform.validateInheritance(["Luck Smiles", "Luck Smiles"], [luckA, luckB], {}, [], { count: 2 }).length, 2);
+  assert.throws(() => transform.validateInheritance(["Luck Smiles", "Luck Smiles"], [luckA], {}, [], { count: 2 }), /InvalidInheritance/);
+  assert.equal(transform.inheritanceOptions([strike, strike2], {}, [], { count: 2 }).length, 1, "an ordinary skill is still one copy");
+});
 console.log(`fusion-play: ${passed} passed, ${failed} failed`);
 if (failed) process.exitCode = 1;

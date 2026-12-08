@@ -68,11 +68,15 @@ export function fusionRecipe(demons, { cursed = false, full = false } = {}) {
   return { kind, name: stats.name, stats, level, sacrifice: !!sacrifice, triple: !!special?.triple, cursed };
 }
 
+// Luck Smiles and Once a Snake may be learned more than once (p.110), so a second copy
+// is a real choice rather than a duplicate.
+const repeatableSkill = name => CONFIG.SMT.creation.repeatableSkills.some(value => fusionKey(value) === fusionKey(name));
+
 export function inheritanceOptions(candidates, result, initial, { count, mitama = false, hasWings = false } = {}) {
   const seen = new Set(initial.map(item => fusionKey(item.name)));
   return candidates.filter(item => {
     const key = fusionKey(item.name);
-    if (seen.has(key) || !specialInheritanceAllowed(item, result, { mitama, hasWings })) return false;
+    if ((seen.has(key) && !repeatableSkill(item.name)) || !specialInheritanceAllowed(item, result, { mitama, hasWings })) return false;
     const valid = selectInheritedSkills([{ name: item.name, inheritanceType: item.system?.inheritanceType ?? "" }],
       { count: 1, resultInheritance: result.inheritTraits ?? result.system?.inheritTraits ?? "" }).length;
     if (valid) seen.add(key);
@@ -82,9 +86,14 @@ export function inheritanceOptions(candidates, result, initial, { count, mitama 
 
 export function validateInheritance(names, candidates, result, initial, options) {
   const eligible = inheritanceOptions(candidates, result, initial, options);
-  const chosen = names.map(name => eligible.find(item => fusionKey(item.name) === fusionKey(name))
-    ?? fail("SMT.Transform.InvalidInheritance"));
-  if (new Set(chosen.map(item => fusionKey(item.name))).size !== chosen.length
+  // Each pick takes its own eligible copy, so a repeatable skill can be taken twice
+  // only when two copies are on offer.
+  const chosen = names.map(name => {
+    const at = eligible.findIndex(item => fusionKey(item.name) === fusionKey(name));
+    return at < 0 ? fail("SMT.Transform.InvalidInheritance") : eligible.splice(at, 1)[0];
+  });
+  const once = chosen.filter(item => !repeatableSkill(item.name)).map(item => fusionKey(item.name));
+  if (new Set(once).size !== once.length
       || chosen.length > Math.min(options.count, CONFIG.SMT.fusion.skillCap - initial.length)) fail("SMT.Transform.InvalidInheritance");
   return chosen.map(item => { const data = sourceObject(item); delete data._id; return data; });
 }
@@ -136,6 +145,14 @@ export async function prepareFusion(options) {
   let payload, candidates, allowed;
   if (recipe.kind === "mitama") {
     payload = cardSnapshot(recipe.target);
+    // p.84 changes stats, one skill and Fate; the demon's own state carries over.
+    const held = recipe.target.system ?? {};
+    for (const key of ["exp", "ailment", "deathAilment", "curseAilment", "ailmentSaveFailed", "actionLedger", "useLedger"]) {
+      if (held[key] !== undefined) payload.system[key] = clone(held[key]);
+    }
+    for (const res of ["hp", "mp"]) {
+      if (Number.isFinite(held[res]?.value)) payload.system[res] = { ...payload.system[res], value: held[res].value };
+    }
     for (const stat of recipe.bonuses) payload.system[stat] = Math.min(CONFIG.SMT.statCap, payload.system[stat] + CONFIG.SMT.fusion.mitamaStatIncrease);
     payload.system.fateMaxPenalty = (payload.system.fateMaxPenalty ?? 0) + CONFIG.SMT.fusion.mitamaFatePenalty;
     candidates = skills(recipe.mitama); allowed = 1;
@@ -198,11 +215,12 @@ export async function fusePartyDemons(options) {
       // Start rollback coverage only when this request owns the write.
       before = pc.toObject();
       eventBefore = snapshotLevelEvents(pc);
-      await replaceDemonForm(pc, payload, { resetLevelEvents: recipe.kind !== "mitama" });
+      await replaceDemonForm(pc, payload, { resetLevelEvents: recipe.kind !== "mitama", refresh: recipe.kind !== "mitama" });
     }
     state.cards = state.cards.filter(card => !cards.some(used => used.id === card.id));
     if (!pc) {
-      const card = { id: foundry.utils.randomID(), name: payload.name, species: speciesKey(payload), actorData: cardSnapshot(payload), ownerId: "" };
+      const actorData = recipe.kind === "mitama" ? clone(payload) : cardSnapshot(payload);
+      const card = { id: foundry.utils.randomID(), name: payload.name, species: speciesKey(payload), actorData, ownerId: "" };
       state.cards.push(card); return card;
     }
     return pc;
@@ -247,7 +265,8 @@ async function restoreFormTransaction(actor, before, eventBefore, originalError)
   }
 }
 
-export async function replaceDemonForm(actor, payload, { resetLevelEvents = true } = {}) {
+// `refresh: false` keeps the actor's current HP, MP, ailments and ledgers (Mitama, p.84).
+export async function replaceDemonForm(actor, payload, { resetLevelEvents = true, refresh = true } = {}) {
   const previousLevel = actor.system.level;
   const prior = sourceObject(actor);
   const keep = Object.fromEntries(["macca", "reason", "gender", "age", "endorsements", "background1", "background2", "goal", "contacts", "bonds", "notes"]
@@ -260,7 +279,10 @@ export async function replaceDemonForm(actor, payload, { resetLevelEvents = true
   const system = { hpMaxOverride: 0, mpMaxOverride: 0, fateMaxOverride: 0, fateMaxPenalty: 0,
     inheritTraits: "", favoredStat: "", evolvePath: { demonName: "", level: 0, partyLevel: 0 },
     ...clone(payload.system), ...keep };
-  system.exp = previousLevel === system.level ? actor.system.exp : expThresholdForLevel(system.level, CONFIG.SMT.expMultipliers?.demon ?? 1.3);
+  // EXP stays only for a demon keeping its level; a human who becomes a demon moves to
+  // the demon curve's floor for that level even when the level is unchanged.
+  system.exp = actor.type === "demon" && previousLevel === system.level ? actor.system.exp
+    : expThresholdForLevel(system.level, CONFIG.SMT.expMultipliers?.demon ?? 1.3);
   const oldSkills = [...actor.items].filter(item => item.type === "skill");
   await actor.deleteEmbeddedDocuments("Item", oldSkills.map(item => item.id));
   const flags = clone(prior.flags ?? {});
@@ -269,7 +291,7 @@ export async function replaceDemonForm(actor, payload, { resetLevelEvents = true
   if (resetLevelEvents) flags["smt-rpg"].levelEventState = {};
   await actor.update({ type: "demon", system, flags }, { recursive: false });
   await actor.createEmbeddedDocuments("Item", skills(payload));
-  await actor.update({ "system.hp.value": actor.system.hp.max, "system.mp.value": actor.system.mp.max,
+  if (refresh) await actor.update({ "system.hp.value": actor.system.hp.max, "system.mp.value": actor.system.mp.max,
     "system.fatePoints.value": actor.system.fatePoints.value });
   if (resetLevelEvents) {
     const { resetLevelEvents: resetEvents } = await import("./level-events.mjs");

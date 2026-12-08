@@ -56,7 +56,7 @@ for (const [action, spec] of Object.entries(RELAY_ACTIONS)) {
   for (const key of Object.keys(spec)) {
     ok(!FORBIDDEN_PAYLOAD_KEYS.some(bad => key.toLowerCase().includes(bad.toLowerCase())),
       `${action}.${key} carries no computed number across the wire`);
-    ok(/^(messageId|index|skipDodge|kind|outcome|key|casterTokenUuid|targetTokenUuids|actorTokenUuid|itemId|talkerTokenUuid|targetTokenUuid|skillId|relation|sudden|met|action|supporterTokenUuid|parts|eligibilityStat|predivisionFate|quantity|sceneId|groundId)$/.test(key),
+    ok(/^(messageId|index|skipDodge|kind|outcome|key|casterTokenUuid|targetTokenUuids|actorTokenUuid|itemId|talkerTokenUuid|targetTokenUuid|skillId|relation|sudden|met|action|supporterTokenUuid|parts|eligibilityStat|predivisionFate|quantity|sceneId|groundId|combatId|notify|resumeOnly)$/.test(key),
       `${action}.${key} is an id, an index, or an enum key`);
   }
 }
@@ -78,10 +78,13 @@ ok(!validRelayPayload("resolveAttack", { messageId: 7, index: 0, skipDodge: fals
 ok(!validRelayPayload("nosuchaction", { messageId: "abc" }), "an unknown action rejects");
 ok(!validRelayPayload("halveDamage", null), "a null payload rejects");
 ok(validRelayPayload("buffCast",
-  { casterTokenUuid: "Scene.a.Token.b", targetTokenUuids: ["Scene.a.Token.c"], key: "tarunda" }),
+  { casterTokenUuid: "Scene.a.Token.b", targetTokenUuids: ["Scene.a.Token.c"], key: "tarunda", itemId: "i" }),
 "a well-formed buffCast passes");
 ok(!validRelayPayload("buffCast",
-  { casterTokenUuid: "Scene.a.Token.b", targetTokenUuids: [7], key: "tarunda" }),
+  { casterTokenUuid: "Scene.a.Token.b", targetTokenUuids: ["Scene.a.Token.c"], key: "tarunda" }),
+"a buffCast without the caster's skill id rejects");
+ok(!validRelayPayload("buffCast",
+  { casterTokenUuid: "Scene.a.Token.b", targetTokenUuids: [7], key: "tarunda", itemId: "i" }),
 "a non-string uuid inside the list rejects");
 
 // ------------------------------------------- registry <-> call-site contract

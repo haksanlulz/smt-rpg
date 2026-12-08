@@ -6,6 +6,7 @@ import { pinholeResistance, pinholeDodgeTn } from "./named-skills.mjs";
 import { spendUse, ledgerKey } from "./uses.mjs";
 import { canUseFate, settleFateRoll } from "./fate.mjs";
 import { tacticalGridEnabled } from "./tactical-grid.mjs";
+import { hitReceipt, withHitReceipt } from "./hit-receipts.mjs";
 
 // Resolvers claim a message id here before their first await, guarding double-click/concurrent re-entry on top of the persisted `resolved` flag.
 export const combatLocks = new Set();
@@ -170,6 +171,7 @@ async function _renderPendingCard(attackData) {
       isCritical: attackData.isCritical,
       element: attackData.element,
       isPhysical: attackData.isPhysical,
+      noDodge: !!attackData.noDodge,
       targets: attackData.targets
     }
   );
@@ -417,6 +419,14 @@ async function _markTargetResolved(message, index, outcome) {
   await message.update({ content, "flags.smt-rpg.attackData": attackData });
 }
 
+// Records that one stage of a row has run, so a retry after a later failure skips it.
+async function _markTargetStage(message, index, stage) {
+  const fresh = message.getFlag("smt-rpg", "attackData");
+  if (!fresh?.targets?.[index]) return;
+  const targets = fresh.targets.map((t, i) => (i === index ? { ...t, stages: [...(t.stages ?? []), stage] } : t));
+  await message.update({ "flags.smt-rpg.attackData": { ...fresh, targets } });
+}
+
 // Resolve ONE target row of a consolidated pending card: optional dodge, apply damage, ailment on hit.
 // Detailed dodge/damage cards still post; a brief outcome folds into the row, which re-renders in place.
 export async function resolveAttack(message, index, skipDodge = false) {
@@ -448,102 +458,113 @@ export async function resolveAttack(message, index, skipDodge = false) {
     let isCritical = !!live.isCritical;
     let dodgeFumble = false;
     let dodgeOutcome = null;
+    // A retry after a later stage failed: the hit already landed. Its receipt rode the
+    // target's HP write, so resume from the stored outcome instead of rolling again.
+    const receiptKey = `${message.id}:${index}`;
+    const prior = hitReceipt(target, receiptKey);
+    const done = new Set(row.stages ?? []);
     // The kill condition reads the ailment the hit FOUND (p.98) — captured before
     // damage resolves, because the hit itself may wake a sleeper.
-    const ailmentBefore = target.system.ailment ?? "none";
+    const ailmentBefore = prior ? prior.ailmentBefore : (target.system.ailment ?? "none");
+    let dmgResult, shatterPct;
+    if (prior) {
+      ({ isCritical, dodgeFumble, shatterPct } = prior);
+      dmgResult = prior;
+    } else {
+      // p.68's Dodge column reads N for Stone, Restrain, Freeze, Sleep and Shock —
+      // those targets never get the roll, so the button must not offer them one.
+      //
+      // An ambushed combatant is defenseless until its first turn (p.71: "cannot take any
+      // actions, dodging included"), which lands in the same place: no roll. The lost
+      // dodge IS the mechanical cost of being ambushed, since nothing else could have
+      // happened before their turn anyway.
+      const denied = dodgeDenied(target);
 
-    // p.68's Dodge column reads N for Stone, Restrain, Freeze, Sleep and Shock —
-    // those targets never get the roll, so the button must not offer them one.
-    //
-    // An ambushed combatant is defenseless until its first turn (p.71: "cannot take any
-    // actions, dodging included"), which lands in the same place: no roll. The lost
-    // dodge IS the mechanical cost of being ambushed, since nothing else could have
-    // happened before their turn anyway.
-    const denied = dodgeDenied(target);
+      // Pinhole (p.106): "Your target treats their resistance and dodge rate as being
+      // halved FOR THIS ATTACK." Per-attack arguments, never stored effects — the card
+      // carries the two flags and both halvings are applied at the point of use.
+      const dodgeTN = pinholeDodgeTn(target.system.dodgeTN, { halves: !!live.riders?.halvesTargetDodge });
 
-    // Pinhole (p.106): "Your target treats their resistance and dodge rate as being
-    // halved FOR THIS ATTACK." Per-attack arguments, never stored effects — the card
-    // carries the two flags and both halvings are applied at the point of use.
-    const dodgeTN = pinholeDodgeTn(target.system.dodgeTN, { halves: !!live.riders?.halvesTargetDodge });
+      if (!skipDodge && denied) {
+        await _postDodgeResult(attacker, target, live.skillName, "cannot");
+      } else if (!skipDodge) {
+        const { rollCurseMishap } = await import("./effects.mjs");
+        await rollCurseMishap(target);
+        const dodgeResult = await target.rollPercentile(
+          dodgeTN,
+          `${target.name} — ${game.i18n.localize("SMT.DodgeLabel")}`
+        );
 
-    if (!skipDodge && denied) {
-      await _postDodgeResult(attacker, target, live.skillName, "cannot");
-    } else if (!skipDodge) {
-      const { rollCurseMishap } = await import("./effects.mjs");
-      await rollCurseMishap(target);
-      const dodgeResult = await target.rollPercentile(
-        dodgeTN,
-        `${target.name} — ${game.i18n.localize("SMT.DodgeLabel")}`
-      );
+        dodgeOutcome = _resolveDodgeOutcome(isCritical, dodgeResult);
 
-      dodgeOutcome = _resolveDodgeOutcome(isCritical, dodgeResult);
+        if (CONFIG.SMT.debug) console.log("smt-rpg | Dodge Resolution", {
+          target: target.name, dodgeTN,
+          dodgeRoll: dodgeResult.result, dodgeOutcome,
+          hitWasCritical: isCritical
+        });
 
-      if (CONFIG.SMT.debug) console.log("smt-rpg | Dodge Resolution", {
-        target: target.name, dodgeTN,
-        dodgeRoll: dodgeResult.result, dodgeOutcome,
-        hitWasCritical: isCritical
-      });
+        switch (dodgeOutcome) {
+          case "miss":
+            await _postDodgeResult(attacker, target, live.skillName, "miss");
+            await _markTargetResolved(message, index, game.i18n.localize("SMT.DodgeDodged"));
+            return;
 
-      switch (dodgeOutcome) {
-        case "miss":
-          await _postDodgeResult(attacker, target, live.skillName, "miss");
-          await _markTargetResolved(message, index, game.i18n.localize("SMT.DodgeDodged"));
-          return;
+          case "downgrade":
+            rawPower = Math.floor(rawPower / 2);
+            isCritical = false;
+            await _postDodgeResult(attacker, target, live.skillName, "downgrade");
+            break;
 
-        case "downgrade":
-          rawPower = Math.floor(rawPower / 2);
-          isCritical = false;
-          await _postDodgeResult(attacker, target, live.skillName, "downgrade");
-          break;
+          case "fumble":
+            dodgeFumble = true;
+            await _postDodgeResult(attacker, target, live.skillName, "fumble");
+            break;
 
-        case "fumble":
-          dodgeFumble = true;
-          await _postDodgeResult(attacker, target, live.skillName, "fumble");
-          break;
-
-        case "fail":
-          await _postDodgeResult(attacker, target, live.skillName, "fail");
-          break;
+          case "fail":
+            await _postDodgeResult(attacker, target, live.skillName, "fail");
+            break;
+        }
       }
-    }
 
-    // Phys hit on a Restrain/Freeze/Shock/Stone target is forced crit (p.66).
-    if (element === "phys" && _forcesCritOnPhys(target)) {
-      if (!isCritical) rawPower *= 2;
-      isCritical = true;
-      if (CONFIG.SMT.debug) console.log("smt-rpg | Crit-on-Phys forced", {
-        target: target.name, ailment: target.system.ailment
+      // Phys hit on a Restrain/Freeze/Shock/Stone target is forced crit (p.66).
+      if (element === "phys" && _forcesCritOnPhys(target)) {
+        if (!isCritical) rawPower *= 2;
+        isCritical = true;
+        if (CONFIG.SMT.debug) console.log("smt-rpg | Crit-on-Phys forced", {
+          target: target.name, ailment: target.system.ailment
+        });
+      }
+
+      // p.66 Stone: "when struck with a Phys element attack, you have a 30% chance to
+      // shatter and die." Read before the hit resolves so nothing can clear the slot first.
+      shatterPct = shatterPctFor(target.system.ailment ?? "none", element);
+
+      dmgResult = await target.applyDamage({
+        rawPower,
+        element,
+        isPhysical,
+        isCritical,
+        attacker,
+        skillName: live.skillName,
+        dodgeFumble,
+        damageMultiplier: _sanitizeAmount(live.damageMultiplier) || 1,
+        fractional: riders?.fractional ?? null,
+        fpImmune: !!riders?.fpImmune,
+        drains: riders?.drains ?? null,
+        // Pinhole's other half (p.106). Passed as a resolved number rather than a flag so
+        // applyDamage keeps one resistance input; the halving belongs to this attack.
+        resistanceOverride: riders?.halvesTargetResist
+          ? pinholeResistance(isPhysical ? target.system.physicalResistance : target.system.magicalResistance, { halves: true })
+          : null,
+        receipt: { key: receiptKey, ailmentBefore, shatterPct, isCritical, dodgeFumble }
       });
     }
-
-    // p.66 Stone: "when struck with a Phys element attack, you have a 30% chance to
-    // shatter and die." Read before the hit resolves so nothing can clear the slot first.
-    const shatterPct = shatterPctFor(target.system.ailment ?? "none", element);
-
-    const dmgResult = await target.applyDamage({
-      rawPower,
-      element,
-      isPhysical,
-      isCritical,
-      attacker,
-      skillName: live.skillName,
-      dodgeFumble,
-      damageMultiplier: _sanitizeAmount(live.damageMultiplier) || 1,
-      fractional: riders?.fractional ?? null,
-      fpImmune: !!riders?.fpImmune,
-      drains: riders?.drains ?? null,
-      // Pinhole's other half (p.106). Passed as a resolved number rather than a flag so
-      // applyDamage keeps one resistance input; the halving belongs to this attack.
-      resistanceOverride: riders?.halvesTargetResist
-        ? pinholeResistance(isPhysical ? target.system.physicalResistance : target.system.magicalResistance, { halves: true })
-        : null
-    });
 
     // Drain Attack (p.110): "recover HP equal to 25% of the damage dealt to the
     // target." Paid here rather than at the strike, because "dealt" is the HP the
     // target actually LOST — applyDamage floors at 0, so an overkill on a 5 HP target
     // deals 5 and drains 1, not a quarter of the raw hit.
-    if (live.drainsStrike && attacker && dmgResult?.hpDealt > 0) {
+    if (live.drainsStrike && attacker && dmgResult?.hpDealt > 0 && !hitReceipt(attacker, `${receiptKey}:drain`)) {
       const healed = drainOnStrike(
         attacker.items.filter(i => i.type === "skill"),
         CONFIG.SMT.passiveEffects,
@@ -553,7 +574,7 @@ export async function resolveAttack(message, index, skipDodge = false) {
         const hp = attacker.system.hp;
         const newHp = Math.min(hp.value + healed, hp.max);
         if (newHp !== hp.value) {
-          await attacker.update({ "system.hp.value": newHp });
+          await attacker.update({ "system.hp.value": newHp, ...withHitReceipt(attacker, { key: `${receiptKey}:drain` }) });
           const { postEffectNotice } = await import("./effects.mjs");
           await postEffectNotice(attacker, game.i18n.format("SMT.Passive.DrainAttack", {
             name: attacker.name, amount: newHp - hp.value
@@ -562,9 +583,12 @@ export async function resolveAttack(message, index, skipDodge = false) {
       }
     }
 
-    if (shatterPct > 0 && await _resolveStoneShatter(target, shatterPct)) {
-      await _markTargetResolved(message, index, game.i18n.localize("SMT.Stone.Shattered"));
-      return;
+    if (shatterPct > 0 && !done.has("shatter")) {
+      if (await _resolveStoneShatter(target, shatterPct)) {
+        await _markTargetResolved(message, index, game.i18n.localize("SMT.Stone.Shattered"));
+        return;
+      }
+      await _markTargetStage(message, index, "shatter");
     }
 
     if (CONFIG.SMT.debug) console.log("smt-rpg | Ailment Pre-Check", {
@@ -576,7 +600,7 @@ export async function resolveAttack(message, index, skipDodge = false) {
     // hit landed and the target's PRE-HIT ailment matches the printed condition.
     if (dmgResult && !dmgResult.isNull && !dmgResult.isDrain && !dmgResult.isRepel
         && killConditionMet(riders?.killCondition, ailmentBefore)
-        && target.system.hp.value > 0) {
+        && target.system.hp.value > 0 && !done.has("kill")) {
       let roll = await new Roll("1d100").evaluate();
       ({ roll } = await settleFateRoll(target, roll, { formula: "1d100", label: game.i18n.localize("SMT.Ailment.Death") }));
       const killed = roll.total <= riders.killCondition.rate;
@@ -593,10 +617,11 @@ export async function resolveAttack(message, index, skipDodge = false) {
         await _markTargetResolved(message, index, game.i18n.localize("SMT.KillCondition.Note"));
         return;
       }
+      await _markTargetStage(message, index, "kill");
     }
 
     if (dmgResult && !dmgResult.isNull && !dmgResult.isDrain && !dmgResult.isRepel
-        && ailmentType && ailmentType !== "none" && ailmentRate > 0) {
+        && ailmentType && ailmentType !== "none" && ailmentRate > 0 && !done.has("ailment")) {
       await resolveAilment({
         target, attacker,
         ailmentType,
@@ -607,22 +632,27 @@ export async function resolveAttack(message, index, skipDodge = false) {
         dodgeFumble,
         targetTokenUuid: row.targetTokenUuid
       });
+      await _markTargetStage(message, index, "ailment");
     }
-    if (riders?.weakensPhys && dmgResult && !dmgResult.isNull && !dmgResult.isDrain && !dmgResult.isRepel) {
+    if (riders?.weakensPhys && dmgResult && !dmgResult.isNull && !dmgResult.isDrain && !dmgResult.isRepel && !done.has("weak")) {
       await target.createEmbeddedDocuments("ActiveEffect", [{
         name: game.i18n.localize("SMT.Combat.WeakPhys"),
         changes: [],
         flags: { "smt-rpg": { combatTemporary: true, combatModifier: { weakPhys: true } } }
       }]);
+      await _markTargetStage(message, index, "weak");
     }
 
     // Counter / Retaliate / Avenge (p.96). A dodged attack never reaches here, which
     // is correct — the passives read "when hit".
-    await offerCounter({
-      defender: target, attacker, element,
-      dodged: false, suppressed: !!live.noCounter
-      , parentCheckId: live.checkMessageId
-    });
+    if (!done.has("counter")) {
+      await offerCounter({
+        defender: target, attacker, element,
+        dodged: false, suppressed: !!live.noCounter
+        , parentCheckId: live.checkMessageId
+      });
+      await _markTargetStage(message, index, "counter");
+    }
 
     await _markTargetResolved(message, index, _damageOutcomeLabel(dmgResult, isCritical));
   } finally {

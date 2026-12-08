@@ -5,7 +5,8 @@ import { talkKey, startNode, demandForNode, transitionNegotiation, classifyAppro
 import { partyState, partyHasSpecies, addDemonCard, departActors } from "./party.mjs";
 import { canUseFate } from "./fate.mjs";
 import { negotiationGearBonus } from "./gear.mjs";
-const SCOPE = "smt-rpg", FLAG = "negotiationData", locks = new Set();
+import { hitReceipt, withHitReceipt } from "./hit-receipts.mjs";
+const SCOPE = "smt-rpg", FLAG = "negotiationData", TALK_RECEIPTS = "talkReceipts", locks = new Set();
 const loc = key => game.i18n.localize(key);
 const esc = text => String(text ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 export function lookupBand(table, roll) {
@@ -42,7 +43,7 @@ async function saveCard(message, data) {
     ...data, check, talkerName: talker?.name, targetName: target?.name, positionLabel: nodeLabel(data.node),
     demandLabel: loc("SMT.Talk.Demand." + (data.demand?.kind ?? "none")),
     demandDetail: data.demand?.itemName || data.demand?.reason || data.demand?.amount || "",
-    waitingDemand: data.phase === "demand", waitingCheck,
+    waitingDemand: data.phase === "demand", waitingCheck, delivering: data.phase === "delivering",
     adjustableDemand: data.phase === "demand" && ["macca", "hp", "item"].includes(data.demand?.kind),
     outcomeLabel: check ? loc(check.outcomeKey) : "",
     pendingLabel: data.supportPending ? loc("SMT.Talk.ResolveSupport") : data.mode === "information" ? informationLabel(data.check)
@@ -104,7 +105,7 @@ async function removeItem(item) {
   await item.update({ "system.quantity": q - 1 }); return true;
 }
 async function prepareDemand(data, target) {
-  const kind = demandForNode(data.node), d = { kind };
+  const kind = demandForNode(data.node), d = { kind, id: foundry.utils.randomID() };
   if (kind === "macca") d.amount = maccaDemand(target.system.level, await rollDie("1d10"));
   if (kind === "hp") d.amount = hpDemand(target.system.hp?.max);
   if (kind === "item") {
@@ -206,20 +207,40 @@ export async function payNegotiationDemand(message, met) {
   return guarded(message, async (data, { talker, target }) => {
     if (data.phase !== "demand" || !["ordinary", "stone"].includes(data.mode)) return null;
     const d = data.demand;
-    if (met && d.kind === "macca") {
+    // A met demand is paid once. The talker's payment carries a receipt in the same
+    // update, and an item handed over is staged on the card, so a retry after a later
+    // failure resumes instead of charging again.
+    const receiptKey = `${message.id}:${d.id ?? data.node}`;
+    const paid = !!d.paid || !!hitReceipt(talker, receiptKey, TALK_RECEIPTS);
+    const stamp = () => withHitReceipt(talker, { key: receiptKey }, TALK_RECEIPTS);
+    if (met && !paid && d.kind === "macca") {
       if (talker.system.macca < d.amount) { warn("SMT.Party.CannotAfford"); return null; }
-      await talker.update({ "system.macca": talker.system.macca - d.amount });
+      await talker.update({ "system.macca": talker.system.macca - d.amount, ...stamp() });
     }
-    if (met && d.kind === "hp") {
+    if (met && !paid && d.kind === "hp") {
       if (talker.system.hp.value < d.amount) { warn("SMT.Talk.CannotPayHP"); return null; }
-      await talker.update({ "system.hp.value": talker.system.hp.value - d.amount });
+      await talker.update({ "system.hp.value": talker.system.hp.value - d.amount, ...stamp() });
     }
-    if (met && d.kind === "item") {
-      const item = await chooseInventory(talker, "SMT.Talk.PayItem", d.gmChoice ? "" : d.itemName);
-      if (!item || !await removeItem(item)) { warn("SMT.Talk.ItemMissing"); return null; }
-      await grantTalkItem(target, item.name, 1, item);
+    if (met && !paid && d.kind === "item") {
+      if (!d.paying) {
+        const item = await chooseInventory(talker, "SMT.Talk.PayItem", d.gmChoice ? "" : d.itemName);
+        if (!item || !inventoryCount(item)) { warn("SMT.Talk.ItemMissing"); return null; }
+        d.paying = { itemId: item.id, name: item.name, source: item.toObject?.() ?? null, before: inventoryCount(item), removed: false };
+        await message.setFlag(SCOPE, FLAG, data);
+      }
+      if (!d.paying.removed) {
+        const item = talker.items.get(d.paying.itemId);
+        const alreadyTaken = !item || inventoryCount(item) < d.paying.before;
+        if (!alreadyTaken && !await removeItem(item)) { warn("SMT.Talk.ItemMissing"); return null; }
+        d.paying.removed = true;
+        await message.setFlag(SCOPE, FLAG, data);
+      }
+      const { name, source } = d.paying;
+      await grantTalkItem(target, name, 1, source && { toObject: () => structuredClone(source) });
+      d.paid = true;
+      await message.setFlag(SCOPE, FLAG, data);
     }
-    if (met && d.kind === "question") {
+    if (met && !paid && d.kind === "question") {
       if (!d.reason) {
         d.reason = await foundry.applications.api.DialogV2.prompt({ window: { title: loc("SMT.Talk.SpecifyReason") },
           content: '<input type="text" name="reason">', ok: { label: loc("SMT.Talk.Choose"), callback: (_e, b) => b.form.elements.reason.value.trim() }
@@ -228,7 +249,7 @@ export async function payNegotiationDemand(message, met) {
       }
       const endorsements = { ...(talker.system.endorsements ?? {}) };
       endorsements[d.reason] = Math.max(0, Number(endorsements[d.reason]) || 0) + 1;
-      await talker.update({ "system.endorsements": endorsements });
+      await talker.update({ "system.endorsements": endorsements, ...stamp() });
     }
     await checkNegotiation(data, talker, d.kind === "none" ? true : !!met, target);
     await saveCard(message, data); return data;
@@ -261,6 +282,7 @@ export const resolveDemand = (message, kind) => payNegotiationDemand(message, ki
 export const resolveNegotiationOutcome = message => confirmNegotiation(message);
 export async function confirmNegotiation(message) {
   return guarded(message, async (data, { talker, target }) => {
+    if (data.phase === "delivering") return deliverOutcome(message, data, talker, target);
     if (data.phase === "support") {
       await finishSupport(data, target);
       await saveCard(message, data); return data;
@@ -287,30 +309,53 @@ export async function confirmNegotiation(message) {
     if (terminal === "deal" && data.mode === "ordinary" && !data.sudden && !data.override && partyState().cards.length >= SMT.party.cardLimit) {
       warn("SMT.Party.CapReached"); return null;
     }
-    data.resolved = true; data.phase = "resolved"; data.outcome = terminal;
+    data.phase = "delivering"; data.delivered = [];
     await saveCard(message, data);
-    if (data.mode === "duplicate") {
-      for (let i = 0; i < (data.check.isCritical ? 2 : data.check.isSuccess ? 1 : 0); i++) await resolveGift(message, talker, target);
-      await departActors([target]);
-    } else if (terminal === "deal") {
-      if (data.mode === "demand") {
-        if (data.tradeItemId) {
-          const offered = talker.items.get(data.tradeItemId);
-          await removeItem(offered); await grantTalkItem(target, offered.name, 1, offered);
-        }
-        const choice = talkKey(data.skillName) === "loan" ? "macca" : talkKey(data.skillName) === "trade" ? "item" : data.rewardChoice;
-        if (data.tradeRewardName) await grantTalkItem(talker, data.tradeRewardName, data.check.isCritical ? 2 : 1);
-        else await defeatGifts(talker, target, choice, data.check.isCritical ? 2 : 1);
-      } else if (data.mode === "stone") await stoneGift(talker);
-      else await addDemonCard(target, { allowOverflow: data.sudden || data.override, ownerId: talker.id });
-      await departActors([target]);
-    } else if (terminal === "gift") { await resolveGift(message, talker, target); await departActors([target]); }
-    else if (terminal === "leave") await departActors([target]);
-    else await target.setFlag(SCOPE, "talkAngry", true);
-    const noticeKey = terminal === "deal" && data.mode !== "ordinary" ? "RewardDeal" : terminal[0].toUpperCase() + terminal.slice(1);
-    await notice(talker, game.i18n.format("SMT.Talk.Outcome." + noticeKey, { name: target.name }));
-    return data;
+    return deliverOutcome(message, data, talker, target);
   });
+}
+// The outcome is delivered step by step, each step recorded on the card as it lands;
+// the negotiation closes only after the last one, and a retry resumes where it failed.
+async function deliverOutcome(message, data, talker, target) {
+  const terminal = data.pending.terminal;
+  const done = new Set(data.delivered ?? []);
+  const step = async (id, fn) => {
+    if (done.has(id)) return;
+    await fn();
+    done.add(id); data.delivered = [...done];
+    await message.setFlag(SCOPE, FLAG, data);
+  };
+  if (data.mode === "duplicate") {
+    for (let i = 0; i < (data.check.isCritical ? 2 : data.check.isSuccess ? 1 : 0); i++) await step(`gift${i}`, () => resolveGift(message, talker, target));
+    await step("depart", () => departActors([target]));
+  } else if (terminal === "deal") {
+    if (data.mode === "demand") {
+      if (data.tradeItemId) {
+        await step("tradeTaken", async () => {
+          const offered = talker.items.get(data.tradeItemId);
+          data.tradeOffered = { name: offered.name, source: offered.toObject?.() ?? null };
+          await removeItem(offered);
+        });
+        const { name, source } = data.tradeOffered;
+        await step("tradeGiven", () => grantTalkItem(target, name, 1, source && { toObject: () => structuredClone(source) }));
+      }
+      const choice = talkKey(data.skillName) === "loan" ? "macca" : talkKey(data.skillName) === "trade" ? "item" : data.rewardChoice;
+      await step("reward", () => data.tradeRewardName
+        ? grantTalkItem(talker, data.tradeRewardName, data.check.isCritical ? 2 : 1)
+        : defeatGifts(talker, target, choice, data.check.isCritical ? 2 : 1));
+    } else if (data.mode === "stone") await step("stone", () => stoneGift(talker));
+    else await step("card", () => addDemonCard(target, { allowOverflow: data.sudden || data.override, ownerId: talker.id }));
+    await step("depart", () => departActors([target]));
+  } else if (terminal === "gift") {
+    await step("gift0", () => resolveGift(message, talker, target));
+    await step("depart", () => departActors([target]));
+  } else if (terminal === "leave") await step("depart", () => departActors([target]));
+  else await step("angry", () => target.setFlag(SCOPE, "talkAngry", true));
+  data.resolved = true; data.phase = "resolved"; data.outcome = terminal;
+  await saveCard(message, data);
+  const noticeKey = terminal === "deal" && data.mode !== "ordinary" ? "RewardDeal" : terminal[0].toUpperCase() + terminal.slice(1);
+  await notice(talker, game.i18n.format("SMT.Talk.Outcome." + noticeKey, { name: target.name }));
+  return data;
 }
 export async function adjustNegotiationFate(message, action) {
   return guarded(message, async (data, { talker }) => {

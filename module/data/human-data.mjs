@@ -1,6 +1,7 @@
 import SMTBaseActorData from "./base-actor.mjs";
 import { makeClassSkillSchema } from "./fields.mjs";
 import { effectiveEquipment } from "../helpers/gear.mjs";
+import { betterAffinity } from "../helpers/passives.mjs";
 
 const { StringField, ArrayField, SchemaField } = foundry.data.fields;
 
@@ -27,11 +28,18 @@ export default class HumanData extends SMTBaseActorData {
   prepareDerivedData() {
     super.prepareDerivedData();
 
-    this.affinities.light = "null"; // Humans can't be exorcized (p.47)
     // Manikin: human subclass with extra rules (p.47).
     this.isManikin = this.subclass === "manikin";
     this._applyWeaponState();
     this._clampCurrentValues();
+  }
+
+  // Humans can't be exorcized (p.47): Light is at least Null, as it is for gear that
+  // nulls Light and Dark. A better printed or granted rating stays.
+  _applyInnateAffinities() {
+    const atLeastNull = key => { this.affinities[key] = betterAffinity(this.affinities[key], "null"); };
+    atLeastNull("light");
+    if (effectiveEquipment(this.parent).some(gear => gear.system.nullLightDark)) atLeastNull("dark");
   }
 
   // Called by the base prepareDerivedData before buffs, so a debuff's zero floor
@@ -52,7 +60,7 @@ export default class HumanData extends SMTBaseActorData {
     }
   }
 
-  // Gear that is not a stat bonus: Light/Dark nulling and the ranged weapon, whose TN
+  // Gear that is not a stat bonus: the ranged weapon, whose TN
   // reads the agility TN after the accuracy buff.
   _applyWeaponState() {
     const equipped = effectiveEquipment(this.parent);
@@ -60,7 +68,6 @@ export default class HumanData extends SMTBaseActorData {
 
     for (const gear of equipped) {
       const sys = gear.system;
-      if (sys.nullLightDark) { this.affinities.light = "null"; this.affinities.dark = "null"; }
       if (sys.gearType === "weapon-ranged") rangedWeapon = gear;
     }
 

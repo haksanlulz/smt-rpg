@@ -29,6 +29,17 @@ const pendingReplies = new Map();
 export async function runRelayedAwait(action, data) {
   if (!validRelayPayload(action, data)) return false;
   if (game.user.isGM) return !!await dispatchRelay(action, data);
+  return requestActiveGM(action, data);
+}
+
+// Hands a GM-side action from a second GM client to the active GM and waits for its
+// answer, so work that must run once (reward payouts) has a single owner.
+export async function runOnActiveGM(action, data) {
+  if (!validRelayPayload(action, data)) return false;
+  return requestActiveGM(action, data);
+}
+
+function requestActiveGM(action, data) {
   const requestedGM = game.users.activeGM;
   if (!requestedGM) return false;
   const requestId = foundry.utils.randomID();
@@ -59,6 +70,7 @@ export const RELAY_ACTIONS = {
   counterAttack: { messageId: "string" },
   negotiationDemand: { messageId: "string", kind: "string" },
   negotiationOutcome: { messageId: "string", outcome: "string" },
+  grantRewards: { combatId: "string", notify: "boolean", resumeOnly: "boolean" },
   negotiationStart: { talkerTokenUuid: "string", targetTokenUuid: "string", skillId: "string", relation: "string", sudden: "boolean" },
   negotiationPay: { messageId: "string", met: "boolean" },
   negotiationConfirm: { messageId: "string" },
@@ -67,9 +79,9 @@ export const RELAY_ACTIONS = {
   fleeAttempt: { actorTokenUuid: "string" },
   escapeSkill: { actorTokenUuid: "string", itemId: "string" },
   himorogiReaction: { actorTokenUuid: "string", itemId: "string" },
-  buffCast: { casterTokenUuid: "string", targetTokenUuids: "string[]", key: "string" },
-  buffClear: { casterTokenUuid: "string", targetTokenUuids: "string[]", key: "string" },
-  provoke: { casterTokenUuid: "string", targetTokenUuids: "string[]" },
+  buffCast: { casterTokenUuid: "string", targetTokenUuids: "string[]", key: "string", itemId: "string" },
+  buffClear: { casterTokenUuid: "string", targetTokenUuids: "string[]", key: "string", itemId: "string" },
+  provoke: { casterTokenUuid: "string", targetTokenUuids: "string[]", itemId: "string" },
   // action: "basic", "shoot" or one of the target's skill ids (p.64).
   aid: { actorTokenUuid: "string", targetTokenUuid: "string", action: "string" },
   // No `round` key, and that is a decision rather than an omission. p.101's clock
@@ -78,7 +90,7 @@ export const RELAY_ACTIONS = {
   // the constraint this whole module exists to hold, and widening it permanently to
   // close a window measured in milliseconds is the wrong trade. The GM re-reads
   // game.combat.round like it re-reads every other number.
-  barrierRaise: { casterTokenUuid: "string", targetTokenUuids: "string[]", kind: "string" }
+  barrierRaise: { casterTokenUuid: "string", targetTokenUuids: "string[]", kind: "string", itemId: "string" }
 };
 
 // Words that must never appear as payload keys: if one does, someone is trying to
@@ -125,6 +137,15 @@ function relayActor(uuid) {
   return document?.actor ?? (document?.documentName === "Actor" ? document : null);
 }
 
+// The skill a cast relay must name, and what it must be, per action.
+const CAST_SKILL_CHECKS = {
+  buffCast: (item, data) => item.system?.buffEffect === data.key && !CONFIG.SMT.buffDispels[data.key]
+    && !!CONFIG.SMT.buffs[data.key],
+  buffClear: (item, data) => item.system?.buffEffect === data.key && !!CONFIG.SMT.buffDispels[data.key],
+  provoke: item => item.system?.buffEffect === "provoke" || String(item.name ?? "").trim().toLowerCase() === "provoke",
+  barrierRaise: (item, data) => item.system?.barrier === data.kind && !!CONFIG.SMT.barriers[data.kind]
+};
+
 // Closed by default. A target may be unowned: ownership is required for the
 // caster/talker/supporter or the defender making the persisted card's decision.
 export function authorizedRelay(action, data, senderId) {
@@ -132,12 +153,18 @@ export function authorizedRelay(action, data, senderId) {
   const sender = game.users.get(senderId);
   if (!sender) return false;
   if (sender.isGM) return true;
-  if (["negotiationDemand", "negotiationOutcome"].includes(action)) return false;
+  if (["negotiationDemand", "negotiationOutcome", "grantRewards"].includes(action)) return false;
   const message = "messageId" in data ? game.messages.get(data.messageId) : null;
   if ("messageId" in data && !message) return false;
   const owns = uuid => relayActor(uuid)?.testUserPermission?.(sender, "OWNER") === true;
   const actorKeys = ["actorTokenUuid", "casterTokenUuid", "talkerTokenUuid", "supporterTokenUuid"].filter(key => key in data);
-  if (actorKeys.length) return actorKeys.every(key => owns(data[key]));
+  if (actorKeys.length && !actorKeys.every(key => owns(data[key]))) return false;
+  if (action in CAST_SKILL_CHECKS) {
+    // Owning the caster is not enough: the effect must be one of the caster's own skills.
+    const item = relayActor(data.casterTokenUuid)?.items?.get?.(data.itemId);
+    return item?.type === "skill" && CAST_SKILL_CHECKS[action](item, data);
+  }
+  if (actorKeys.length) return true;
   switch (action) {
     case "finalizeAttackCheck": case "advanceAttackSequence": case "rerollCheck": case "boostCheck":
       return owns(message?.getFlag("smt-rpg", "checkData")?.actorTokenUuid);
@@ -345,6 +372,12 @@ async function dispatchRelay(action, data) {
     case "negotiationOutcome": {
       const { resolveNegotiationOutcome } = await import("./negotiation.mjs");
       return resolveNegotiationOutcome(message, data.outcome);
+    }
+    case "grantRewards": {
+      const combat = game.combats.get(data.combatId);
+      if (!combat) return false;
+      const { grantCombatRewards } = await import("./rewards.mjs");
+      return grantCombatRewards(combat, { notifyEmpty: data.notify, resumeOnly: data.resumeOnly });
     }
     case "buffCast": {
       const { applyBuff, postBuffCard } = await import("./effects.mjs");

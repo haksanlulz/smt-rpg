@@ -102,5 +102,23 @@ await test("post-delete cleanup never writes a payout ledger", () => {
   const hook = source.slice(source.indexOf('Hooks.on("deleteCombat"'),source.indexOf('Hooks.on("renderCombatTracker"'));
   assert.ok(!hook.includes("await grantCombatRewards("));
 });
+await test("a second GM client hands the payout to the active GM instead of paying", async () => {
+  const {pc,c} = fixture();
+  const socket = await import("../module/helpers/socket.mjs");
+  const gm2 = { id: "gm2", isGM: true, isSelf: false };
+  let emitted = null, receive = null;
+  game.users = { activeGM: gm2, get: id => id === "gm2" ? gm2 : null };
+  game.socket = { emit: (_n, packet) => { emitted = packet; }, on: (_n, handler) => { receive = handler; } };
+  try {
+    socket.registerRelay();
+    const payout = grantCombatRewards(c);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(pc.system.exp, 0, "the non-active GM must not pay");
+    assert.equal(emitted?.action, "grantRewards");
+    assert.deepEqual(emitted?.data, { combatId: c.id, notify: false, resumeOnly: false });
+    await receive({ type: "response", requestId: emitted.requestId, result: true }, "gm2");
+    assert.equal(await payout, true);
+  } finally { delete game.users; delete game.socket; }
+});
 console.log(`Combat reward lifecycle: ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

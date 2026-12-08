@@ -1,78 +1,85 @@
 <section class="smt-item-sheet gear">
   <header class="sheet-header">
-    <img class="profile-img" src="{{item.img}}" data-action="editImage" title="{{item.name}}" />
+    <button type="button" class="profile-img-btn" data-action="editImage" aria-label="{{localize 'SMT.UI.EditPortrait'}}" data-tooltip="{{localize 'SMT.UI.EditPortrait'}}">
+      <img class="profile-img" src="{{item.img}}" alt="" />
+    </button>
     <div class="header-fields">
-      <h1><input name="name" type="text" value="{{item.name}}" placeholder="{{localize 'SMT.GearName'}}" /></h1>
+      <h1 class="item-title"><input type="text" name="name" value="{{item.name}}" placeholder="{{localize 'SMT.GearName'}}" aria-label="{{localize 'SMT.GearName'}}" /></h1>
     </div>
   </header>
 
   <section class="sheet-body">
-    <div class="form-group"><label>{{localize "SMT.Gear.Slot"}}</label><input name="system.slot" value="{{system.slot}}" /></div>
     <div class="form-row">
-      <div class="form-group"><label>{{localize "SMT.Gear.MinStrength"}}</label><input type="number" name="system.minStrength" value="{{system.minStrength}}" min="0" /></div>
-      <div class="form-group"><label>{{localize "SMT.Gear.MinLevel"}}</label><input type="number" name="system.minLevel" value="{{system.minLevel}}" min="0" /></div>
-      <div class="form-group"><label>{{localize "SMT.Gear.MinInfluence"}}</label><input type="number" name="system.minInfluence" value="{{system.minInfluence}}" min="0" /></div>
+      <div class="form-group">
+        <label for="{{rootId}}-gear-type">{{localize "SMT.GearType.Label"}}</label>
+        <select id="{{rootId}}-gear-type" name="system.gearType">
+          {{#each gearTypeChoices as |label key|}}
+            <option value="{{key}}" {{#if (eq key ../system.gearType)}}selected{{/if}}>{{localize label}}</option>
+          {{/each}}
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="{{rootId}}-slot">{{localize "SMT.Gear.Slot"}}</label>
+        <input type="text" id="{{rootId}}-slot" name="system.slot" value="{{system.slot}}" />
+      </div>
     </div>
     <div class="form-row">
-      <div class="form-group"><label>{{localize "SMT.Gear.FireMode"}}</label><select name="system.fireMode">
+      <div class="form-group"><label for="{{rootId}}-min-str">{{localize "SMT.Gear.MinStrength"}}</label><input type="number" id="{{rootId}}-min-str" name="system.minStrength" value="{{system.minStrength}}" min="0" /></div>
+      <div class="form-group"><label for="{{rootId}}-min-level">{{localize "SMT.Gear.MinLevel"}}</label><input type="number" id="{{rootId}}-min-level" name="system.minLevel" value="{{system.minLevel}}" min="0" /></div>
+      <div class="form-group"><label for="{{rootId}}-min-inf">{{localize "SMT.Gear.MinInfluence"}}</label><input type="number" id="{{rootId}}-min-inf" name="system.minInfluence" value="{{system.minInfluence}}" min="0" /></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label for="{{rootId}}-fire-mode">{{localize "SMT.Gear.FireMode"}}</label><select id="{{rootId}}-fire-mode" name="system.fireMode">
         <option value="single" {{#if (eq system.fireMode "single")}}selected{{/if}}>{{localize "SMT.Gear.Single"}}</option>
         <option value="two" {{#if (eq system.fireMode "two")}}selected{{/if}}>{{localize "SMT.Gear.two"}}</option>
         <option value="all" {{#if (eq system.fireMode "all")}}selected{{/if}}>{{localize "SMT.Gear.all"}}</option>
       </select></div>
-      <div class="form-group"><label>{{localize "SMT.Gear.BurstAmmo"}}</label><input type="number" name="system.burstAmmo" value="{{system.burstAmmo}}" min="1" /></div>
-    </div>
-    <div class="form-group">
-      <label>{{localize "SMT.GearType.Label"}}</label>
-      <select name="system.gearType">
-        {{#each gearTypeChoices as |label key|}}
-          <option value="{{key}}" {{#if (eq key ../system.gearType)}}selected{{/if}}>{{localize label}}</option>
-        {{/each}}
-      </select>
+      <div class="form-group"><label for="{{rootId}}-burst">{{localize "SMT.Gear.BurstAmmo"}}</label><input type="number" id="{{rootId}}-burst" name="system.burstAmmo" value="{{system.burstAmmo}}" min="1" /></div>
     </div>
 
     <div class="form-row">
       <div class="form-group">
-        <label>{{localize "SMT.PowerBonus"}}</label>
-        <input type="number" name="system.powerBonus" value="{{system.powerBonus}}" />
+        <label for="{{rootId}}-power-bonus">{{localize "SMT.PowerBonus"}}</label>
+        <input type="number" id="{{rootId}}-power-bonus" name="system.powerBonus" value="{{system.powerBonus}}" />
       </div>
       <div class="form-group">
-        <label>{{localize "SMT.Shop.PurchasePrice"}}</label>
-        <input type="number" name="system.price" value="{{system.price}}" min="0" />
+        <label for="{{rootId}}-price">{{localize "SMT.Shop.PurchasePrice"}}</label>
+        <input type="number" id="{{rootId}}-price" name="system.price" value="{{system.price}}" min="0" />
       </div>
-      <div class="form-group"><label>{{localize "SMT.Shop.SalePrice"}}</label><input type="number" name="system.sellPrice" value="{{system.sellPrice}}" min="0" /></div>
+      <div class="form-group"><label for="{{rootId}}-sell">{{localize "SMT.Shop.SalePrice"}}</label><input type="number" id="{{rootId}}-sell" name="system.sellPrice" value="{{system.sellPrice}}" min="0" /></div>
     </div>
     <p class="hint">{{localize "SMT.Shop.BlankPrice"}}</p>
 
     <div class="form-row">
       <div class="form-group">
-        <label>{{localize "SMT.PhysResistBonus"}}</label>
-        <input type="number" name="system.resistBonus.physical" value="{{system.resistBonus.physical}}" />
+        <label for="{{rootId}}-resist-phys">{{localize "SMT.PhysResistBonus"}}</label>
+        <input type="number" id="{{rootId}}-resist-phys" name="system.resistBonus.physical" value="{{system.resistBonus.physical}}" />
       </div>
       <div class="form-group">
-        <label>{{localize "SMT.MagResistBonus"}}</label>
-        <input type="number" name="system.resistBonus.magical" value="{{system.resistBonus.magical}}" />
+        <label for="{{rootId}}-resist-mag">{{localize "SMT.MagResistBonus"}}</label>
+        <input type="number" id="{{rootId}}-resist-mag" name="system.resistBonus.magical" value="{{system.resistBonus.magical}}" />
       </div>
     </div>
 
     {{!-- Ammo section (ranged weapons only) --}}
     <div class="form-row">
       <div class="form-group">
-        <label>{{localize "SMT.AmmoMax"}}</label>
-        <input type="number" name="system.ammo.max" value="{{system.ammo.max}}" min="0" />
+        <label for="{{rootId}}-ammo-max">{{localize "SMT.AmmoMax"}}</label>
+        <input type="number" id="{{rootId}}-ammo-max" name="system.ammo.max" value="{{system.ammo.max}}" min="0" />
       </div>
       <div class="form-group">
-        <label>{{localize "SMT.AmmoCurrent"}}</label>
-        <input type="number" name="system.ammo.value" value="{{system.ammo.value}}" min="0" />
+        <label for="{{rootId}}-ammo">{{localize "SMT.AmmoCurrent"}}</label>
+        <input type="number" id="{{rootId}}-ammo" name="system.ammo.value" value="{{system.ammo.value}}" min="0" />
       </div>
     </div>
 
     <div class="form-group">
       {{#if item.parent}}
       {{#if humanGearOwner}}
-      <button type="button" data-action="equipOwnedItem">{{localize "SMT.Gear.Change"}}: {{#if system.equipped}}{{localize "SMT.Equipped"}}{{else}}{{localize "SMT.Gear.Unequipped"}}{{/if}}</button>
-      {{else}}{{localize "SMT.Gear.Carried"}}{{/if}}
+      <button type="button" class="effect-action-btn" data-action="equipOwnedItem">{{localize "SMT.Gear.Change"}}: {{#if system.equipped}}{{localize "SMT.Equipped"}}{{else}}{{localize "SMT.Gear.Unequipped"}}{{/if}}</button>
+      {{else}}<span class="field-note">{{localize "SMT.Gear.Carried"}}</span>{{/if}}
       {{else}}
-      <label>
+      <label class="smt-check-label">
         <input type="checkbox" name="system.equipped" {{#if system.equipped}}checked{{/if}} />
         {{localize "SMT.Equipped"}}
       </label>
@@ -80,8 +87,8 @@
     </div>
 
     <div class="form-group full-width">
-      <label>{{localize "SMT.Description"}}</label>
-      <textarea name="system.description" rows="3">{{system.description}}</textarea>
+      <label for="{{rootId}}-description">{{localize "SMT.Description"}}</label>
+      <textarea id="{{rootId}}-description" name="system.description" rows="3">{{system.description}}</textarea>
     </div>
   </section>
 </section>

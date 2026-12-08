@@ -4,10 +4,19 @@ import { ELEMENTS, AILMENT_ELEMENTS, STATS } from "../data/fields.mjs";
 const { HandlebarsApplicationMixin } = foundry.applications.api;
 const { ActorSheetV2 } = foundry.applications.sheets;
 
+// `rating` is the stored base the select edits; `effective` is the rating in play after a
+// magatama or an effect. The cell names the effective one whenever the two differ.
+function affinityEntry(key, rating, effective, labels) {
+  return { key, label: SMT.elements[key], rating, effective,
+    overridden: rating !== effective, effectiveLabel: labels[effective] ?? effective };
+}
+
 export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 
   static DEFAULT_OPTIONS = {
-    classes: ["smt-rpg", "actor-sheet"],
+    // The sheet paints its own dark surfaces, so it pins core's dark theme: core
+    // controls and inherited text tokens then match the body under either UI theme.
+    classes: ["smt-rpg", "actor-sheet", "themed", "theme-dark"],
     tag: "form",
     form: {
       submitOnChange: true
@@ -57,10 +66,21 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
       viewItem: SMTBaseActorSheet.#onViewItem,
       createItem: SMTBaseActorSheet.#onCreateItem,
       editImage: SMTBaseActorSheet.#onEditImage,
-      toggleEquip: SMTBaseActorSheet.#onToggleEquip,
-      updateQuantity: SMTBaseActorSheet.#onUpdateQuantity
+      toggleEquip: SMTBaseActorSheet.#onToggleEquip
     }
   };
+
+  // An owned item's quantity is not a field of this actor, so it has no form name; it
+  // saves on the input's change event (AppV2 actions fire on click only).
+  _onChangeForm(formConfig, event) {
+    const input = event.target;
+    if (input?.matches?.("[data-quantity-input]")) {
+      const item = this.document.items.get(input.closest("[data-item-id]")?.dataset.itemId);
+      if (item) item.update({ "system.quantity": Math.max(0, parseInt(input.value) || 0) });
+      return;
+    }
+    return super._onChangeForm(formConfig, event);
+  }
 
   static async #onNPCNext() {
     const { takeNPCAction } = await import("../helpers/npc-actions.mjs");
@@ -150,25 +170,17 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
   _prepareAffinityEntries() {
     const affinities = this.document.system.affinities;
     const source = this.document._source.system.affinities ?? {};
-    return ELEMENTS.map(key => ({
-      key,
-      label: SMT.elements[key],
+    return ELEMENTS.map(key => affinityEntry(key,
       // Fall back to the prepared value if the key is absent from source (older actor).
-      rating: source[key] ?? affinities[key],
-      effective: affinities[key]
-    }));
+      source[key] ?? affinities[key], affinities[key], SMT.affinityRatings));
   }
 
   // `rating` binds the source value; `effective` is for cell colouring.
   _prepareAilmentAffinityEntries() {
     const ailmentAffinities = this.document.system.ailmentAffinities;
     const source = this.document._source.system.ailmentAffinities ?? {};
-    return AILMENT_ELEMENTS.map(key => ({
-      key,
-      label: SMT.elements[key],
-      rating: source[key] ?? ailmentAffinities[key],
-      effective: ailmentAffinities[key]
-    }));
+    return AILMENT_ELEMENTS.map(key => affinityEntry(key,
+      source[key] ?? ailmentAffinities[key], ailmentAffinities[key], SMT.ailmentAffinityRatings));
   }
 
   _prepareSkills() {
@@ -464,6 +476,8 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
     if (hasPendingLevelEvent(actor)) {
       await requestLevelEvent(actor); return;
     }
+    // An advancement that stopped part-way resumes without a second confirmation.
+    if (actor.pendingAdvance) { await actor.levelUp(); return; }
     if (!actor.system.canLevelUp) {
       ui.notifications.info(game.i18n.localize("SMT.LevelUp.NotReady"));
       return;
@@ -563,12 +577,7 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
     const itemId = target.closest("[data-item-id]")?.dataset.itemId;
     const item = this.document.items.get(itemId);
     if (!item) return;
-    target.disabled = true;
-    try {
-      await item.use();
-    } finally {
-      target.disabled = false;
-    }
+    await this._useOnce(item.id, target, () => item.use());
   }
 
   // Disables the button while useConsumable() is in-flight so a double-click can't consume two.
@@ -576,10 +585,20 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
     const itemId = target.closest("[data-item-id]")?.dataset.itemId;
     const item = this.document.items.get(itemId);
     if (!item) return;
+    await this._useOnce(item.id, target, () => item.useConsumable({ requestMulti: target.dataset.action === "useItemMulti" }));
+  }
+
+  // One use per item at a time. Disabling the button alone does not hold: paying the cost
+  // re-renders the sheet and the fresh button is enabled while the first use is still running.
+  async _useOnce(itemId, target, run) {
+    this._usesInFlight ??= new Set();
+    if (this._usesInFlight.has(itemId)) return;
+    this._usesInFlight.add(itemId);
     target.disabled = true;
     try {
-      await item.useConsumable({ requestMulti: target.dataset.action === "useItemMulti" });
+      await run();
     } finally {
+      this._usesInFlight.delete(itemId);
       target.disabled = false;
     }
   }
@@ -653,12 +672,6 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
     if (item?.system.ingested || item?.id === this.document.system.activeMagatama) {
       await this.document.update({ "system.activeMagatama": item.id });
     }
-  }
-
-  static #onUpdateQuantity(event, target) {
-    const itemId = target.closest("[data-item-id]")?.dataset.itemId;
-    const item = this.document.items.get(itemId);
-    if (item) item.update({ "system.quantity": parseInt(target.value) || 0 });
   }
 
   // v13+ FilePicker (replaces deprecated `new FilePicker`).

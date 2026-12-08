@@ -87,14 +87,20 @@ export async function learnChosenSkill(actor, name, { replacement, native = fals
     ui.notifications.warn(game.i18n.format("SMT.Creation.RestrictedSkill", { restriction: skillRestriction(items[0]) })); return [];
   }
   const owned = actor.items.filter(item => item.type === "skill");
-  if (owned.length >= CONFIG.SMT.skillCap) {
-    const id = replacement === undefined ? await chooseValue("SMT.Creation.ReplaceSkill",
-      owned.map(item => ({ value: item.id, label: item.name })), { optional: true }) : replacement;
-    if (id === null && actor._creationBusy) throw new Error("SMT.Transform.Cancelled");
-    if (!id || !owned.some(item => item.id === id)) return [];
-    await actor.deleteEmbeddedDocuments("Item", [id]);
+  if (owned.length < CONFIG.SMT.skillCap) return actor.createEmbeddedDocuments("Item", items);
+  const id = replacement === undefined ? await chooseValue("SMT.Creation.ReplaceSkill",
+    owned.map(item => ({ value: item.id, label: item.name })), { optional: true }) : replacement;
+  if (id === null && actor._creationBusy) throw new Error("SMT.Transform.Cancelled");
+  if (!id || !owned.some(item => item.id === id)) return [];
+  // The new skill lands before the old one goes, so a failed write never leaves the
+  // actor short a skill; a failed removal takes the new one back out.
+  const created = await actor.createEmbeddedDocuments("Item", items);
+  try { await actor.deleteEmbeddedDocuments("Item", [id]); }
+  catch (error) {
+    await actor.deleteEmbeddedDocuments("Item", created.map(item => item.id)).catch(() => {});
+    throw error;
   }
-  return actor.createEmbeddedDocuments("Item", items);
+  return created;
 }
 
 export async function learnLevelSkills(actor, { classSkill, extraSkill } = {}) {

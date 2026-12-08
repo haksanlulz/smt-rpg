@@ -1,5 +1,19 @@
 import { isMuteSealed } from "../helpers/ailments.mjs";
 
+// What Analyze reveals (p.102, "all info in their statblock"): level, HP, MP, stats,
+// affinities and skills, as one chat line.
+function analyzeReport(target) {
+  const esc = foundry.utils.escapeHTML;
+  const sys = target.system;
+  const stats = Object.entries(CONFIG.SMT.stats)
+    .map(([key, label]) => `${game.i18n.localize(label)} ${sys[`${key}Total`] ?? sys.stats?.[key]?.value ?? sys.stats?.[key] ?? 0}`).join(", ");
+  const affinities = Object.entries(sys.affinities ?? {})
+    .map(([element, rating]) => `${game.i18n.localize(CONFIG.SMT.elements[element] ?? element)}: ${game.i18n.localize(CONFIG.SMT.affinityRatings[rating] ?? rating)}`).join(", ");
+  const skills = (target.items ?? []).filter(i => i.type === "skill").map(i => esc(i.name)).join(", ");
+  return game.i18n.format("SMT.Analyze.Statblock", { name: esc(target.name), level: sys.level,
+    hp: sys.hp?.value, hpMax: sys.hp?.max, mp: sys.mp?.value, mpMax: sys.mp?.max, stats, affinities, skills });
+}
+
 export default class SMTItem extends Item {
 
   // A dropped reward can be consumed, sold or transferred before a failed
@@ -137,6 +151,17 @@ export default class SMTItem extends Item {
         targetTokenUuids: targets.map(t => t.document?.uuid ?? t.actor.id) });
     }
 
+    // Once a Snake (p.110): "Learn something useful, 1/scenario". Using it spends one
+    // of the scenario's uses (one per copy learned) and tells the GM to answer.
+    if (this.isPassive && this.name.trim().toLowerCase() === "once a snake") {
+      if (!(await actor.spendSkillUse(this))) return;
+      await ChatMessage.create({
+        speaker: ChatMessage.getSpeaker({ actor }),
+        content: `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Passive.OnceASnake", { name: foundry.utils.escapeHTML(actor.name) })}</p></div>`
+      });
+      return;
+    }
+
     if (this.isPassive) {
       ui.notifications.warn(game.i18n.localize("SMT.Warnings.PassiveSkill"));
       return;
@@ -157,6 +182,14 @@ export default class SMTItem extends Item {
       if (game.combat.combatants.some(c => c.actor?.system?.isBoss)) {
         ui.notifications.warn(game.i18n.localize("SMT.Flee.EscapeSkillBoss")); return;
       }
+    }
+
+    // Effects that only the GM may write (buffs, barriers, Provoke, an escape) are
+    // refused before any cost when no GM is connected to apply them.
+    if (!game.user.isGM && !game.users.activeGM
+      && (this.isEscapeSkill || this.isBuffSkill || this.isBarrierSkill || this.isProvoke)) {
+      ui.notifications.warn(game.i18n.localize("SMT.Warnings.NoActiveGM"));
+      return;
     }
 
     // Firearm skills need an equipped, loaded gun before the action's cost is spent (p.63).
@@ -427,15 +460,22 @@ export default class SMTItem extends Item {
     if (!actor.canAct()) return false;
     if (!(await actor.spendSkillUse(this, { dryRun: true }))) return false;
     const cost = this.system.cost;
-    const update = {};
-    if (cost.resource !== "none" && cost.value > 0) {
-      const current = actor.system[cost.resource].value;
-      if (current < cost.value) {
-        ui.notifications.warn(game.i18n.format("SMT.Warnings.MultiActionCost", { resource: cost.resource.toUpperCase(), cost: cost.value }));
-        return false;
-      }
-      update["system." + cost.resource + ".value"] = current - cost.value;
+    const paysCost = cost.resource !== "none" && cost.value > 0;
+    const affordable = () => !paysCost || actor.system[cost.resource].value >= cost.value;
+    if (!affordable()) {
+      ui.notifications.warn(game.i18n.format("SMT.Warnings.MultiActionCost", { resource: cost.resource.toUpperCase(), cost: cost.value }));
+      return false;
     }
+    // Each further part is an action of its own (p.59), so Poison's per-action HP loss
+    // and Curse's per-action mishap chance (p.66-67) apply to it like the first part,
+    // and in the same order: before the cost, which may then take HP to exactly 0 and
+    // still use the skill ("you die after using the skill", p.58).
+    const { applyPoisonDrain, rollCurseMishap } = await import("../helpers/effects.mjs");
+    await applyPoisonDrain(actor);
+    await rollCurseMishap(actor);
+    if (actor.system.hp.value <= 0 || !affordable()) return false;
+    const update = {};
+    if (paysCost) update["system." + cost.resource + ".value"] = actor.system[cost.resource].value - cost.value;
     const limit = this.system.useLimit;
     if (limit && limit.period !== "none") {
       const { ledgerKey } = await import("../helpers/uses.mjs");
@@ -443,12 +483,7 @@ export default class SMTItem extends Item {
       update["system.useLedger"] = { ...actor.system.useLedger, [key]: (actor.system.useLedger?.[key] ?? 0) + 1 };
     }
     if (Object.keys(update).length) await actor.update(update);
-    // Each further part is an action of its own (p.59), so Poison's per-action HP loss
-    // and Curse's per-action mishap chance (p.66-67) apply to it like the first part.
-    const { applyPoisonDrain, rollCurseMishap } = await import("../helpers/effects.mjs");
-    await applyPoisonDrain(actor);
-    await rollCurseMishap(actor);
-    return actor.system.hp.value > 0;
+    return true;
   }
 
   // True when a firearm is equipped and has at least one round chambered (p.63).
@@ -511,9 +546,10 @@ export default class SMTItem extends Item {
     // the whole application is routed — a GM runs it locally, a player's client hands
     // the id list to the active GM. Ids only; the effect itself derives from CONFIG.
     await runRelayed(dispelGroup ? "buffClear" : "buffCast", {
-      casterTokenUuid: selfUuid ?? "",
+      casterTokenUuid: selfUuid ?? actor.id,
       targetTokenUuids: uuids,
-      key
+      key,
+      itemId: this.id
     });
   }
 
@@ -558,28 +594,35 @@ export default class SMTItem extends Item {
       return;
     }
 
-    const powerResult = await actor.rollPower(
-      0, this.system.power, `${this.name} — ${game.i18n.localize("SMT.Power")}`
-    );
-    const outcome = analyzeOutcome({
-      roll: powerResult.total,
-      userLevel: actor.system.level,
-      targetLevel: target.system.level,
-      targetIsBoss: false
-    });
-
-    const key = outcome.success ? "SMT.Analyze.Success" : "SMT.Analyze.Failed";
+    // In combat the contest is the power roll plus level; out of combat it is gathering
+    // information, and p.102 asks for an ordinary check instead.
+    let success, content;
+    if (game.combat?.started) {
+      const powerResult = await actor.rollPower(
+        0, this.system.power, `${this.name} — ${game.i18n.localize("SMT.Power")}`
+      );
+      const outcome = analyzeOutcome({
+        roll: powerResult.total,
+        userLevel: actor.system.level,
+        targetLevel: target.system.level,
+        targetIsBoss: false
+      });
+      success = outcome.success;
+      content = game.i18n.format(success ? "SMT.Analyze.Success" : "SMT.Analyze.Failed", {
+        name: target.name, total: outcome.total, level: target.system.level
+      });
+    } else {
+      const tn = this.system.customTN ? this.system.tn : actor.system[this.system.checkStat + "TN"];
+      success = (await actor.rollPercentile(tn, this.name)).isSuccess;
+      content = game.i18n.format(success ? "SMT.Analyze.CheckSuccess" : "SMT.Analyze.CheckFailed", { name: target.name });
+    }
+    // Success is read access, not a copy: the statblock goes to chat, where the user
+    // who analyzed can read it, and no ownership is granted.
+    if (success) content += `<br>${analyzeReport(target)}`;
     await ChatMessage.create({
       speaker: ChatMessage.getSpeaker({ actor }),
-      content: `<div class="smt-roll effect-notice"><p>${game.i18n.format(key, {
-        name: target.name, total: outcome.total, level: target.system.level
-      })}</p></div>`
+      content: `<div class="smt-roll effect-notice"><p>${content}</p></div>`
     });
-
-    // Success is READ ACCESS, not a copy: the GM shows the sheet. Rendering it for the
-    // player would need an ownership grant the book never asks for, and would persist
-    // long after the scene the skill was used in.
-    if (outcome.success && game.user.isGM) target.sheet?.render(true);
   }
 
   // Fumble Effect Chart, Hit Check row (p.58): the attack lands on the fumbler
@@ -687,9 +730,10 @@ export default class SMTItem extends Item {
     await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor }), content: intro });
 
     await runRelayed("barrierRaise", {
-      casterTokenUuid: selfUuid ?? "",
+      casterTokenUuid: selfUuid ?? actor.id,
       targetTokenUuids: uuids,
-      kind: this.system.barrier
+      kind: this.system.barrier,
+      itemId: this.id
     });
   }
 
@@ -733,8 +777,9 @@ export default class SMTItem extends Item {
     // through the relay like the other buffs. The intro card above stays local — a
     // player may create chat messages.
     await runRelayed("provoke", {
-      casterTokenUuid: getTokenUuid(actor) ?? "",
-      targetTokenUuids: uuids
+      casterTokenUuid: getTokenUuid(actor) ?? actor.id,
+      targetTokenUuids: uuids,
+      itemId: this.id
     });
   }
 
@@ -832,7 +877,7 @@ export default class SMTItem extends Item {
     if (!relayed && !game.user.isGM) {
       const { getTokenUuid } = await import("../helpers/combat.mjs");
       const { runRelayed } = await import("../helpers/socket.mjs");
-      return runRelayed("useConsumable", { actorTokenUuid: getTokenUuid(actor), itemId: this.id,
+      return runRelayed("useConsumable", { actorTokenUuid: getTokenUuid(actor) ?? actor.id, itemId: this.id,
         targetTokenUuids: Array.from(game.user.targets).map(token => token.document?.uuid ?? token.uuid), parts, predivisionFate });
     }
     if (!grenadeItem && parts > 1 && eligibilityTN === null) {

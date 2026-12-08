@@ -224,12 +224,11 @@ export async function applyEncounterEffect(combat, effect) {
 
     const shock = backAttackShock(effect, side);
     if (shock) {
-      // the Shock ignores affinities that would nullify it — so it is
-      // written directly rather than routed through resolveAilment, whose first act is
-      // to check the affinity this sentence overrides. The p.68 priority rule is
-      // deliberately NOT applied either: the book inflicts this one unconditionally.
-      await actor.update({ "system.ailment": shock.ailment, "system.ailmentSaveFailed": false });
-      touched++;
+      // the Shock ignores affinities that would nullify it — so it skips resolveAilment,
+      // whose first act is to check the affinity this sentence overrides. The p.68
+      // priority rule still holds: a higher-priority ailment already held keeps the slot.
+      const { inflictAilment } = await import("./combat.mjs");
+      if (await inflictAilment(actor, shock.ailment)) touched++;
     }
   }
   // p.63's die-off applies after every side's p.71 initiative is known.

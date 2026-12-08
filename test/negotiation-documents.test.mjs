@@ -8,7 +8,7 @@ function actor(id, system = {}) {
     system: { level: 3, negotiationTN: 30, hp: { value: 30, max: 100 }, mp: { value: 10, max: 10 }, macca: 200, fatePoints: { value: 3 }, reason: "Example", ...system },
     getActiveTokens: () => [], getFlag(_s,k) { return this.flags[k]; }, async setFlag(_s,k,v) { this.flags[k] = v; },
     async update(updates) { for (const [key,value] of Object.entries(updates)) {
-      const parts = key.split("."); let obj = this; for (const p of parts.slice(0,-1)) obj = obj[p]; obj[parts.at(-1)] = value;
+      const parts = key.split("."); let obj = this; for (const p of parts.slice(0,-1)) obj = obj[p] ??= {}; obj[parts.at(-1)] = value;
     } },
     async spendAction() { actionCount++; return true; },
     async createEmbeddedDocuments(_type, payloads) { this.items.push(...payloads.map(p => ({...p,id:String(++serial)}))); },
@@ -152,4 +152,61 @@ eq(supported.getFlag("smt-rpg", "negotiationData").demand, { kind: "item", itemN
 foundry.applications.api.DialogV2.prompt = async () => " ";
 await n.adjustNegotiationDemand(supported);
 eq(supported.getFlag("smt-rpg", "negotiationData").demand.itemName, "Chakra Drop");
+// A failed card write after a paid demand: the retry does not charge again.
+{
+  const payer = actor("speaker26"), demon = actor("subject26", { negotiable: true, clan: "fairy", baseMagicalPower: 11 });
+  demon.type = "demon"; payer.items.push(skill); actors.push(payer, demon);
+  rolls = [2];
+  const card = await n.startNegotiation({ talker: payer, target: demon, skill, relation: "neutral", configured: true });
+  const setFlag = card.setFlag; let fail = true;
+  card.setFlag = async (...a) => { if (fail) { fail = false; throw new Error("card write failed"); } return setFlag.apply(card, a); };
+  rolls = [50];
+  await assert.rejects(n.payNegotiationDemand(card, true), /card write failed/);
+  rolls = [50];
+  await n.payNegotiationDemand(card, true);
+  eq(payer.system.macca, 150);
+  eq(card.getFlag("smt-rpg", "negotiationData").phase, "check");
+}
+// An item demand whose grant to the demon failed: the retry neither takes a second
+// item from the talker nor loses the first.
+{
+  const payer = actor("speaker26b"), demon = actor("subject26b", { negotiable: true, clan: "fairy", baseMagicalPower: 11 });
+  demon.type = "demon"; actors.push(payer, demon);
+  payer.items.push({ id: "gem26", name: "Chakra Drop", type: "consumable", system: { quantity: 2 },
+    async update(u) { this.system.quantity = u["system.quantity"]; }, toObject() { return { name: this.name, type: this.type, system: { ...this.system } }; } });
+  const card = await ChatMessage.create({ flags: { "smt-rpg": { negotiationData: {
+    mode: "ordinary", node: "NR", phase: "demand", demand: { kind: "item", itemName: "Chakra Drop" },
+    talkerTokenUuid: "speaker26b", targetTokenUuid: "subject26b", modifier: 0, bonus: 0, fateUsed: {} } } } });
+  const prompt = foundry.applications.api.DialogV2.prompt;
+  foundry.applications.api.DialogV2.prompt = async () => "gem26";
+  const create = demon.createEmbeddedDocuments; let fail = true;
+  demon.createEmbeddedDocuments = async (...a) => { if (fail) { fail = false; throw new Error("grant failed"); } return create.apply(demon, a); };
+  try {
+    await assert.rejects(n.payNegotiationDemand(card, true), /grant failed/);
+    rolls = [50];
+    await n.payNegotiationDemand(card, true);
+  } finally { foundry.applications.api.DialogV2.prompt = prompt; }
+  eq(payer.items.get("gem26").system.quantity, 1);
+  eq(demon.items.filter(i => i.name === "Chakra Drop").length, 1);
+  eq(card.getFlag("smt-rpg", "negotiationData").phase, "check");
+}
+// A deal whose reward delivery failed stays open, and the retry delivers it once.
+{
+  const payer = actor("speaker27"), demon = actor("subject27", { negotiable: true, clan: "fairy" });
+  demon.type = "demon"; actors.push(payer, demon);
+  const card = await ChatMessage.create({ flags: { "smt-rpg": { negotiationData: {
+    mode: "demand", node: "NR", phase: "check", skillName: "Trade", tradeRewardName: "Soma", met: true,
+    check: { isSuccess: true, isCritical: false, isFumble: false, outcome: "success" },
+    talkerTokenUuid: "speaker27", targetTokenUuid: "subject27", modifier: 0, bonus: 0, fateUsed: {} } } } });
+  const create = payer.createEmbeddedDocuments; let fail = true;
+  payer.createEmbeddedDocuments = async (...a) => { if (fail) { fail = false; throw new Error("reward write failed"); } return create.apply(payer, a); };
+  await assert.rejects(n.confirmNegotiation(card), /reward write failed/);
+  eq(!!card.getFlag("smt-rpg", "negotiationData").resolved, false);
+  await n.confirmNegotiation(card);
+  eq(payer.items.filter(i => i.name === "Soma").length, 1);
+  eq(card.getFlag("smt-rpg", "negotiationData").resolved, true);
+  eq(card.getFlag("smt-rpg", "negotiationData").outcome, "deal");
+  await n.confirmNegotiation(card);
+  eq(payer.items.filter(i => i.name === "Soma").length, 1);
+}
 console.log(passed + " passed, 0 failed");

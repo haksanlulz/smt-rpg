@@ -4,14 +4,14 @@ import SMTBaseActorSheet from "./base-actor-sheet.mjs";
 export default class SMTNPCSheet extends SMTBaseActorSheet {
 
   static DEFAULT_OPTIONS = {
-    classes: ["smt-rpg", "actor-sheet", "npc-sheet"],
+    classes: ["smt-rpg", "actor-sheet", "npc-sheet", "themed", "theme-dark"],
     position: { width: 650, height: 600 },
   };
 
   static PARTS = {
     sheet: {
       template: "systems/smt-rpg/templates/actor/npc-sheet.hbs",
-      scrollable: [""]
+      scrollable: [".sheet-body"]
     }
   };
 
@@ -19,6 +19,7 @@ export default class SMTNPCSheet extends SMTBaseActorSheet {
     const sys = this.document.system;
 
     return {
+      rootId: this.id,
       actor: this.document,
       system: sys,
       source: this.document.toObject().system,
@@ -33,7 +34,7 @@ export default class SMTNPCSheet extends SMTBaseActorSheet {
       effectChips: this._prepareEffectChips(),
       effectsList: this._prepareEffectsList(),
       conditions: this._prepareConditions(),
-      ailmentChoices: SMT.ailments,
+      ailmentChoices: Object.fromEntries(Object.entries(SMT.ailments).filter(([key]) => !SMT.specialAilments.includes(key))),
       affinityChoices: SMT.affinityRatings,
       ailmentAffinityChoices: SMT.ailmentAffinityRatings,
       elementLabels: SMT.elements

@@ -43,6 +43,8 @@ function buffSignsFor(demon) {
   for (const row of demon?.skills ?? []) {
     const key = index.get(skillKey(row?.name));
     if (key) signs.add(CONFIG.SMT.buffs[key].sign);
+    // Provoke is in the Debuff Group (p.105).
+    else if (skillKey(row?.name) === skillKey("Provoke")) signs.add(-1);
   }
   return signs;
 }
@@ -127,6 +129,12 @@ export function buildMixedGroup(candidates, { partySize = 1, order = null } = {}
   };
 
   for (const demon of seq) admit(demon, true);
-  for (const demon of seq) admit(demon, false);
+  // A small pool repeats demons until the group matches the party, as far as the
+  // buffer cap allows.
+  while (group.length < size) {
+    const before = group.length;
+    for (const demon of seq) admit(demon, false);
+    if (group.length === before) break;
+  }
   return group;
 }

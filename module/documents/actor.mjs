@@ -9,11 +9,21 @@ import {
 import { actionState, spendActions, turnKey, sameActor } from "../helpers/actions.mjs";
 import { usesFixedPower, explodingPowerDice } from "../helpers/power.mjs";
 import { canUseFate } from "../helpers/fate.mjs";
+import { withHitReceipt } from "../helpers/hit-receipts.mjs";
 
 // Cap on any single HP delta, guarding against NaN/Infinity or corrupted flag values.
 const MAX_HP_DELTA = 1_000_000;
 const actionLocks = new WeakSet();
 const damageQueues = new Map();
+
+// Runs `fn` once every earlier HP write queued on `actor` has settled.
+function queueDamage(actor, fn) {
+  const key = actor.uuid ?? actor.id;
+  const job = (damageQueues.get(key) ?? Promise.resolve()).then(fn);
+  const tail = job.catch(() => {});
+  damageQueues.set(key, tail);
+  return job.finally(() => { if (damageQueues.get(key) === tail) damageQueues.delete(key); });
+}
 
 export default class SMTActor extends Actor {
 
@@ -72,11 +82,23 @@ export default class SMTActor extends Actor {
     const allowed = await super._preUpdate(changed, options, user);
     if (allowed === false) return false;
 
-    // An NPC switching the boss trait in this same update is measured against the
-    // maximum it is switching to (p.123), not the one it is leaving.
-    const bossToggle = this.type === "npc" ? foundry.utils.getProperty(changed, "system.isBoss") : undefined;
+    // An NPC, or a demon given the trait by the GM, switching the boss trait in this
+    // same update is measured against the maximum it is switching to (p.123), not the
+    // one it is leaving. A printed boss statblock does not scale.
+    const scalesAsBoss = this.type === "npc"
+      || (this.type === "demon" && !this.getFlag?.("smt-rpg", "sourceStatblock")?.boss);
+    const bossToggle = scalesAsBoss ? foundry.utils.getProperty(changed, "system.isBoss") : undefined;
     const bossScale = bossToggle === undefined || bossToggle === this.system?.isBoss ? 1
       : bossToggle ? CONFIG.SMT.bossHpMpMultiplier : 1 / CONFIG.SMT.bossHpMpMultiplier;
+    // Death and Curse are held in their own flags (p.67), not the common slot; a write
+    // of either into the slot lands on its flag instead.
+    const slot = foundry.utils.getProperty(changed, "system.ailment");
+    if (CONFIG.SMT.specialAilments.includes(slot)) {
+      foundry.utils.setProperty(changed, `system.${slot}Ailment`, true);
+      const kept = this.system?.ailment;
+      foundry.utils.setProperty(changed, "system.ailment", CONFIG.SMT.specialAilments.includes(kept) ? "none" : (kept ?? "none"));
+    }
+
     for (const res of ["hp", "mp"]) {
       const v = foundry.utils.getProperty(changed, `system.${res}.value`);
       const max = Math.floor((this.system?.[res]?.max ?? NaN) * bossScale);
@@ -303,6 +325,14 @@ export default class SMTActor extends Actor {
     return drop.length;
   }
 
+  // A level-up that wrote its level but not yet its skills, recovery or event. The
+  // record rides the level write itself, so a retry finishes THAT level instead of
+  // checking eligibility for the next one.
+  get pendingAdvance() {
+    const pending = this.getFlag?.("smt-rpg", "pendingAdvance") ?? this.flags?.["smt-rpg"]?.pendingAdvance;
+    return pending && pending.level === this.system.level ? pending : null;
+  }
+
   // Ordinary advancement preserves accumulated EXP. Only transformations use
   // setLevel's explicit EXP reset (p.49).
   async levelUp(options = {}) {
@@ -327,32 +357,48 @@ export default class SMTActor extends Actor {
     }
     const { levelEventsEnabled, levelEventsReady, hasPendingLevelEvent, requestLevelEvent } = await import("../helpers/level-events.mjs");
     const events = levelEventsEnabled(this);
-    if (events && !levelEventsReady(this)) return null;
-    if (hasPendingLevelEvent(this)) {
-      await requestLevelEvent(this); return this;
+    let pending = this.pendingAdvance;
+    if (!pending) {
+      if (events && !levelEventsReady(this)) return null;
+      if (hasPendingLevelEvent(this)) {
+        await requestLevelEvent(this); return this;
+      }
+      if (!this.system.canLevelUp) {
+        ui.notifications.info(game.i18n.localize("SMT.LevelUp.NotReady"));
+        return null;
+      }
+      const growth = await this.#applyStatGrowth({ stat, apply: false });
+      if (!growth) return null;
+      const level = this.system.level + 1;
+      pending = { level, skillsDone: false,
+        priorSkills: this.items.filter(item => item.type === "skill").map(item => item.id) };
+      const updates = { "system.level": level, "flags.smt-rpg.pendingAdvance": pending };
+      if (growth.stat) updates[`system.${growth.stat}`] = Math.min(40, (this._source?.system?.[growth.stat] ?? this.system[growth.stat]) + 1);
+      await this.update(updates);
     }
-    if (!this.system.canLevelUp) {
-      ui.notifications.info(game.i18n.localize("SMT.LevelUp.NotReady"));
-      return null;
+    if (!pending.skillsDone) {
+      const { learnLevelSkills } = await import("../helpers/character-creation.mjs");
+      await learnLevelSkills(this, { classSkill, extraSkill });
+      pending = { ...pending, skillsDone: true };
+      await this.update({ "flags.smt-rpg.pendingAdvance": pending });
     }
-    const growth = await this.#applyStatGrowth({ stat, apply: false });
-    if (!growth) return null;
-    const updates = { "system.level": this.system.level + 1 };
-    if (growth.stat) updates[`system.${growth.stat}`] = Math.min(40, (this._source?.system?.[growth.stat] ?? this.system[growth.stat]) + 1);
-    await this.update(updates);
-    const priorSkills = new Set(this.items.filter(item => item.type === "skill").map(item => item.id));
-    const { learnLevelSkills } = await import("../helpers/character-creation.mjs");
-    await learnLevelSkills(this, { classSkill, extraSkill });
-    // Recalculate maxima after both growth and newly learned passive skills.
-    await this.update({ "system.hp.value": this.system.hp.max, "system.mp.value": this.system.mp.max });
+    // The level's event is opened before the record closes; a retry finds it open
+    // for this level and keeps it rather than opening a second one.
     if (events) {
       const prior = this.getFlag("smt-rpg", "levelEventState") ?? {};
-      await this.setFlag("smt-rpg", "levelEventState", { id: foundry.utils.randomID(), level: this.system.level,
-        pending: true, power: !!prior.power, change: !!prior.change,
-        gift: null, rampage: null, replacement: null,
-        learnedSkill: this.items.some(item => item.type === "skill" && !priorSkills.has(item.id)) });
-      if (!await requestLevelEvent(this)) return this;
+      const priorSkills = new Set(pending.priorSkills ?? []);
+      if (!(prior.pending && prior.level === this.system.level)) {
+        await this.setFlag("smt-rpg", "levelEventState", { id: foundry.utils.randomID(), level: this.system.level,
+          pending: true, power: !!prior.power, change: !!prior.change,
+          gift: null, rampage: null, replacement: null,
+          learnedSkill: this.items.some(item => item.type === "skill" && !priorSkills.has(item.id)) });
+      }
     }
+    // Recalculate maxima after both growth and newly learned passive skills. The
+    // recovery and the end of the record land together.
+    await this.update({ "system.hp.value": this.system.hp.max, "system.mp.value": this.system.mp.max,
+      "flags.smt-rpg.pendingAdvance": null });
+    if (events && !await requestLevelEvent(this)) return this;
     return this;
   }
 
@@ -572,16 +618,19 @@ export default class SMTActor extends Actor {
   // Damage against one actor resolves one hit at a time: each hit reads the HP the
   // last one left, so two rows resolved together cannot both start from the same HP
   // and have the second write erase the first.
+  // A repelled or drained hit also writes the attacker's HP. That write joins the
+  // attacker's own queue, after this target's turn is released, so it cannot race a
+  // hit landing on the attacker, and two actors repelling each other cannot deadlock.
   async applyDamage(args) {
-    const key = this.uuid ?? this.id;
-    const job = (damageQueues.get(key) ?? Promise.resolve()).then(() => this._applyDamageNow(args));
-    const tail = job.catch(() => {});
-    damageQueues.set(key, tail);
-    try { return await job; }
-    finally { if (damageQueues.get(key) === tail) damageQueues.delete(key); }
+    const after = [];
+    const result = await queueDamage(this, () => this._applyDamageNow(args, after));
+    for (const step of after) await step();
+    return result;
   }
 
-  async _applyDamageNow({ rawPower, element, isPhysical, isCritical, attacker, skillName, dodgeFumble = false, damageMultiplier = 1, fractional = null, fpImmune = false, drains = null, resistanceOverride = null }) {
+  async _applyDamageNow({ rawPower, element, isPhysical, isCritical, attacker, skillName, dodgeFumble = false, damageMultiplier = 1, fractional = null, fpImmune = false, drains = null, resistanceOverride = null, receipt = null }, after = null) {
+    const later = async fn => { if (after) after.push(fn); else await fn(); };
+    const onAttacker = fn => later(() => queueDamage(attacker, fn));
     rawPower = SMTActor.#clampHpDelta(rawPower);
 
     const printedAffinity = this.system.affinities[element] ?? "normal";
@@ -633,6 +682,17 @@ export default class SMTActor extends Actor {
       if (mitigation.spent) result.fateMitigation = game.i18n.format("SMT.Combat.FateSpent", mitigation);
     }
     let hpBefore = null;
+    // `receipt` names the attack row this hit belongs to. It rides the target's own
+    // write, so the HP change and the record that it happened land together.
+    let stamped = !receipt;
+    const stamp = hpDealt => {
+      if (stamped) return {};
+      stamped = true;
+      return withHitReceipt(this, { ...receipt, hpDealt,
+        isNull: !!result.isNull, isDrain: !!result.isDrain, isRepel: !!result.isRepel,
+        finalDamage: result.finalDamage ?? 0, drainedAmount: result.drainedAmount ?? 0,
+        reflectedDamage: result.reflectedDamage ?? 0 });
+    };
 
     if (CONFIG.SMT.debug) console.log("smt-rpg | Damage Calculation", {
       attacker: attacker?.name, target: this.name, skillName,
@@ -672,9 +732,9 @@ export default class SMTActor extends Actor {
       const healAmount = SMTActor.#clampHpDelta(result.drainedAmount);
       const newHp = Math.min(this.system.hp.value + healAmount, this.system.hp.max);
       chatData.healedAmount = newHp - this.system.hp.value;
-      await this.update({ "system.hp.value": newHp });
+      await this.update({ "system.hp.value": newHp, ...stamp(0) });
     } else if (result.isRepel) {
-      if (attacker) {
+      if (attacker) await onAttacker(async () => {
         const { mitigateIncomingDamage } = await import("../helpers/damage-mitigation.mjs");
         const mitigation = await mitigateIncomingDamage(attacker, SMTActor.#clampHpDelta(result.reflectedDamage), { fpImmune });
         const reflectAmount = mitigation.damage;
@@ -694,7 +754,7 @@ export default class SMTActor extends Actor {
         if (attackerHp <= 0) update["system.deathAilment"] = true;
         if (reflectAmount > 0 && CONFIG.SMT.wakeOnDamageAilments.includes(attacker.system.ailment)) update["system.ailment"] = "none";
         await attacker.update(update);
-      }
+      });
     } else if (!result.isNull && result.finalDamage > 0 && !(drains?.mp && !drains?.hp)) {
       // HP at the moment the hit lands. Stashed on the flag below so the FP halve
       // resolves from it rather than from the post-hit HP — an overkilled hit floors
@@ -725,6 +785,7 @@ export default class SMTActor extends Actor {
       }
       update["system.hp.value"] = newHp;
       if (newHp <= 0) update["system.deathAilment"] = true;
+      Object.assign(update, stamp(Math.max(0, hpBefore - newHp)));
       // Damage wakes Sleep etc. (p.66); folded into the same write.
       if (CONFIG.SMT.wakeOnDamageAilments.includes(this.system.ailment)) {
         const ailmentLabel = game.i18n.localize(CONFIG.SMT.ailments[this.system.ailment] ?? this.system.ailment);
@@ -744,23 +805,26 @@ export default class SMTActor extends Actor {
         hpDealt, mpBefore: this.system.mp.value, finalDamage: result.finalDamage,
         drainsHP: !!drains.hp, drainsMP: !!drains.mp
       });
-      const attackerUpdate = {};
-      if (hpDrained > 0) {
-        const newHp = Math.min(attacker.system.hp.value + hpDrained, attacker.system.hp.max);
-        chatData.drainedHP = newHp - attacker.system.hp.value;
-        attackerUpdate["system.hp.value"] = newHp;
-      }
-      if (mpDrained > 0) {
-        await this.update({ "system.mp.value": this.system.mp.value - mpDrained });
-        const newMp = Math.min(attacker.system.mp.value + mpDrained, attacker.system.mp.max);
-        chatData.drainedMP = newMp - attacker.system.mp.value;
-        attackerUpdate["system.mp.value"] = newMp;
-      }
-      if (Object.keys(attackerUpdate).length) {
+      if (mpDrained > 0) await this.update({ "system.mp.value": this.system.mp.value - mpDrained, ...stamp(hpDealt) });
+      if (hpDrained > 0 || mpDrained > 0) await onAttacker(async () => {
+        const attackerUpdate = {};
+        if (hpDrained > 0) {
+          const newHp = Math.min(attacker.system.hp.value + hpDrained, attacker.system.hp.max);
+          chatData.drainedHP = newHp - attacker.system.hp.value;
+          attackerUpdate["system.hp.value"] = newHp;
+        }
+        if (mpDrained > 0) {
+          const newMp = Math.min(attacker.system.mp.value + mpDrained, attacker.system.mp.max);
+          chatData.drainedMP = newMp - attacker.system.mp.value;
+          attackerUpdate["system.mp.value"] = newMp;
+        }
         chatData.attackerName = attacker.name;
         await attacker.update(attackerUpdate);
-      }
+      });
     }
+
+    // A hit that changed nothing on the target (null, repel) still records its row.
+    if (!stamped) await this.update(stamp(0));
 
     // Resulting HP for the card; read after the mutation above.
     chatData.targetHp = this.system.hp.value;
@@ -768,35 +832,37 @@ export default class SMTActor extends Actor {
     chatData.targetDefeated = this.system.hp.value <= 0;
     if (fpImmune) chatData.fpImmune = true;
 
-    const content = await foundry.applications.handlebars.renderTemplate(
-      "systems/smt-rpg/templates/chat/damage-result.hbs",
-      chatData
-    );
-    const dmgMsg = await ChatMessage.create({
-      speaker: ChatMessage.getSpeaker({ actor: attacker }),
-      content
-    });
-
-    // Stash for the FP "Halve Damage" button. `fpImmune` rides the flag so both the
-    // button gate and the resolver refuse it — "Fate points cannot reduce this
-    // amount" (p.102-103) is a property of the card.
-    if (result.finalDamage > 0 && !result.isNull && !result.isDrain && !result.isRepel) {
-      const { getTokenUuid } = await import("../helpers/combat.mjs");
-      await dmgMsg.setFlag("smt-rpg", "damageData", {
-        targetTokenUuid: getTokenUuid(this) ?? this.id,
-        originalDamage: result.finalDamage,
-        currentDamage: result.finalDamage,
-        hpBefore,
-        fpImmune: !!fpImmune,
-        resolved: true
-      });
-    }
-
     // The HP actually LOST, which is not finalDamage when the hit overkills. Already
     // computed inline by the p.103 drain path above; surfaced on the result so callers
     // that pay out a fraction of the real loss — Drain Attack (p.110) — do not have to
     // re-derive it from a `hpBefore` they cannot see.
     result.hpDealt = hpBefore !== null ? Math.max(0, hpBefore - this.system.hp.value) : 0;
+
+    await later(async () => {
+      const content = await foundry.applications.handlebars.renderTemplate(
+        "systems/smt-rpg/templates/chat/damage-result.hbs",
+        chatData
+      );
+      const dmgMsg = await ChatMessage.create({
+        speaker: ChatMessage.getSpeaker({ actor: attacker }),
+        content
+      });
+
+      // Stash for the FP "Halve Damage" button. `fpImmune` rides the flag so both the
+      // button gate and the resolver refuse it — "Fate points cannot reduce this
+      // amount" (p.102-103) is a property of the card.
+      if (result.finalDamage > 0 && !result.isNull && !result.isDrain && !result.isRepel) {
+        const { getTokenUuid } = await import("../helpers/combat.mjs");
+        await dmgMsg.setFlag("smt-rpg", "damageData", {
+          targetTokenUuid: getTokenUuid(this) ?? this.id,
+          originalDamage: result.finalDamage,
+          currentDamage: result.finalDamage,
+          hpBefore,
+          fpImmune: !!fpImmune,
+          resolved: true
+        });
+      }
+    });
 
     return result;
   }

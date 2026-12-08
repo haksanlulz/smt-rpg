@@ -123,5 +123,19 @@ for(const ailment of ['stone','sleep'])await check(`affected PC can reroll ${ail
   await finalizeAttackCheck(m);foundry.applications.api={DialogV2:{wait:async()=> 'reroll'}};
   const attack=[...messages].find(x=>x.getFlag('smt-rpg','attackData'));await resolveAttack(attack,0,true);delete foundry.applications.api;
   assert.equal(b.system.hp.value,75);assert.equal(!!b.system.deathAilment,false);assert.equal(b.system.fatePoints.value,0);assert.equal(a.system.fatePoints.value,9);
+});await check('a failed power roll leaves the check resumable; the retry keeps Focus and posts one attack',async()=>{
+  messages.clear();const a=actor('retry25'),b=actor('target25');rolls=[30];
+  a.focusOn=true;a.focusFor=()=>a.focusOn?{multiplier:2,consumed:true}:{multiplier:1};
+  a.clearFocus=async()=>{a.focusOn=false;a.clears=(a.clears??0)+1;};
+  const m=await startAttackSequence({actor:a,label:'Strike',tn:60,parts:1,targets:[tokens.get(b.id)],hasPowerRoll:true,basePower:20,element:'phys',isPhysical:true});
+  const roll=a.rollPower;let fail=true,multiplier=null;
+  a.rollPower=async(...x)=>{if(fail){fail=false;throw new Error('simulated power failure');}multiplier=x[6];return roll(...x);};
+  await assert.rejects(finalizeAttackCheck(m),/simulated power failure/);
+  await finalizeAttackCheck(m);
+  const attacks=()=>[...messages].filter(x=>x.getFlag('smt-rpg','attackData')).length;
+  assert.equal(attacks(),1);assert.equal(multiplier,2);assert.equal(a.clears,1);
+  assert.ok(!m.getFlag('smt-rpg','checkData').finalizing);
+  await finalizeAttackCheck(m);assert.equal(attacks(),1);
 });
+
 console.log(`${passed} passed, ${failed} failed`);process.exitCode=failed?1:0;

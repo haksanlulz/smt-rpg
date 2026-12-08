@@ -1,0 +1,4 @@
+# .private-terms-allow.txt — exact tokens the workspace private-terms gate ignores in this repo, one per line,
+# reason after `#`. Word-bounded, case-insensitive. Add a line only for a real false positive.
+abishai james   # LICENSE / README.md copyright and author line, public on main since cb56076; operator permission 2026-12-08
+abishai         # the same author name, first-name match

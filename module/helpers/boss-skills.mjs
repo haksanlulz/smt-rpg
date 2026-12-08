@@ -23,7 +23,7 @@ export async function bossSkillPlan(actor, name) {
       if (names.some(n => !demonStatsFor(n))) return { blocked: true };
       plan.names = names;
     } else {
-      plan.copies = key === "replicate" ? Math.max(0, CONFIG.SMT.bossSkills[key].maxCopies - copies) : await chooseSummonCount(actor, key);
+      plan.copies = key === "replicate" ? Math.max(0, CONFIG.SMT.bossSkills[key].maxCopies - copies) : CONFIG.SMT.bossSkills[key].copies ?? await chooseSummonCount(actor, key);
       if (!plan.copies) return { blocked: true };
     }
     if (tacticalGridEnabled(scene)) {
@@ -42,7 +42,7 @@ export function printedSummonCount(actor, key) {
   return Number(CONFIG.SMT.bossSkills[key]?.printedCopies?.[name]) || 1;
 }
 
-// Unnamed summons (Gather, Night Howls, Wild Laughter) print no count; the GM sets one,
+// Gather prints no count; the GM sets one,
 // starting from the printed figure. Without a dialog the printed figure stands.
 export async function chooseSummonCount(actor, key) {
   const fallback = printedSummonCount(actor, key);

@@ -21,6 +21,7 @@ globalThis.foundry = {
 const { default: SMTActor } = await import("../module/documents/actor.mjs");
 const options = { classSkill: null, extraSkill: null, offerEvolution: false };
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
+const until = async ready => { const end = Date.now() + 2000; while (!ready() && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 1)); };
 function actorFixture() {
   const actor = new SMTActor(), flags = {}, id = `pc${++sequence}`;
   Object.assign(actor, {
@@ -62,9 +63,9 @@ await check("overlapping growth dialogs cannot advance past an unfinished level 
   foundry.applications.api.DialogV2.prompt = () => new Promise(resolve => growth.push(resolve));
   actor.rollPercentile = () => new Promise(resolve => { finishLuck = resolve; });
   const first = actor.levelUp(options), second = actor.levelUp(options);
-  await flush();
+  await until(() => growth.length > 0);
   assert.ok(growth.length, "the first growth dialog opens");
-  growth[0]("strength"); await flush();
+  growth[0]("strength"); await until(() => typeof finishLuck === "function");
   assert.equal(typeof finishLuck, "function", "first advancement is awaiting its Luck check");
   // Before the fix, this second dialog advances to level 3 while level 2's
   // event is still open. Its event is refused as active, then overwritten.
@@ -148,5 +149,20 @@ async function automaticEvolution(stalePending = false) {
 await check("automatic evolution can advance a lower-level new form back to the earned level", () => automaticEvolution());
 await check("a disabled stale event cannot suppress the automatic evolution offer", () => automaticEvolution(true));
 
+await check("a failure after the level write resumes that level's recovery and event on retry", async () => {
+  const actor = actorFixture(), update = actor.update; let reject = true;
+  actor.update = async function (changes) {
+    if ("system.level" in changes) this.system.canLevelUp = false;
+    if (reject && "system.hp.value" in changes) { reject = false; throw new Error("recovery write failed"); }
+    return update.call(this, changes);
+  };
+  await assert.rejects(actor.levelUp({ ...options, stat: "vitality" }), /recovery write failed/);
+  assert.equal(actor.system.level, 2);
+  await actor.levelUp({ ...options, stat: "vitality" });
+  assert.equal(actor.system.level, 2);
+  assert.equal(actor.system.vitality, 3);
+  assert.equal(actor.system.hp.value, actor.system.hp.max);
+  assert.deepEqual(values.levelEventLedger[actor.uuid].completed, [2]);
+});
 console.log(`${passed} passed, ${failed} failed`);
 if (failed) process.exitCode = 1;

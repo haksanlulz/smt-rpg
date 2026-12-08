@@ -1,29 +1,32 @@
-{{!-- Affinities Grid --}}
+{{!-- Affinities Grid. The select edits the base rating; when a magatama or an effect
+      changes the rating in play, the effective one is printed under it. --}}
 <div class="affinities-section">
-  <h3>{{localize "SMT.Affinities"}}</h3>
+  <h3 class="section-title">{{localize "SMT.Affinities"}}</h3>
   <div class="affinities-grid">
     {{#each affinityEntries as |entry|}}
     <div class="affinity-cell {{entry.effective}}">
-      <label>{{localize entry.label}}</label>
-      <select name="system.affinities.{{entry.key}}">
+      <label for="{{@root.rootId}}-aff-{{entry.key}}">{{localize entry.label}}</label>
+      <select id="{{@root.rootId}}-aff-{{entry.key}}" name="system.affinities.{{entry.key}}">
         {{#each @root.affinityChoices as |label key|}}
           <option value="{{key}}" {{#if (eq key entry.rating)}}selected{{/if}}>{{localize label}}</option>
         {{/each}}
       </select>
+      {{#if entry.overridden}}<span class="affinity-effective">{{localize "SMT.UI.EffectiveRating" rating=(localize entry.effectiveLabel)}}</span>{{/if}}
     </div>
     {{/each}}
   </div>
 
-  <h3>{{localize "SMT.AilmentAffinities"}}</h3>
+  <h3 class="section-title">{{localize "SMT.AilmentAffinities"}}</h3>
   <div class="affinities-grid">
     {{#each ailmentAffinityEntries as |entry|}}
     <div class="affinity-cell {{entry.effective}}">
-      <label>{{localize entry.label}}</label>
-      <select name="system.ailmentAffinities.{{entry.key}}">
+      <label for="{{@root.rootId}}-ailaff-{{entry.key}}">{{localize entry.label}}</label>
+      <select id="{{@root.rootId}}-ailaff-{{entry.key}}" name="system.ailmentAffinities.{{entry.key}}">
         {{#each @root.ailmentAffinityChoices as |label key|}}
           <option value="{{key}}" {{#if (eq key entry.rating)}}selected{{/if}}>{{localize label}}</option>
         {{/each}}
       </select>
+      {{#if entry.overridden}}<span class="affinity-effective">{{localize "SMT.UI.EffectiveRating" rating=(localize entry.effectiveLabel)}}</span>{{/if}}
     </div>
     {{/each}}
   </div>

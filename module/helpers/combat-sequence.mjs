@@ -68,55 +68,89 @@ export async function startAttackSequence({ actor, targets = [], label, tn, part
 
 export async function finalizeAttackCheck(message) {
   const data = message?.getFlag("smt-rpg", "checkData");
-  if (!data?.deferred || data.resolved || locks.has(message.id)) return;
+  // `finalizing` is the record of a finalize that began and has not finished. A check
+  // carrying it is closed to rerolls and boosts but can be committed again, and the
+  // retry resumes from what the record says already happened.
+  if (!data?.deferred || (data.resolved && !data.finalizing) || locks.has(message.id)) return;
   locks.add(message.id);
   try {
     const actor = getActorFromTokenUuid(data.actorTokenUuid);
     if (!actor) return;
+    let stage = data.finalizing && typeof data.finalizing === "object" ? data.finalizing : {};
+    const save = async patch => {
+      stage = { ...stage, ...patch };
+      await message.setFlag("smt-rpg", "checkData", { ...data, resolved: true, finalizing: stage });
+    };
+    const complete = () => message.setFlag("smt-rpg", "checkData", { ...data, resolved: true, finalizing: false });
     // Lock before rolling power: neither a stale click nor a relayed reroll may
     // revisit this check once the next stage has begun.
-    await message.setFlag("smt-rpg", "checkData", { ...data, resolved: true });
+    if (!data.finalizing) await save({});
     const fumbled = data.isFumble || data.rollResult === CONFIG.SMT.check.fumble;
     if (fumbled && !actor.system.curseAilment) await actor.update({ "system.curseAilment": true });
+    // Focus (p.105) is spent by the next eligible attack whether it hits, misses or
+    // fumbles; only a landed, unfumbled one doubles its power. The multiplier is
+    // recorded before Focus is cleared, so a retry neither loses nor keeps it.
+    const fixedEquipment = data.itemMode || data.sequence.weaponId;
+    if (stage.focusMultiplier === undefined) {
+      const focus = fixedEquipment ? { multiplier: 1 } : actor.focusFor?.(data.isPhysical) ?? { multiplier: 1 };
+      await save({ focusMultiplier: focus.multiplier ?? 1, focusToClear: !!(data.hasPowerRoll && focus.consumed) });
+    }
+    if (stage.focusToClear) { await actor.clearFocus(); await save({ focusToClear: false }); }
     if (!data.isSuccess && !fumbled) {
       if (data.selfKO) await actor.update({ "system.hp.value": 0, "system.deathAilment": true });
+      await complete();
       return;
     }
-    let ailmentType = data.ailmentType;
-    if (data.randomAilment) {
-      let roll = await new Roll("1d10").evaluate();
-      ({ roll } = await settleFateRoll(actor, roll, { formula: "1d10", label: data.skillName }));
-      ailmentType = godsCurseAilment(roll.total);
+    if (stage.ailmentType === undefined) {
+      let ailmentType = data.ailmentType ?? null;
+      if (data.randomAilment) {
+        let roll = await new Roll("1d10").evaluate();
+        ({ roll } = await settleFateRoll(actor, roll, { formula: "1d10", label: data.skillName }));
+        ailmentType = godsCurseAilment(roll.total);
+      }
+      await save({ ailmentType });
     }
-    const fixedEquipment = data.itemMode || data.sequence.weaponId;
-    const focus = fixedEquipment ? { multiplier: 1 } : actor.focusFor?.(data.isPhysical) ?? { multiplier: 1 };
-    const power = data.hasPowerRoll ? await actor.rollPower(
-      data.basePower, data.skillPower, `${data.skillName} — ${game.i18n.localize("SMT.Power")}`,
-      fumbled ? false : data.isCritical,
-      data.extraDice ?? (fixedEquipment ? "" : data.isPhysical ? actor.system.physicalPowerBonusDice : actor.system.magicalPowerBonusDice),
-      fixedEquipment ? 1 : actor.system.boostFor?.(data.element) ?? 1, fumbled ? 1 : focus.multiplier
-    ) : { total: 0, isCritical: !fumbled && data.isCritical };
-    if (data.hasPowerRoll && !fumbled && focus.consumed) await actor.clearFocus();
-    let groups = [{ tokens: data.targetTokenUuids.map(tokenFor).filter(Boolean), noDodge: false }];
-    if (fumbled) {
-      const allies = getAutoTargets(actor, "All Allies").filter(t => t.actor?.id !== actor.id);
-      const targetsAll = /all|everyone/i.test(data.targetsString);
-      const pool = fumbleVictimPool(allies.length);
-      const pick = !targetsAll && pool > 1 ? (await new Roll(`1d${pool}`).evaluate()).total - 1 : 0;
-      const victims = fumbleVictims({ targetsAll, allyCount: allies.length, pick });
-      groups = [
-        { tokens: victims.filter(v => v.target === "ally").map(v => allies[v.index]), noDodge: false },
-        { tokens: victims.some(v => v.target === "self") ? [tokenFor(getTokenUuid(actor) ?? actor.id)] : [], noDodge: true }
-      ];
+    const ailmentType = stage.ailmentType ?? undefined;
+    if (!stage.power) {
+      const power = data.hasPowerRoll ? await actor.rollPower(
+        data.basePower, data.skillPower, `${data.skillName} — ${game.i18n.localize("SMT.Power")}`,
+        fumbled ? false : data.isCritical,
+        data.extraDice ?? (fixedEquipment ? "" : data.isPhysical ? actor.system.physicalPowerBonusDice : actor.system.magicalPowerBonusDice),
+        fixedEquipment ? 1 : actor.system.boostFor?.(data.element) ?? 1, fumbled ? 1 : stage.focusMultiplier
+      ) : { total: 0, isCritical: !fumbled && data.isCritical };
+      await save({ power: { total: power.total, isCritical: !!power.isCritical } });
     }
-    for (const group of groups) if (group.tokens.length) await postAttacksToTargets({
-      attacker: actor, targets: group.tokens, rawPower: power.total, element: data.element,
-      isPhysical: data.isPhysical, isCritical: power.isCritical, skillName: data.skillName,
-      checkMessageId: message.id, ailmentType, ailmentRate: data.ailmentRate,
-      riders: data.riders, noDodge: group.noDodge, noCounter: fumbled || data.noCounter,
-      damageMultiplier: data.damageMultiplier, drainsStrike: data.drainsStrike
-    });
+    const power = stage.power;
+    if (!stage.groups) {
+      let groups = [{ uuids: [...data.targetTokenUuids], noDodge: false }];
+      if (fumbled) {
+        const uuidOf = token => token?.document?.uuid ?? token?.uuid ?? null;
+        const allies = getAutoTargets(actor, "All Allies").filter(t => t.actor?.id !== actor.id);
+        const targetsAll = /all|everyone/i.test(data.targetsString);
+        const pool = fumbleVictimPool(allies.length);
+        const pick = !targetsAll && pool > 1 ? (await new Roll(`1d${pool}`).evaluate()).total - 1 : 0;
+        const victims = fumbleVictims({ targetsAll, allyCount: allies.length, pick });
+        groups = [
+          { uuids: victims.filter(v => v.target === "ally").map(v => uuidOf(allies[v.index])).filter(Boolean), noDodge: false },
+          { uuids: victims.some(v => v.target === "self") ? [getTokenUuid(actor) ?? actor.id] : [], noDodge: true }
+        ];
+      }
+      await save({ groups, posted: [] });
+    }
+    for (const [index, group] of stage.groups.entries()) {
+      if (stage.posted?.includes(index)) continue;
+      const tokens = group.uuids.map(tokenFor).filter(Boolean);
+      if (tokens.length) await postAttacksToTargets({
+        attacker: actor, targets: tokens, rawPower: power.total, element: data.element,
+        isPhysical: data.isPhysical, isCritical: power.isCritical, skillName: data.skillName,
+        checkMessageId: message.id, ailmentType, ailmentRate: data.ailmentRate,
+        riders: data.riders, noDodge: group.noDodge, noCounter: fumbled || data.noCounter,
+        damageMultiplier: data.damageMultiplier, drainsStrike: data.drainsStrike
+      });
+      await save({ posted: [...(stage.posted ?? []), index] });
+    }
     if (data.selfKO) await actor.update({ "system.hp.value": 0, "system.deathAilment": true });
+    await complete();
   } finally { locks.delete(message.id); }
 }
 
@@ -132,7 +166,7 @@ export function sequenceHasPending(checkId, seen = new Set()) {
     if (counter?.parentCheckId === checkId && !counter.resolved) return true;
     const check = message.getFlag("smt-rpg", "checkData");
     if (check?.sequence?.parentCheckId === checkId
-        && (!check.resolved || sequenceHasPending(message.id, seen))) return true;
+        && (!check.resolved || check.finalizing || sequenceHasPending(message.id, seen))) return true;
   }
   return false;
 }
@@ -140,7 +174,7 @@ export function sequenceHasPending(checkId, seen = new Set()) {
 export async function advanceAttackSequence(message) {
   const data = message?.getFlag("smt-rpg", "checkData");
   const seq = data?.sequence;
-  if (!data?.resolved || !seq || seq.done || locks.has(message.id)) return;
+  if (!data?.resolved || data.finalizing || !seq || seq.done || locks.has(message.id)) return;
   if (sequenceHasPending(message.id)) { ui.notifications.info(game.i18n.localize("SMT.Combat.ResolvePending")); return; }
   locks.add(message.id);
   try {
@@ -219,7 +253,7 @@ export function registerCombatSequenceControls() {
     const actor = getActorFromTokenUuid(check?.actorTokenUuid ?? counter?.defenderTokenUuid);
     if (!actor || (!game.user.isGM && !actor.isOwner)) return;
     let action, label;
-    if (check?.deferred && !check.resolved) { action = "finalizeAttackCheck"; label = "SMT.Combat.CommitCheck"; }
+    if (check?.deferred && (!check.resolved || check.finalizing)) { action = "finalizeAttackCheck"; label = "SMT.Combat.CommitCheck"; }
     else if (check?.deferred && check.resolved && !check.sequence?.done) { action = "advanceAttackSequence"; label = "SMT.Combat.ContinueAction"; }
     else if (counter && !counter.resolved) { action = "declineCounter"; label = "SMT.Combat.DeclineCounter"; }
     if (!action) return;

@@ -313,6 +313,7 @@ export default class SMTBaseActorData extends foundry.abstract.TypeDataModel {
     // the barrier is what nullified the hit — a target who already Nulls Light was
     // never saved by it. Without this snapshot the damage pipeline sees only the
     // merged rating and cannot tell the two cases apart.
+    this._applyInnateAffinities();
     this.baseAffinities = { ...this.affinities };
     const barriers = barrierRatings(this._activeBarriers, game.combat?.round ?? null);
     for (const [element, rating] of Object.entries(barriers.affinities)) {
@@ -345,6 +346,10 @@ export default class SMTBaseActorData extends foundry.abstract.TypeDataModel {
   get canLevelUp() {
     return canLevelUp(this.exp, this.level, this.expMultiplier);
   }
+
+  // Ratings a subtype always has (a human's Light, gear that nulls Light/Dark). Runs
+  // before the barrier snapshot and through betterAffinity, so it never downgrades.
+  _applyInnateAffinities() {}
 
   // Equipment power and resistance bonuses; overridden by actor types that wear gear.
   _applyEquipmentModifiers() {}
