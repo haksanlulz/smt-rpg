@@ -618,7 +618,8 @@ SMT.bossSkills = {
   "divine will": { summons: ["Ose Hallel", "Flauros Hallel"] },
   // Gather prints a count only once: the first Specter "summon[s] six other Specters"
   // (ch5, p.214). Elsewhere the GM chooses, and the dialog starts from this figure or 1.
-  "gather": { printedCopies: { specter: 6 } }, "night howls": {}, "wild laughter": {}
+  // Night Howls and Wild Laughter each "Summons a demon" (p.105): one, no choice.
+  "gather": { printedCopies: { specter: 6 } }, "night howls": { copies: 1 }, "wild laughter": { copies: 1 }
 };
 
 // Stun: attack hit checks capped at <=25% (p.66).

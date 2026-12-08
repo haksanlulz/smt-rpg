@@ -291,7 +291,12 @@ function mechanicalFields(entry, system) {
   }
   if (listed?.spendsAll || /all\s*HP/i.test(corpus?.cost ?? "")) out.spendsAll = true;
   if (/caster dying|loses all HP and dies/i.test(text)) out.selfKO = true;
-  if (listed?.noDamage) out.noDamage = true;
+  // p.97: a skill deals damage only when its text says so ("Deals damage", "Drains
+  // HP/MP"). An attack row with a printed potency but no such wording (Mirage)
+  // makes its attack for the ailment alone.
+  const attackType = ["physical-attack", "magical-attack", "spell"].includes(out.skillType ?? system.skillType);
+  if (listed?.noDamage || (listed?.kind === "active" && attackType && listed.potency > 0
+    && !/damag|drain/i.test(text))) out.noDamage = true;
   if (/may not be used for multi-actions/i.test(text)) out.noMultiAction = true;
   if (/target becomes Weak to Phys/i.test(text)) out.weakensPhys = true;
   if (system.randomAilment) {

@@ -1,5 +1,19 @@
 import { isMuteSealed } from "../helpers/ailments.mjs";
 
+// What Analyze reveals (p.102, "all info in their statblock"): level, HP, MP, stats,
+// affinities and skills, as one chat line.
+function analyzeReport(target) {
+  const esc = foundry.utils.escapeHTML;
+  const sys = target.system;
+  const stats = Object.entries(CONFIG.SMT.stats)
+    .map(([key, label]) => `${game.i18n.localize(label)} ${sys[`${key}Total`] ?? sys.stats?.[key]?.value ?? sys.stats?.[key] ?? 0}`).join(", ");
+  const affinities = Object.entries(sys.affinities ?? {})
+    .map(([element, rating]) => `${game.i18n.localize(CONFIG.SMT.elements[element] ?? element)}: ${game.i18n.localize(CONFIG.SMT.affinityRatings[rating] ?? rating)}`).join(", ");
+  const skills = (target.items ?? []).filter(i => i.type === "skill").map(i => esc(i.name)).join(", ");
+  return game.i18n.format("SMT.Analyze.Statblock", { name: esc(target.name), level: sys.level,
+    hp: sys.hp?.value, hpMax: sys.hp?.max, mp: sys.mp?.value, mpMax: sys.mp?.max, stats, affinities, skills });
+}
+
 export default class SMTItem extends Item {
 
   // A dropped reward can be consumed, sold or transferred before a failed
@@ -135,6 +149,17 @@ export default class SMTItem extends Item {
       if (!targets.length) { ui.notifications.warn(game.i18n.localize("SMT.Warnings.NoTargets")); return; }
       return runRelayed("useRecoverySkill", { actorTokenUuid: getTokenUuid(actor) ?? actor.id, itemId: this.id,
         targetTokenUuids: targets.map(t => t.document?.uuid ?? t.actor.id) });
+    }
+
+    // Once a Snake (p.110): "Learn something useful, 1/scenario". Using it spends one
+    // of the scenario's uses (one per copy learned) and tells the GM to answer.
+    if (this.isPassive && this.name.trim().toLowerCase() === "once a snake") {
+      if (!(await actor.spendSkillUse(this))) return;
+      await ChatMessage.create({
+        speaker: ChatMessage.getSpeaker({ actor }),
+        content: `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Passive.OnceASnake", { name: foundry.utils.escapeHTML(actor.name) })}</p></div>`
+      });
+      return;
     }
 
     if (this.isPassive) {
@@ -569,28 +594,35 @@ export default class SMTItem extends Item {
       return;
     }
 
-    const powerResult = await actor.rollPower(
-      0, this.system.power, `${this.name} — ${game.i18n.localize("SMT.Power")}`
-    );
-    const outcome = analyzeOutcome({
-      roll: powerResult.total,
-      userLevel: actor.system.level,
-      targetLevel: target.system.level,
-      targetIsBoss: false
-    });
-
-    const key = outcome.success ? "SMT.Analyze.Success" : "SMT.Analyze.Failed";
+    // In combat the contest is the power roll plus level; out of combat it is gathering
+    // information, and p.102 asks for an ordinary check instead.
+    let success, content;
+    if (game.combat?.started) {
+      const powerResult = await actor.rollPower(
+        0, this.system.power, `${this.name} — ${game.i18n.localize("SMT.Power")}`
+      );
+      const outcome = analyzeOutcome({
+        roll: powerResult.total,
+        userLevel: actor.system.level,
+        targetLevel: target.system.level,
+        targetIsBoss: false
+      });
+      success = outcome.success;
+      content = game.i18n.format(success ? "SMT.Analyze.Success" : "SMT.Analyze.Failed", {
+        name: target.name, total: outcome.total, level: target.system.level
+      });
+    } else {
+      const tn = this.system.customTN ? this.system.tn : actor.system[this.system.checkStat + "TN"];
+      success = (await actor.rollPercentile(tn, this.name)).isSuccess;
+      content = game.i18n.format(success ? "SMT.Analyze.CheckSuccess" : "SMT.Analyze.CheckFailed", { name: target.name });
+    }
+    // Success is read access, not a copy: the statblock goes to chat, where the user
+    // who analyzed can read it, and no ownership is granted.
+    if (success) content += `<br>${analyzeReport(target)}`;
     await ChatMessage.create({
       speaker: ChatMessage.getSpeaker({ actor }),
-      content: `<div class="smt-roll effect-notice"><p>${game.i18n.format(key, {
-        name: target.name, total: outcome.total, level: target.system.level
-      })}</p></div>`
+      content: `<div class="smt-roll effect-notice"><p>${content}</p></div>`
     });
-
-    // Success is READ ACCESS, not a copy: the GM shows the sheet. Rendering it for the
-    // player would need an ownership grant the book never asks for, and would persist
-    // long after the scene the skill was used in.
-    if (outcome.success && game.user.isGM) target.sheet?.render(true);
   }
 
   // Fumble Effect Chart, Hit Check row (p.58): the attack lands on the fumbler

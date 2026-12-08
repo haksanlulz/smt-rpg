@@ -108,6 +108,8 @@ async function check(name, fn) {
   catch (error) { failed++; console.error(`FAIL ${name}\n    ${error.message.split("\n")[0]}`); }
   finally { game.user = saved.user; game.combat = saved.combat; }
 }
+const row = (effectText, extra = {}) => ({ kind: "active", element: "Fire", potency: 10,
+  cost: { value: 3, resource: "mp" }, effect: effectText, ...extra });
 const skill = (name, system) => Object.assign(new SMTItem(), { name, type: "skill", system });
 const player = { id: "p1", isGM: false, targets: new Set() };
 const warnings = [];
@@ -264,6 +266,85 @@ await check("p.105 a missed spell leaves the Focus standing", async () => {
   await sequence.finalizeAttackCheck(checkMessage({ actorTokenUuid: a.id, isPhysical: false, isSuccess: false, isFumble: false, rollResult: 70 }));
   assert.equal(a.system.focusReady, true);
 });
+
+// ----------------------------- p.97 no damage wording, no damage (Mirage, p.104)
+await check("p.97 an attack row with potency but no damage wording deals no damage", () => {
+  const mirage = buildSkillSystem({ name: "Mirage", listed: row("Attack all targets with Mind; 20% chance to inflict Panic.",
+    { element: "Mind", potency: 30, cost: { value: 0, resource: "mp" } }) });
+  assert.equal(mirage.noDamage, true);
+  assert.equal(skill("Mirage", mirage).hasPowerRoll, false, "no damage roll");
+  const tentarafoo = buildSkillSystem({ name: "Tentarafoo", listed: row("Deal Mind damage to all targets; 20% chance to inflict Panic.",
+    { element: "Mind", potency: 20 }) });
+  assert.notEqual(tentarafoo.noDamage, true);
+  const lifeDrain = buildSkillSystem({ name: "Life Drain", listed: row("Drains HP from 1 target.", { element: "Almighty", potency: 15 }) });
+  assert.notEqual(lifeDrain.noDamage, true);
+  const dia = buildSkillSystem({ name: "Dia", listed: row("1 target recovers HP equal to total Power.", { element: "Healing" }) });
+  assert.notEqual(dia.noDamage, true);
+});
+
+// ---------------------------------------- p.102 Analyze: what a player sees, out of combat
+const posted = [];
+const analyzeSetup = () => {
+  const user = actor("analyst"); const foe = actor("pixie", { type: "demon" });
+  foe.system.level = 5; foe.items = [{ type: "skill", name: "Zio" }];
+  const used = [];
+  user.rollPower = async () => { used.push("power"); return { total: 20 }; };
+  user.rollPercentile = async () => { used.push("check"); return { isSuccess: true }; };
+  user.system.magicTN = 40;
+  const analyze = Object.assign(new SMTItem(), { id: "an", name: "Analyze", type: "skill", parent: user,
+    system: { analyzes: true, power: 0, checkStat: "magic", targets: "1" } });
+  ChatMessage.create = async data => { posted.push(data.content); return { ...data, id: "m", setFlag: async () => {} }; };
+  return { user, foe, analyze, used };
+};
+await check("p.102 a successful Analyze posts the statblock where a player can read it", async () => {
+  const { foe, analyze, used } = analyzeSetup();
+  game.user = { id: "p1", isGM: false, targets: new Set() };
+  game.combat = { started: true, round: 1, combatants: [] };
+  posted.length = 0;
+  await analyze._castAnalyze(analyze.parent, [{ actor: foe }]);
+  assert.deepEqual(used, ["power"]);
+  assert.match(posted.at(-1) ?? "", /SMT\.Analyze\.Statblock/);
+});
+await check("p.102 out of combat Analyze makes a check instead of the power contest", async () => {
+  const { foe, analyze, used } = analyzeSetup();
+  game.combat = null; posted.length = 0;
+  await analyze._castAnalyze(analyze.parent, [{ actor: foe }]);
+  assert.deepEqual(used, ["check"]);
+  assert.match(posted.at(-1) ?? "", /SMT\.Analyze\.Statblock/);
+});
+
+// ------------------------------------------- p.110 Once a Snake can be spent, per copy
+await check("p.110 Once a Snake spends one scenario use per copy learned, then refuses", async () => {
+  const sys = buildSkillSystem({ name: "Once a Snake", listed: { kind: "passive", effect:
+    "Learn something useful, 1/scenario only. May be learned multiple times, allowing you to use it an additional time per scenario each." } });
+  assert.equal(sys.useLimit?.period, "scenario");
+  const owner = actor("snake");
+  const copy = id => Object.assign(new SMTItem(), { id, name: "Once a Snake", type: "skill", parent: owner, system: structuredClone(sys) });
+  owner.items = [copy("s1"), copy("s2")];
+  owner.items.get = id => owner.items.find(i => i.id === id);
+  posted.length = 0; game.combat = null;
+  await owner.items[0].use(); await owner.items[0].use(); await owner.items[0].use();
+  assert.equal(posted.filter(p => /SMT\.Passive\.OnceASnake/.test(p)).length, 2);
+});
+
+// ---------------------------------- p.105 Night Howls and Wild Laughter summon one demon
+for (const [name, asks] of [["Night Howls", false], ["Wild Laughter", false], ["Gather", true]]) {
+  await check(`p.105 ${name} ${asks ? "asks the GM how many" : "summons exactly one, without asking"}`, async () => {
+    const boss = await import("../module/helpers/boss-skills.mjs");
+    const caster = actor(`howler-${name}`);
+    const source = { uuid: `Scene.s.Token.${name}`, x: 0, y: 0, disposition: -1, actor: caster, getFlag: () => null };
+    caster.token = source;
+    const scene = { tokens: [source], grid: { size: 100 }, width: 1000, height: 1000 };
+    globalThis.canvas = { scene, tokens: { placeables: [] } };
+    let prompted = 0;
+    foundry.applications.api = { DialogV2: { prompt: async () => { prompted++; return 3; } } };
+    try {
+      const plan = await boss.bossSkillPlan(caster, name);
+      assert.equal(plan.copies, asks ? 3 : 1);
+      assert.equal(prompted, asks ? 1 : 0);
+    } finally { delete foundry.applications.api; globalThis.canvas = { tokens: { placeables: [] }, scene: null }; }
+  });
+}
 
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
