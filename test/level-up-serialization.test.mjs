@@ -21,7 +21,7 @@ globalThis.foundry = {
 const { default: SMTActor } = await import("../module/documents/actor.mjs");
 const options = { classSkill: null, extraSkill: null, offerEvolution: false };
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
-const until = async ready => { for (let i = 0; i < 500 && !ready(); i++) await new Promise(resolve => setImmediate(resolve)); };
+const until = async ready => { const end = Date.now() + 2000; while (!ready() && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 1)); };
 function actorFixture() {
   const actor = new SMTActor(), flags = {}, id = `pc${++sequence}`;
   Object.assign(actor, {
@@ -63,7 +63,7 @@ await check("overlapping growth dialogs cannot advance past an unfinished level 
   foundry.applications.api.DialogV2.prompt = () => new Promise(resolve => growth.push(resolve));
   actor.rollPercentile = () => new Promise(resolve => { finishLuck = resolve; });
   const first = actor.levelUp(options), second = actor.levelUp(options);
-  await flush();
+  await until(() => growth.length > 0);
   assert.ok(growth.length, "the first growth dialog opens");
   growth[0]("strength"); await until(() => typeof finishLuck === "function");
   assert.equal(typeof finishLuck, "function", "first advancement is awaiting its Luck check");
