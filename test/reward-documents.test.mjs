@@ -193,14 +193,12 @@ await check('a failed pending-plan write leaves balances and loot untouched',asy
   assert.equal(a.system.exp,0);assert.equal(b.system.macca,0);assert.equal(a.items.size,0);
   c.setFlag=set;await grantCombatRewards(c);assert.equal(a.system.exp,100);assert.equal(b.system.exp,100);assert.equal(a.items.size,2);
 });
-await check('per-PC loot recovery does not recreate the first holder inventory',async()=>{
-  const {a,b,c}=retryFixture(),get=game.settings.get,create=b.createEmbeddedDocuments;
+await check('per-PC macca pays each PC in full but delivers the one loot set once, to the stash',async()=>{
+  const {a,b,c}=retryFixture(),get=game.settings.get;
   game.settings.get=(s,k)=>k==='maccaDistribution'?'per-pc':get(s,k);
   try {
-    b.createEmbeddedDocuments=async()=>{throw Error('second holder failed');};
-    await assert.rejects(()=>grantCombatRewards(c),/second holder failed/);assert.equal(a.items.size,2);
-    a.items.clear();b.createEmbeddedDocuments=create;
-    await grantCombatRewards(c);assert.equal(a.items.size,0);assert.equal(b.items.size,2);
+    await grantCombatRewards(c);
+    assert.equal(a.items.size,2);assert.equal(b.items.size,0);
     assert.equal(a.system.macca,100);assert.equal(b.system.macca,100);
   } finally {game.settings.get=get;}
 });

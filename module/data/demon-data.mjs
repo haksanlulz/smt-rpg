@@ -23,7 +23,6 @@ export default class DemonData extends SMTBaseActorData {
         level: new NumberField({ integer: true, min: 0, initial: 0 }),
         partyLevel: new NumberField({ integer: true, min: 0, initial: 0 })
       }),
-      // Inert: no boss HP/MP scaling applied to demons.
       // The book prints a Behavior for every general demon (p.123: "the keywords
       // that influence the demon's speech and conduct"), in the same
       // personality/gender/age shape npc-data already declares. Without the field
@@ -53,8 +52,36 @@ export default class DemonData extends SMTBaseActorData {
     return 1.3;
   }
 
+  // A printed boss statblock (p.213-235) already prints its doubled pools.
+  get _assignedBoss() {
+    return this.isBoss && !this.parent?.getFlag?.("smt-rpg", "sourceStatblock")?.boss;
+  }
+
   prepareDerivedData() {
     super.prepareDerivedData();
+    // The GM may give a demon the Boss trait (p.123): it doubles HP and MP.
+    if (this._assignedBoss) {
+      const boss = CONFIG.SMT.bossHpMpMultiplier;
+      this.hp.max = Math.floor(this.hp.max * boss);
+      this.mp.max = Math.floor(this.mp.max * boss);
+    }
     this._clampCurrentValues();
+  }
+
+  // Scale current HP/MP when an assigned Boss trait toggles, keeping the ratio.
+  async _preUpdate(changed, options, user) {
+    const result = await super._preUpdate(changed, options, user);
+    if (result === false) return false;
+    const system = changed.system;
+    if (!system || typeof system !== "object" || !("isBoss" in system)) return;
+    if (this.parent?.getFlag?.("smt-rpg", "sourceStatblock")?.boss) return;
+    const wasBoss = this.isBoss, willBeBoss = system.isBoss;
+    if (willBeBoss === wasBoss) return;
+    const boss = CONFIG.SMT.bossHpMpMultiplier;
+    const scale = v => willBeBoss ? Math.floor(v * boss) : Math.floor(v / boss);
+    for (const res of ["hp", "mp"]) {
+      system[res] ??= {};
+      if (system[res].value === undefined) system[res].value = scale(this[res].value);
+    }
   }
 }

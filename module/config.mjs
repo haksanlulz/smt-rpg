@@ -489,6 +489,8 @@ SMT.negotiation = {    // negotiationTN = (luck x multiplier) + bonus (p.35)
 
 // Boss trait: double HP and MP (p.123)
 SMT.bossHpMpMultiplier = 2;
+// Assigned bosses add this many EXP and macca per level on defeat (p.123).
+SMT.bossRewardPerLevel = 10;
 
 // Max skills an actor may have (base-actor-sheet.mjs drop/create enforcement)
 SMT.skillCap = 8;

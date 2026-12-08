@@ -224,8 +224,8 @@ ok(src.includes("runEncounterCheck") && src.includes("applyEncounterEffect"),
 ok(/await applyEncounterEffect\(combat, effect\)/.test(src),
   "ESCAPE: the roll path calls the SAME applier — p.70 lets a GM 'simply declare a "
   + "result', and a declared result must reach identical code to a rolled one");
-ok(/system\.ailment.*shock\.ailment|"system\.ailment": shock\.ailment/.test(src),
-  "back-attack Shock is written DIRECTLY, never through resolveAilment, whose first act "
+ok(/await inflictAilment\(actor, shock\.ailment\)/.test(src) && !/resolveAilment\([^)]*shock/.test(src),
+  "back-attack Shock goes through inflictAilment (p.68 priority, no affinity check), never through resolveAilment, whose first act "
   + "is the affinity check this sentence overrides");
 
 const combatSrc = readFileSync(join(ROOT, "module/helpers/combat.mjs"), "utf8");

@@ -346,5 +346,89 @@ for (const [name, asks] of [["Night Howls", false], ["Wild Laughter", false], ["
   });
 }
 
+// --------------------------------- p.68 / p.71 back-attack Shock respects ailment priority
+await check("p.71 back-attack Shock ignores affinity but not a higher-priority ailment (p.68)", async () => {
+  const held = actor("stunned"); held.system.ailment = "stun";
+  const nulls = actor("nervenull"); nulls.system.ailmentAffinities.nerve = "null";
+  const sleeper = actor("sleeper"); sleeper.system.ailment = "panic";
+  for (const a of [held, nulls, sleeper]) a.getRollData = () => ({});
+  const combat = { id: "ambush", combatants: [held, nulls, sleeper].map((a, i) => ({ id: `c${i}`, actor: a, token: { disposition: 1 } })),
+    updateEmbeddedDocuments: async () => [], resolveInitiativeTies: async () => {} };
+  await encounter.applyEncounterEffect(combat, encounter.encounterEffect(-4));
+  assert.equal(held.system.ailment, "stun", "Stun outranks Shock and stays");
+  assert.equal(nulls.system.ailment, "shock", "a Null Nerve does not stop it");
+  assert.equal(sleeper.system.ailment, "panic", "Panic outranks Shock too");
+});
+
+// --------------------------------------- p.291 mixed group: size and the Provoke debuffer
+const builder = await import("../module/helpers/encounter-builder.mjs");
+const foe = (name, skills, weak) => ({ name, skills: skills.map(n => ({ name: n })),
+  affinities: Object.fromEntries(weak.map(e => [e, "weak"])) });
+await check("p.291 a mixed group from a two-demon pool still matches a party of five", () => {
+  const group = builder.buildMixedGroup([foe("A", [], ["fire"]), foe("B", [], ["ice"])], { partySize: 5 });
+  assert.equal(group.length, 5);
+});
+await check("p.291 / p.105 a demon with Provoke is a debuffer and stays out of the mixed group", () => {
+  const provoker = foe("Taunter", ["Provoke"], ["fire"]);
+  assert.equal(builder.demonRoles(provoker).debuffer, true);
+  assert.equal(builder.eligibleForMixed(provoker), false);
+});
+
+// ------------------------------------- p.123 a Boss trait the GM gives to a demon
+const rewards = await import("../module/helpers/rewards.mjs");
+const { default: DemonData } = await import("../module/data/demon-data.mjs");
+const demonData = (isBoss, printedBoss, { hp = 40, mp = 20 } = {}) => {
+  const data = Object.assign(Object.create(DemonData.prototype), { isBoss,
+    hp: { value: hp, max: hp }, mp: { value: mp, max: mp } });
+  data.parent = { getFlag: (_s, k) => k === "sourceStatblock" && printedBoss ? { boss: true } : undefined };
+  data._clampCurrentValues = () => {};
+  return data;
+};
+const basePrepare = Object.getPrototypeOf(DemonData.prototype).prepareDerivedData;
+await check("p.123 an assigned Boss doubles a demon's HP and MP; a printed boss stays as printed", () => {
+  Object.getPrototypeOf(DemonData.prototype).prepareDerivedData = function () {};
+  try {
+    const assigned = demonData(true, false); assigned.prepareDerivedData();
+    assert.deepEqual([assigned.hp.max, assigned.mp.max], [80, 40]);
+    const printed = demonData(true, true); printed.prepareDerivedData();
+    assert.deepEqual([printed.hp.max, printed.mp.max], [40, 20]);
+    const plain = demonData(false, false); plain.prepareDerivedData();
+    assert.deepEqual([plain.hp.max, plain.mp.max], [40, 20]);
+  } finally { Object.getPrototypeOf(DemonData.prototype).prepareDerivedData = basePrepare; }
+});
+await check("p.123 assigning the Boss trait keeps the demon's current HP/MP ratio", async () => {
+  const data = demonData(false, false, { hp: 30, mp: 9 });
+  const changed = { system: { isBoss: true } };
+  await data._preUpdate(changed, {}, {});
+  assert.deepEqual([changed.system.hp.value, changed.system.mp.value], [60, 18]);
+  const printed = demonData(true, true); const off = { system: { isBoss: false } };
+  await printed._preUpdate(off, {}, {});
+  assert.equal(off.system.hp, undefined, "a printed boss is not rescaled");
+});
+await check("p.123 an assigned boss adds 10 x level EXP and macca; a printed boss adds nothing", () => {
+  const foe = (printed) => ({ name: "Boss", system: { isBoss: true, level: 12, drops: { exp: 50, macca: 30 } },
+    getFlag: (_s, k) => k === "sourceStatblock" && printed ? { boss: true } : undefined });
+  const assigned = rewards.tallyFoeRewards([foe(false)], 12);
+  assert.equal(assigned.macca, 150);
+  assert.equal(assigned.exp, rewards.expForDefeat(170, 12, 12));
+  const printed = rewards.tallyFoeRewards([foe(true)], 12);
+  assert.equal(printed.macca, 30);
+  assert.equal(printed.exp, rewards.expForDefeat(50, 12, 12));
+});
+
+// ----------------------------------------------- a compendium drop is one item
+await check("a drop resolved from a compendium is one item, not the template's stock", async () => {
+  const stocked = { name: "Medicine", type: "consumable", system: { quantity: 5 }, flags: {} };
+  const saved = game.packs;
+  game.packs = new Map([["world.loot", { collection: "world.loot", documentName: "Item",
+    getIndex: async () => new Map([["m", { _id: "m", name: "Medicine", type: "consumable" }]]),
+    getDocument: async () => ({ toObject: () => structuredClone(stocked) }) }]]);
+  game.packs.filter = fn => [...game.packs.values()].filter(fn);
+  try {
+    const [loot] = await rewards.resolveLootPayloads(["Medicine"]);
+    assert.equal(loot.system.quantity, 1);
+  } finally { game.packs = saved; }
+});
+
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

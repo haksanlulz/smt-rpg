@@ -184,6 +184,14 @@ export async function recordRewardParticipants(combat) {
   await combat.setFlag(FLAG_SCOPE, PARTICIPANTS_KEY, [...new Set([...prior, ...participants])]);
 }
 
+// A Boss trait the GM gives (p.123) adds about ten times the boss's level to both EXP
+// and macca. An imported printed boss already prints its rewards, so it adds nothing.
+export function assignedBossBonus(foe) {
+  if (!foe?.system?.isBoss || isPrintedBoss(foe)) return 0;
+  return CONFIG.SMT.bossRewardPerLevel * Math.max(0, Number(foe.system.level) || 0);
+}
+const isPrintedBoss = actor => !!(actor?.getFlag?.("smt-rpg", "sourceStatblock") ?? actor?.flags?.["smt-rpg"]?.sourceStatblock)?.boss;
+
 // Total EXP/macca/loot of the foes (p.46, p.48); EXP summed in full, not divided.
 export function tallyFoeRewards(foes, partyLevel) {
   let exp = 0;
@@ -193,8 +201,9 @@ export function tallyFoeRewards(foes, partyLevel) {
 
   for (const foe of foes ?? []) {
     const drops = foe.system?.drops ?? {};
-    const foeExp = expForDefeat(drops.exp, foe.system?.level, partyLevel);
-    const foeMacca = sanitizeRewardValue(drops.macca);
+    const bonus = assignedBossBonus(foe);
+    const foeExp = expForDefeat(sanitizeRewardValue(drops.exp) + bonus, foe.system?.level, partyLevel);
+    const foeMacca = sanitizeRewardValue(drops.macca) + bonus;
     exp += foeExp;
     macca += foeMacca;
 
@@ -250,12 +259,9 @@ export async function resolveLootPayloads(names, { requireRock = false } = {}) {
         break;
       }
       let payload;
-      if (!source) {
-        const item = [...(game.items?.values() ?? [])].find(matches);
-        source = item?.toObject();
-        // A normal drop is one item, regardless of the world template's stock.
-        if (source?.system?.quantity !== undefined) source.system.quantity = 1;
-      }
+      if (!source) source = [...(game.items?.values() ?? [])].find(matches)?.toObject();
+      // A normal drop is one item, regardless of the template's stock.
+      if (source?.system?.quantity !== undefined) source.system.quantity = 1;
       if (source) {
         payload = { name: source.name, type: source.type, system: source.system, flags: source.flags ?? {} };
         if (source.img) payload.img = source.img;
@@ -407,7 +413,8 @@ export async function grantCombatRewards(combat, { notifyEmpty = false, resumeOn
 
     // Lowest-id recipient is the party stash for shared-mode loot.
     const sortedRecipients = [...recipients].sort((a, b) => a.id.localeCompare(b.id));
-    const lootHolders = mode === "per-pc" ? sortedRecipients : sortedRecipients.slice(0, 1);
+    // The foes drop one set of loot whatever the macca mode; it goes to the stash.
+    const lootHolders = sortedRecipients.slice(0, 1);
     const lootPayloads = await resolveLootPayloads(tally.items);
     const card = {
       foes: tally.breakdown,
