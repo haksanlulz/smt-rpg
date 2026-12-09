@@ -47,6 +47,8 @@ Per-feature done stays governed by clauses 1–6 above; 1.0 adds no shortcut pas
 6. **Instant table, patient import.** Every in-session interaction reads as instant; the import may take minutes with live progress; the client never freezes.
 7. **Nothing named above is deferred.** All four subsystem groups and all four residual items were put individually and every one was gated into 1.0. The post-1.0 arc (future books, the official-module approach, deeper automation) starts after this line, not inside it.
 
+**Optional rules are out of 1.0** *(ruled 2026-12-09: "Out of 1.0")*. The rules the book itself marks optional or flavour sit after the 1.0 line: Alignment (pp.88, 293–296, 300), Semi-Quick Start and Easing Level Restrictions (pp.23, 35, 43), Gate Power bands (pp.237, 274), the optional boss HP/MP/macca/EXP list (pp.124–125), the Pre-Conception optional rules (pp.269–271), and the cosmetic tables (danger-level colours p.56; bond, background and contact rolls pp.24, 37–38; the Extra Skills roll p.34). Every other printed rule stays under clause 7.
+
 ---
 
 ## §2 Channel map
