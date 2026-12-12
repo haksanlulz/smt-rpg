@@ -150,7 +150,8 @@ export function harvestFoes(combat) {
     seen.add(combatant.id);
     // Synthetic token actors may share a base Actor id. The combatant, not the
     // base document, identifies this particular defeated enemy and its payout.
-    foes.push({ id: combatant.id, uuid: combatant.uuid, actorId: actor.id, name: actor.name, system: actor.system });
+    foes.push({ id: combatant.id, uuid: combatant.uuid, actorId: actor.id, name: actor.name, system: actor.system,
+      raised: raisedDemonSteps(actor) });
   }
   return foes;
 }
@@ -192,6 +193,27 @@ export function assignedBossBonus(foe) {
 }
 const isPrintedBoss = actor => !!(actor?.getFlag?.("smt-rpg", "sourceStatblock") ?? actor?.flags?.["smt-rpg"]?.sourceStatblock)?.boss;
 
+// Demons raised like a PC grant 10% more EXP and macca "per special effect added or
+// per level increased" (p.275): 10 levels and 3 skills is +130%. Counted against the
+// imported stat block: levels above its printed level, skills it does not list, and
+// Mitama fusions (each leaves one Fate penalty, p.84). A hand-built foe has no
+// printed baseline and stays as entered.
+export function raisedDemonSteps(actor) {
+  const printed = actor?.getFlag?.(FLAG_SCOPE, "sourceStatblock") ?? actor?.flags?.[FLAG_SCOPE]?.sourceStatblock;
+  if (!printed) return 0;
+  const key = name => String(name ?? "").normalize("NFKD").replace(/[^a-z0-9]/gi, "").toLowerCase();
+  const listed = new Set((printed.skills ?? []).map(skill => key(skill.name)));
+  const levels = Math.max(0, (Number(actor.system?.level) || 0) - (Number(printed.level) || 0));
+  const skills = [...(actor.items ?? [])].filter(item => item.type === "skill" && !listed.has(key(item.name))).length;
+  const perMitama = CONFIG.SMT.fusion?.mitamaFatePenalty || 1;
+  const mitama = Math.floor(Math.max(0, Number(actor.system?.fateMaxPenalty) || 0) / perMitama);
+  return levels + skills + mitama;
+}
+export function raisedReward(value, steps) {
+  const base = sanitizeRewardValue(value);
+  return checkedTotal(Math.floor(base * (100 + CONFIG.SMT.rewards.raisedPercentPerStep * sanitizeRewardValue(steps)) / 100));
+}
+
 // Total EXP/macca/loot of the foes (p.46, p.48); EXP summed in full, not divided.
 export function tallyFoeRewards(foes, partyLevel) {
   let exp = 0;
@@ -202,8 +224,9 @@ export function tallyFoeRewards(foes, partyLevel) {
   for (const foe of foes ?? []) {
     const drops = foe.system?.drops ?? {};
     const bonus = assignedBossBonus(foe);
-    const foeExp = expForDefeat(sanitizeRewardValue(drops.exp) + bonus, foe.system?.level, partyLevel);
-    const foeMacca = sanitizeRewardValue(drops.macca) + bonus;
+    const raised = sanitizeRewardValue(foe.raised ?? 0);
+    const foeExp = expForDefeat(raisedReward(drops.exp, raised) + bonus, foe.system?.level, partyLevel);
+    const foeMacca = raisedReward(drops.macca, raised) + bonus;
     exp += foeExp;
     macca += foeMacca;
 
