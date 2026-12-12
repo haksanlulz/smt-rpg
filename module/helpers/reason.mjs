@@ -57,9 +57,27 @@ export async function summonOuterGod(actor, id, name, { holyGround = false } = {
   if (!game.user.isGM || !holyGround || !CONFIG.SMT.himorogi.gods.includes(name)) return null;
   const h = partyState().himorogi.find(item => item.id === id);
   if (!canSummonGod(actor, h)) return null;
+  // p.62: the PC "use[s] the Magatsuhi they've stored up in their himorogi to summon",
+  // and "That quantity is 50,000". The cost is reserved before the god is created and
+  // returned if creation fails.
+  const cost = CONFIG.SMT.himorogi.summoningMagatsuhi;
+  const paid = await changeParty(state => {
+    const stored = state.himorogi.find(item => item.id === id);
+    if (!stored || !(stored.magatsuhi >= cost)) return false;
+    stored.magatsuhi -= cost; return true;
+  });
+  if (!paid) return null;
   const { createDemonActor } = await import("./compendium.mjs");
-  // p.62 states a threshold, not a consumable price. Magatsuhi is not deducted.
-  return createDemonActor(name);
+  let god = null;
+  try { god = await createDemonActor(name); } finally {
+    if (!god) await changeParty(state => {
+      const stored = state.himorogi.find(item => item.id === id);
+      if (stored) stored.magatsuhi += cost;
+    });
+  }
+  if (god) await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor }),
+    content: `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Himorogi.Summoned", { god: foundry.utils.escapeHTML(name), cost })}</p></div>` });
+  return god;
 }
 export async function useHimorogi(id, effect, { target = null, message = null } = {}) {
   if (!game.user.isGM || !CONFIG.SMT.himorogi.effects.includes(effect)) return false;
