@@ -367,6 +367,7 @@ Hooks.on("renderCompendium", (app) => noticeEmptyPack(app.collection));
 // Chat message button handlers
 Hooks.on("renderChatMessageHTML", (message, html) => {
   _bindAttackButtons(message, html);
+  _showFateChange(message, html);
   _bindFateCheckButtons(message, html);
   _bindFateDamageButtons(message, html);
   _bindNegotiationButtons(message, html);
@@ -818,6 +819,13 @@ async function _bindAttackButtons(message, html) {
       await relayRow("resolveAttack", { messageId: message.id, index, skipDodge: true });
     });
   }
+}
+
+async function _showFateChange(message, html) {
+  const checkData = message.getFlag("smt-rpg", "checkData");
+  if (!checkData?.fateShown) return;
+  const { applyFateChangeToCard } = await import("./module/helpers/fate.mjs");
+  applyFateChangeToCard(html, checkData);
 }
 
 async function _bindFateCheckButtons(message, html) {

@@ -1,10 +1,10 @@
-import { evaluatePercentile, cascadePlan, multiActionPlan, multiActionTn } from "./checks.mjs";
+import { displayTn, evaluatePercentile, cascadePlan, multiActionPlan, multiActionTn } from "./checks.mjs";
 import { halveDamageResult, affinityOutcome, killConditionMet } from "./damage.mjs";
 import { canDodge, shatterPctFor } from "./ailments.mjs";
 import { nullifyAttackEffect, attackAllApplies, drainOnStrike, drainStrikeFraction } from "./passives.mjs";
 import { pinholeResistance, pinholeDodgeTn } from "./named-skills.mjs";
 import { spendUse, ledgerKey } from "./uses.mjs";
-import { fatePayer, fateShiftedTn, settleFateRoll } from "./fate.mjs";
+import { fatePayer, fateShiftedTn, fateShownAfter, settleFateRoll } from "./fate.mjs";
 import { tacticalGridEnabled } from "./tactical-grid.mjs";
 import { hitReceipt, withHitReceipt } from "./hit-receipts.mjs";
 
@@ -894,7 +894,7 @@ export async function resolveCheckReroll(message, checkData) {
 
     const content = await foundry.applications.handlebars.renderTemplate(
       "systems/smt-rpg/templates/chat/percentile-roll.hbs",
-      { label: `${checkData.skillName} — ${game.i18n.localize("SMT.FateReroll")}`, result: newResult, tn: currentTN, outcome, cssClass: evaluated.cssClass }
+      { label: `${checkData.skillName} — ${game.i18n.localize("SMT.FateReroll")}`, result: newResult, tn: displayTn(currentTN), outcome, cssClass: evaluated.cssClass }
     );
     await ChatMessage.create({
       speaker: ChatMessage.getSpeaker({ actor }),
@@ -902,7 +902,8 @@ export async function resolveCheckReroll(message, checkData) {
     });
 
     const oldSuccess = checkData.isSuccess;
-    const newCheckData = { ...checkData, currentTN, rollResult: newResult, isSuccess: evaluated.isSuccess, isCritical: evaluated.isCritical, isFumble: evaluated.isFumble };
+    const newCheckData = { ...checkData, currentTN, rollResult: newResult, isSuccess: evaluated.isSuccess, isCritical: evaluated.isCritical, isFumble: evaluated.isFumble,
+      fateShown: fateShownAfter(checkData, newResult, currentTN, evaluated) };
 
     if (CONFIG.SMT.debug) console.log("smt-rpg | Fate Reroll", {
       actor: actor.name, skill: checkData.skillName,
@@ -941,7 +942,7 @@ export async function resolveCheckBoost(message, direction = "raise") {
 
     const content = await foundry.applications.handlebars.renderTemplate(
       "systems/smt-rpg/templates/chat/percentile-roll.hbs",
-      { label: `${checkData.skillName} — ${game.i18n.localize(direction === "lower" ? "SMT.FateLowerTN" : "SMT.FateBoostTN")}`, result: rollResult, tn: newTN, outcome, cssClass: evaluated.cssClass }
+      { label: `${checkData.skillName} — ${game.i18n.localize(direction === "lower" ? "SMT.FateLowerTN" : "SMT.FateBoostTN")}`, result: rollResult, tn: displayTn(newTN), outcome, cssClass: evaluated.cssClass }
     );
     await ChatMessage.create({
       speaker: ChatMessage.getSpeaker({ actor }),
@@ -949,7 +950,8 @@ export async function resolveCheckBoost(message, direction = "raise") {
     });
 
     const oldSuccess = checkData.isSuccess;
-    const newCheckData = { ...checkData, currentTN: newTN, isSuccess: evaluated.isSuccess, isCritical: evaluated.isCritical, isFumble: evaluated.isFumble };
+    const newCheckData = { ...checkData, currentTN: newTN, isSuccess: evaluated.isSuccess, isCritical: evaluated.isCritical, isFumble: evaluated.isFumble,
+      fateShown: fateShownAfter(checkData, rollResult, newTN, evaluated) };
 
     if (CONFIG.SMT.debug) console.log("smt-rpg | Fate Boost TN", {
       actor: actor.name, skill: checkData.skillName,

@@ -3,7 +3,7 @@
 // defend.amount accumulators that the actor folds into derived stats each prepare.
 
 import { SMT } from "../config.mjs";
-import { evaluatePercentile } from "./checks.mjs";
+import { displayTn, evaluatePercentile } from "./checks.mjs";
 import { turnStartPlan, fumbledSaveResources } from "./ailments.mjs";
 import { barrierExpiry, barrierActive, barrierConsumed } from "./barriers.mjs";
 import { settleFateRoll } from "./fate.mjs";
@@ -647,7 +647,7 @@ export async function attemptAilmentSave(actor) {
       name: actor.name,
       ailmentLabel: label,
       statLabel: game.i18n.localize(SMT.stats[SMT.ailmentSave.stat] ?? SMT.ailmentSave.stat),
-      tn,
+      tn: displayTn(tn),
       roll: result,
       outcomeText: game.i18n.localize(evaluated.outcomeKey),
       cssClass: evaluated.cssClass,

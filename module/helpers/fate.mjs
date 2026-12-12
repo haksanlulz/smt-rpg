@@ -1,4 +1,4 @@
-import { evaluatePercentile } from "./checks.mjs";
+import { displayTn, evaluatePercentile } from "./checks.mjs";
 
 // NPCs gain permission to spend Fate from the Boss trait (p.69). A demon
 // controlled as a PC may instead be identified by ownership, creation, or roster.
@@ -20,6 +20,41 @@ export const FATE_TN_DIRECTIONS = Object.freeze({ raise: 1, lower: -1 });
 export function fateShiftedTn(tn, direction) {
   if (typeof direction !== "string" || !Object.hasOwn(FATE_TN_DIRECTIONS, direction)) return null;
   return (Number(tn) || 0) + FATE_TN_DIRECTIONS[direction] * CONFIG.SMT.fate.boostTN;
+}
+
+// What a check card shows once Fate has changed its roll or TN. `was` keeps the
+// first roll through any number of later changes.
+export function fateShownAfter(checkData, result, tn, evaluated) {
+  return { result, tn, outcomeKey: evaluated.outcomeKey, cssClass: evaluated.cssClass,
+    was: checkData?.fateShown?.was ?? { result: checkData?.rollResult, tn: checkData?.currentTN } };
+}
+
+const OUTCOME_CLASSES = ["critical", "success", "failure", "fumble", "auto-fail"];
+// The check card is rendered once, at the first roll. After a Fate change it shows
+// the roll and TN now in force, its outcome, and a line naming the first roll.
+export function applyFateChangeToCard(html, checkData) {
+  const shown = checkData?.fateShown;
+  const card = html?.querySelector?.(".smt-roll");
+  if (!shown || !card || card.querySelector(".fate-change-note")) return false;
+  const value = card.querySelector(".roll-value");
+  const tnText = card.querySelector(".roll-result .roll-tn");
+  const outcome = card.querySelector(".roll-outcome");
+  if (value) value.textContent = String(shown.result);
+  if (tnText) tnText.textContent = `/ ${displayTn(shown.tn)}%`;
+  card.classList.remove(...OUTCOME_CLASSES);
+  card.classList.add(shown.cssClass);
+  if (outcome) {
+    outcome.textContent = game.i18n.localize(shown.outcomeKey);
+    outcome.classList.remove(...OUTCOME_CLASSES);
+    outcome.classList.add(shown.cssClass);
+  }
+  if (shown.cssClass !== "fumble") card.querySelector(".fumble-note")?.remove();
+  const note = card.ownerDocument.createElement("p");
+  note.className = "fate-change-note";
+  note.textContent = game.i18n.format("SMT.FateChanged", { result: shown.was.result, tn: displayTn(shown.was.tn) });
+  const buttons = card.querySelector(".fate-buttons");
+  if (buttons) card.insertBefore(note, buttons); else card.append(note);
+  return true;
 }
 
 // p.123: "Bosses can use fate points. If they have minions, they can use fate points
@@ -56,7 +91,7 @@ export async function settleFateRoll(actor, roll, { label, tn = null, hasMight =
     const text = tn === null
       ? game.i18n.format("SMT.Combat.SettleFateNoTn", { actor: actor.name, name: label, result: roll.total })
       : game.i18n.format("SMT.Combat.SettleFate", { actor: actor.name, name: label, result: roll.total,
-        outcome: game.i18n.localize(evaluated.outcomeKey), tn });
+        outcome: game.i18n.localize(evaluated.outcomeKey), tn: displayTn(tn) });
     const paidBy = payer === actor ? ""
       : `<p>${esc(game.i18n.format("SMT.FateMinion.BossPays", { boss: payer.name, points: payer.system.fatePoints.value }))}</p>`;
     const buttons = [

@@ -212,4 +212,33 @@ eq(supported.getFlag("smt-rpg", "negotiationData").demand.itemName, "Chakra Drop
   await n.confirmNegotiation(card);
   eq(payer.items.filter(i => i.name === "Soma").length, 1);
 }
+// The deal card names what the demon handed over, even when its first write failed.
+// Seen live: a met demand paid 22 macca and the card only said "fulfills your request".
+{
+  const strings = JSON.parse((await import("node:fs")).readFileSync(new URL("../lang/en.json", import.meta.url), "utf8"));
+  const format = game.i18n.format;
+  game.i18n.format = (k, d = {}) => (strings[k] ?? k).replace(/\{(\w+)\}/g, (_m, key) => String(d[key] ?? `{${key}}`));
+  const lastNotice = () => game.messages.filter(m => typeof m.content === "string" && m.content.includes("effect-notice")).at(-1)?.content ?? "";
+  for (const [skillName, drops, isCritical, expect] of [
+    ["Loan", { macca: 22 }, false, "You receive 22 macca."],
+    ["Loan", { macca: 22 }, true, "You receive 44 macca."],
+    ["Trade", { macca: 0 }, true, "You receive Soma ×2."]
+  ]) {
+    const payer = actor("speaker" + skillName + isCritical, { macca: 0 }), demon = actor("subject" + skillName + isCritical, { negotiable: true, clan: "fairy", drops });
+    demon.type = "demon"; actors.push(payer, demon);
+    const card = await ChatMessage.create({ flags: { "smt-rpg": { negotiationData: {
+      mode: "demand", node: "NR", phase: "check", skillName, met: true, ...(skillName === "Trade" ? { tradeRewardName: "Soma" } : {}),
+      check: { isSuccess: true, isCritical, isFumble: false, outcome: isCritical ? "critical" : "success" },
+      talkerTokenUuid: payer.id, targetTokenUuid: demon.id, modifier: 0, bonus: 0, fateUsed: {} } } } });
+    // The departure fails once after the reward landed; the retry skips the reward and must still name it.
+    const setFlag = demon.setFlag; let fail = skillName === "Loan" && !isCritical;
+    demon.setFlag = async (...a) => { if (fail) { fail = false; throw new Error("depart failed"); } return setFlag.apply(demon, a); };
+    const before = game.messages.length;
+    try { await n.confirmNegotiation(card); } catch { await n.confirmNegotiation(card); }
+    eq(fail, false);
+    eq(card.getFlag("smt-rpg", "negotiationData").resolved, true);
+    eq(game.messages.length > before && lastNotice().includes(expect), true);
+  }
+  game.i18n.format = format;
+}
 console.log(passed + " passed, 0 failed");

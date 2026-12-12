@@ -69,6 +69,14 @@ export function cascadePlan(checkData, { oldSuccess, newSuccess }) {
   return "none";
 }
 
+// A Fate Point can lower a TN under 0 (p.298). Such a TN behaves as 0, where only
+// a natural 1 succeeds, so cards show 0%; the stored TN keeps its sign so a later
+// raise undoes the lower exactly.
+export function displayTn(tn) {
+  const n = Number(tn);
+  return Number.isFinite(n) ? Math.max(0, n) : tn;
+}
+
 // `cursed` widens the auto-fail band from 96-99 to 86-99 (p.57, p.67). It moves
 // nothing else: 100 is still a fumble and 1 is still a critical.
 export function evaluatePercentile(result, tn, { hasMight = false, cursed = false } = {}) {

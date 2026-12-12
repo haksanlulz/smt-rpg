@@ -1,5 +1,5 @@
 import { calculateDamage, applyDamageToHp, fractionalEnd, drainAmounts } from "../helpers/damage.mjs";
-import { evaluatePercentile, situationalTn } from "../helpers/checks.mjs";
+import { displayTn, evaluatePercentile, situationalTn } from "../helpers/checks.mjs";
 import { expThresholdForLevel, statGrowthFor } from "../helpers/advancement.mjs";
 import { incomingDamageMultiplier } from "../helpers/ailments.mjs";
 import { blocksMagatamaSwitch, magatamaLearnPlan } from "../helpers/magatama.mjs";
@@ -568,7 +568,7 @@ export default class SMTActor extends Actor {
 
     const content = await foundry.applications.handlebars.renderTemplate(
       "systems/smt-rpg/templates/chat/percentile-roll.hbs",
-      { label, result, tn, outcome, cssClass, fumbleNote, modifierLabel: adjusted.label }
+      { label, result, tn: displayTn(tn), outcome, cssClass, fumbleNote, modifierLabel: adjusted.label }
     );
 
     const msg = await ChatMessage.create({

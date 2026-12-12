@@ -1,6 +1,6 @@
 // Stateful negotiation, pp.72-77: demand -> payment/check -> support/Fate -> commit.
 import { SMT } from "../config.mjs";
-import { evaluatePercentile } from "./checks.mjs";
+import { displayTn, evaluatePercentile } from "./checks.mjs";
 import { talkKey, startNode, demandForNode, transitionNegotiation, demandApproachOutcome, classifyApproach, approachMode, supportPlan, ledgerChangeIsAction } from "./negotiation-rules.mjs";
 import { partyState, partyHasSpecies, addDemonCard, departActors } from "./party.mjs";
 import { canUseFate, fateShiftedTn } from "./fate.mjs";
@@ -45,7 +45,7 @@ async function saveCard(message, data) {
     demandDetail: data.demand?.itemName || data.demand?.reason || data.demand?.amount || "",
     waitingDemand: data.phase === "demand", waitingCheck, delivering: data.phase === "delivering",
     adjustableDemand: data.phase === "demand" && ["macca", "hp", "item"].includes(data.demand?.kind),
-    outcomeLabel: check ? loc(check.outcomeKey) : "",
+    outcomeLabel: check ? loc(check.outcomeKey) : "", checkTn: displayTn(check?.tn),
     pendingLabel: data.supportPending ? loc("SMT.Talk.ResolveSupport") : data.mode === "information" ? informationLabel(data.check)
       : data.pending?.terminal ? loc("SMT.Talk.OutcomeLabel." + data.pending.terminal) : nodeLabel(data.pending?.node),
     canReroll: waitingCheck && canFate,
@@ -342,9 +342,14 @@ async function deliverOutcome(message, data, talker, target) {
         await step("tradeGiven", () => grantTalkItem(target, name, 1, source && { toObject: () => structuredClone(source) }));
       }
       const choice = talkKey(data.skillName) === "loan" ? "macca" : talkKey(data.skillName) === "trade" ? "item" : data.rewardChoice;
-      await step("reward", () => data.tradeRewardName
-        ? grantTalkItem(talker, data.tradeRewardName, data.check.isCritical ? 2 : 1)
-        : defeatGifts(talker, target, choice, data.check.isCritical ? 2 : 1));
+      // What the demon handed over is kept with the step, so a retried card still names it.
+      await step("reward", async () => {
+        const quantity = data.check.isCritical ? 2 : 1;
+        if (data.tradeRewardName) {
+          await grantTalkItem(talker, data.tradeRewardName, quantity);
+          data.received = [receivedItem(data.tradeRewardName, quantity)];
+        } else data.received = await defeatGifts(talker, target, choice, quantity);
+      });
     } else if (data.mode === "stone") await step("stone", () => stoneGift(talker));
     else await step("card", () => addDemonCard(target, { allowOverflow: data.sudden || data.override, ownerId: talker.id }));
     await step("depart", () => departActors([target]));
@@ -356,7 +361,8 @@ async function deliverOutcome(message, data, talker, target) {
   data.resolved = true; data.phase = "resolved"; data.outcome = terminal;
   await saveCard(message, data);
   const noticeKey = terminal === "deal" && data.mode !== "ordinary" ? "RewardDeal" : terminal[0].toUpperCase() + terminal.slice(1);
-  await notice(talker, game.i18n.format("SMT.Talk.Outcome." + noticeKey, { name: target.name }));
+  const received = noticeKey === "RewardDeal" ? receivedList(data.received) : "";
+  await notice(talker, game.i18n.format("SMT.Talk.Outcome." + noticeKey + (received ? "Received" : ""), { name: target.name, items: received }));
   return data;
 }
 export async function adjustNegotiationFate(message, action) {
@@ -429,21 +435,40 @@ async function finishSupport(data, target) {
     }
   } else if (plan.penalty) { data.check.outcome = "fumble"; data.pending = { node: data.node, terminal: "angry" }; }
 }
+// Returns a line per thing handed over, for the card that reports it.
 async function defeatGifts(talker, target, kind, quantity = 1) {
-  if (["macca", "both"].includes(kind)) await talker.update({ "system.macca": talker.system.macca + Number(target.system.drops?.macca ?? 0) * quantity });
+  const received = [];
+  if (["macca", "both"].includes(kind)) {
+    const amount = Number(target.system.drops?.macca ?? 0) * quantity;
+    await talker.update({ "system.macca": talker.system.macca + amount });
+    if (amount) received.push(game.i18n.format("SMT.Talk.ReceivedMacca", { amount }));
+  }
   if (["item", "both"].includes(kind)) {
     const { parseDropItems } = await import("./rewards.mjs");
-    for (const name of parseDropItems(target.system.drops?.normalItems)) await grantTalkItem(talker, name, quantity);
+    for (const name of parseDropItems(target.system.drops?.normalItems)) {
+      await grantTalkItem(talker, name, quantity);
+      received.push(receivedItem(name, quantity));
+    }
   }
+  return received;
+}
+function receivedItem(name, quantity) {
+  return quantity > 1 ? game.i18n.format("SMT.Talk.ReceivedItems", { name, quantity }) : name;
+}
+function receivedList(received) {
+  const esc = foundry.utils?.escapeHTML ?? (s => s);
+  return (received ?? []).map(s => esc(String(s))).join(", ");
 }
 export async function resolveGift(_message, talker, target) {
   const entry = lookupBand(SMT.talk.giftTable, await rollDie("1d10"));
+  let received = [];
   if (entry.kind === "hp") {
     const heal = await rollDie("1d10x10") + Number(target.system.baseMagicalPower ?? 0);
     await talker.update({ "system.hp.value": Math.min(talker.system.hp.max, talker.system.hp.value + heal) });
-  } else if (["macca", "item"].includes(entry.kind)) await defeatGifts(talker, target, entry.kind);
+  } else if (["macca", "item"].includes(entry.kind)) received = await defeatGifts(talker, target, entry.kind);
   else if (entry.kind === "gem") await grantTalkItem(talker, loc(lookupBand(SMT.talk.gemTable, await rollDie("1d10")).label));
-  await notice(talker, game.i18n.format("SMT.Talk.GiftPrefix", { name: target.name, gift: loc(entry.label) }));
+  const items = receivedList(received);
+  await notice(talker, game.i18n.format(items ? "SMT.Talk.GiftPrefixReceived" : "SMT.Talk.GiftPrefix", { name: target.name, gift: loc(entry.label), items }));
   return entry.kind;
 }
 async function stoneGift(talker) {

@@ -1284,6 +1284,12 @@ button.condition-pip.ailment-save:hover {
   font-style: italic;
   text-align: center;
 }
+.smt-roll .fate-change-note {
+  margin: 4px 0 0;
+  font-size: var(--smt-font-sm);
+  font-style: italic;
+  text-align: center;
+}
 .smt-roll .roll-outcome.auto-fail { background: var(--smt-failure); color: var(--smt-ink); }
 .smt-roll .roll-outcome.fumble { background: var(--smt-fumble); color: #fff; }
 
