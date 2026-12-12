@@ -3,7 +3,7 @@ import { fusePartyDemons, inheritanceOptions, manifestDemon, evolveDemon, evolve
 import { formatText, htmlText } from "./text.mjs";
 const loc = key => game.i18n.localize(key);
 const esc = value => foundry.utils.escapeHTML(String(value ?? ""));
-const select = (name, options) => `<select name="${name}">${options.map(([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`).join("")}</select>`;
+const select = (name, options, label = null) => `<select name="${name}"${label ? ` aria-label="${esc(label)}"` : ""}>${options.map(([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`).join("")}</select>`;
 
 export async function chooseInheritance({ payload, initial, candidates, allowed, recipe }) {
   const options = inheritanceOptions(candidates, payload.system, initial, { count: allowed, hasWings: true, mitama: recipe?.kind === "mitama" });
@@ -56,7 +56,7 @@ export async function showManifestationDialog() {
   if (!cards.length || !pcs.length) { ui.notifications.warn(loc("SMT.Transform.NeedCards")); return null; }
   const choice = await foundry.applications.api.DialogV2.prompt({
     window: { title: loc("SMT.Transform.Manifest") },
-    content: `<p>${loc("SMT.Transform.ManifestHint")}</p>${select("actor", pcs)}${select("card", cards)}`,
+    content: `<p>${loc("SMT.Transform.ManifestHint")}</p>${select("actor", pcs, loc("SMT.Transform.CharacterLabel"))}${select("card", cards, loc("SMT.Party.Cards"))}`,
     ok: { label: loc("SMT.Transform.Preview"), callback: (_e, b) => ({ actor: game.actors.get(b.form.elements.actor.value), cardId: b.form.elements.card.value }) }, rejectClose: false
   }).catch(() => null);
   if (!choice) return null;
@@ -72,7 +72,7 @@ export async function showEvolutionDialog(actor = null) {
   const target = pc => isManikin(pc) ? CONFIG.SMT.manikin.evolution : pc.system.evolvePath?.demonName;
   const choice = await foundry.applications.api.DialogV2.prompt({
     window: { title: loc("SMT.Transform.Evolve") },
-    content: select("actor", pcs.map(pc => [pc.id, `${pc.name} → ${target(pc)}`]))
+    content: select("actor", pcs.map(pc => [pc.id, `${pc.name} → ${target(pc)}`]), loc("SMT.Transform.CharacterLabel"))
       + `<label><input type="checkbox" name="starterException">${loc("SMT.Transform.StarterException")}</label>`
       + (pcs.some(isManikin) ? `<label><input type="checkbox" name="evilTendency">${loc("SMT.Transform.SakahagiTendencyConfirm")}</label>` : ""),
     ok: { label: loc("SMT.Transform.Preview"), callback: (_e, b) => ({ actor: game.actors.get(b.form.elements.actor.value),

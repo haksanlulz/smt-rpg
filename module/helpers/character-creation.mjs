@@ -38,7 +38,7 @@ export async function chooseValue(title, choices, { optional = false } = {}) {
     .concat(choices).map(row => `<option value="${escape(row.value)}">${escape(row.label)}</option>`).join("");
   return foundry.applications.api.DialogV2.prompt({
     window: { title: localize(title) },
-    content: `<select name="choice">${options}</select>`,
+    content: `<select name="choice" aria-label="${escape(localize(title))}">${options}</select>`,
     ok: { label: localize("SMT.Creation.Choose"), callback: (event, button) => button.form.elements.choice.value }
   }).catch(() => null);
 }

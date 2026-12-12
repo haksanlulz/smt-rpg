@@ -73,7 +73,7 @@ async function chooseInventory(actor, title, name = "") {
   if (!list.length) return null;
   if (list.length === 1) return list[0];
   const id = await foundry.applications.api.DialogV2.prompt({ window: { title: loc(title) },
-    content: '<select name="item">' + list.map(i => '<option value="' + esc(i.id) + '">' + esc(i.name) + "</option>").join("") + "</select>",
+    content: '<select name="item" aria-label="' + esc(loc(title)) + '">' + list.map(i => '<option value="' + esc(i.id) + '">' + esc(i.name) + "</option>").join("") + "</select>",
     ok: { label: loc("SMT.Talk.Choose"), callback: (_e, b) => b.form.elements.namedItem("item").value }
   }).catch(() => null);
   return actor.items.get(id) ?? null;
@@ -153,7 +153,7 @@ export async function startNegotiation({ talker, target, skill, skillName = "", 
   if (!configured && !relation) {
     const same = talker.system.reason && talker.system.reason === target.system.reason;
     relation = await foundry.applications.api.DialogV2.prompt({ window: { title: loc("SMT.Talk.ReasonRelation") },
-      content: '<select name="relation">' + ["same", "neutral", "opposed"].map(r => '<option value="' + r + '" ' + (r === (same ? "same" : "neutral") ? "selected" : "") + ">" + loc("SMT.Talk.Relation." + r) + "</option>").join("") + "</select>",
+      content: '<select name="relation" aria-label="' + esc(loc("SMT.Talk.ReasonRelation")) + '">' + ["same", "neutral", "opposed"].map(r => '<option value="' + r + '" ' + (r === (same ? "same" : "neutral") ? "selected" : "") + ">" + loc("SMT.Talk.Relation." + r) + "</option>").join("") + "</select>",
       ok: { label: loc("SMT.Talk.Begin"), callback: (_e, b) => b.form.elements.relation.value }
     }).catch(() => null);
     if (!relation) return null;
@@ -166,7 +166,7 @@ export async function startNegotiation({ talker, target, skill, skillName = "", 
   let tradeItem, tradeRewardName = "";
   if (["pester", "begging", "threaten"].includes(key) && !["macca", "item"].includes(rewardChoice)) {
     rewardChoice = await foundry.applications.api.DialogV2.prompt({ window: { title: loc("SMT.Talk.RequestReward") },
-      content: '<select name="reward"><option value="macca">' + loc("SMT.Talk.Demand.Macca") + '</option><option value="item">' + loc("SMT.Talk.Demand.Item") + "</option></select>",
+      content: '<select name="reward" aria-label="' + esc(loc("SMT.Talk.RequestReward")) + '"><option value="macca">' + loc("SMT.Talk.Demand.Macca") + '</option><option value="item">' + loc("SMT.Talk.Demand.Item") + "</option></select>",
       ok: { label: loc("SMT.Talk.Choose"), callback: (_e,b) => b.form.elements.reward.value }
     }).catch(() => null);
     if (!rewardChoice) return null;
@@ -180,7 +180,7 @@ export async function startNegotiation({ talker, target, skill, skillName = "", 
     if (!names.length) { warn("SMT.Talk.ItemMissing"); return null; }
     tradeRewardName = names.length === 1 ? names[0] : await foundry.applications.api.DialogV2.prompt({
       window: { title: loc("SMT.Talk.TradeReceive") },
-      content: '<select name="item">' + names.map((name,i) => '<option value="' + i + '">' + esc(name) + "</option>").join("") + "</select>",
+      content: '<select name="item" aria-label="' + esc(loc("SMT.Talk.TradeReceive")) + '">' + names.map((name,i) => '<option value="' + i + '">' + esc(name) + "</option>").join("") + "</select>",
       ok: { label: loc("SMT.Talk.Choose"), callback: (_e,b) => names[Number(b.form.elements.namedItem("item").value)] }
     }).catch(() => null);
     if (!tradeRewardName) return null;
@@ -260,7 +260,7 @@ export async function payNegotiationDemand(message, met) {
     if (met && !paid && d.kind === "question") {
       if (!d.reason) {
         d.reason = await foundry.applications.api.DialogV2.prompt({ window: { title: loc("SMT.Talk.SpecifyReason") },
-          content: '<input type="text" name="reason">', ok: { label: loc("SMT.Talk.Choose"), callback: (_e, b) => b.form.elements.reason.value.trim() }
+          content: '<input type="text" name="reason" aria-label="' + esc(loc("SMT.Talk.SpecifyReason")) + '">', ok: { label: loc("SMT.Talk.Choose"), callback: (_e, b) => b.form.elements.reason.value.trim() }
         }).catch(() => "");
         if (!d.reason) return null;
       }
@@ -505,8 +505,8 @@ async function stoneGift(talker) {
 export async function gatherInformation(actor, skill = null) {
   const skills = actor.items.filter(i => i.system.skillType === SMT.talk.approachType);
   const choice = await foundry.applications.api.DialogV2.prompt({ window: { title: loc("SMT.Talk.GatherInfo") },
-    content: "<label>" + loc("SMT.Talk.Topic") + '<input name="topic" type="text"></label><select name="skill"><option value="">' + loc("SMT.Talk.Basic") + "</option>"
-      + skills.map(i => '<option value="' + esc(i.id) + '">' + esc(i.name) + "</option>").join("") + "</select>",
+    content: "<label>" + loc("SMT.Talk.Topic") + '<input name="topic" type="text"></label><label>' + loc("SMT.Talk.ApproachSkill") + '<select name="skill"><option value="">' + loc("SMT.Talk.Basic") + "</option>"
+      + skills.map(i => '<option value="' + esc(i.id) + '">' + esc(i.name) + "</option>").join("") + "</select></label>",
     ok: { label: loc("SMT.Talk.Begin"), callback: (_e, b) => ({ topic: b.form.elements.topic.value, skillId: b.form.elements.skill.value }) }
   }).catch(() => null);
   if (!choice) return null;

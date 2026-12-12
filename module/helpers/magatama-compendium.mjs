@@ -224,9 +224,9 @@ export async function openMagatamaPicker() {
   const content = `
     <section class="smt-demon-picker">
       <div class="form-group"><label>${game.i18n.localize("SMT.Compendium.Filter")}</label>
-        <input type="text" name="filter" placeholder="${esc(game.i18n.localize("SMT.Magatama.FilterHint"))}" /></div>
+        <input type="text" name="filter" aria-label="${esc(game.i18n.localize("SMT.Compendium.Filter"))}" placeholder="${esc(game.i18n.localize("SMT.Magatama.FilterHint"))}" /></div>
       <div class="form-group picker-list"><label>${game.i18n.localize("SMT.Magatama.Label")}</label>
-        <select name="magatama" size="12">${options}</select></div>
+        <select name="magatama" size="12" aria-label="${esc(game.i18n.localize("SMT.Magatama.Label"))}">${options}</select></div>
     </section>`;
 
   const result = await foundry.applications.api.DialogV2.wait({

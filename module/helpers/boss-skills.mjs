@@ -50,7 +50,7 @@ export async function chooseSummonCount(actor, key) {
   if (!dialog) return fallback;
   const chosen = await dialog.prompt({
     window: { title: game.i18n.localize("SMT.Combat.SummonCount") },
-    content: `<input type="number" name="count" min="0" step="1" value="${fallback}">`,
+    content: `<input type="number" name="count" min="0" step="1" value="${fallback}" aria-label="${foundry.utils.escapeHTML(game.i18n.localize("SMT.Combat.SummonCount"))}">`,
     ok: { label: game.i18n.localize("SMT.Talk.Choose"), callback: (_event, button) => Number(button.form.elements.count.value) }
   }).catch(() => 0);
   return Math.max(0, Math.floor(Number(chosen) || 0));

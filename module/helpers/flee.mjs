@@ -132,7 +132,7 @@ export async function attemptFlee(actor) {
     if (result.extraAllyMayFlee && allies.length) {
       const id = await foundry.applications.api.DialogV2.prompt({
         window: { title: game.i18n.localize("SMT.Flee.ExtraAlly") },
-        content: '<select name="ally">' + allies.map(c => '<option value="' + c.id + '">' + foundry.utils.escapeHTML(c.name) + "</option>").join("") + "</select>",
+        content: '<select name="ally" aria-label="' + foundry.utils.escapeHTML(game.i18n.localize("SMT.Flee.ExtraAlly")) + '">' + allies.map(c => '<option value="' + c.id + '">' + foundry.utils.escapeHTML(c.name) + "</option>").join("") + "</select>",
         ok: { label: game.i18n.localize("SMT.Talk.Choose"), callback: (_e, b) => b.form.elements.ally.value }
       }).catch(() => null);
       const extra = allies.find(c => c.id === id)?.actor;

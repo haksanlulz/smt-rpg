@@ -2,7 +2,7 @@ import { partyState, activePartyActors, changeParty } from "./party.mjs";
 import { contributeReason, grantHimorogi, useHimorogi, summonOuterGod, startNewSession } from "./reason.mjs";
 export async function openReasonDialog() {
   const loc = key => game.i18n.localize(key), esc = value => foundry.utils.escapeHTML(String(value ?? ""));
-  const select = (name, options) => '<select name="' + name + '">' + options.map(([id, text]) => '<option value="' + esc(id) + '">' + esc(text) + "</option>").join("") + "</select>";
+  const select = (name, options, label = null) => '<select name="' + name + '"' + (label ? ' aria-label="' + esc(label) + '"' : "") + '>' + options.map(([id, text]) => '<option value="' + esc(id) + '">' + esc(text) + "</option>").join("") + "</select>";
   const state = partyState(), members = activePartyActors();
   const { canCancelPendingAttack } = await import("./combat-sequence.mjs");
   const messages = [...game.messages].filter(canCancelPendingAttack);
@@ -11,12 +11,12 @@ export async function openReasonDialog() {
       .map(([faction, points]) => esc(faction) + ": " + esc(points)).join(" · ")).join("<br>") + "</p>"
     + "<label>" + loc("SMT.Reason.Faction") + '<input name="faction" type="text"></label>'
     + "<h3>" + loc("SMT.Himorogi.Title") + "</h3>"
-    + select("himorogi", state.himorogi.map(h => [h.id, h.name + " (" + h.magatsuhi + ")"]))
-    + select("effect", CONFIG.SMT.himorogi.effects.map(e => [e, loc("SMT.Himorogi.Effect." + e)]))
+    + select("himorogi", state.himorogi.map(h => [h.id, h.name + " (" + h.magatsuhi + ")"]), loc("SMT.Himorogi.Title"))
+    + select("effect", CONFIG.SMT.himorogi.effects.map(e => [e, loc("SMT.Himorogi.Effect." + e)]), loc("SMT.Himorogi.EffectLabel"))
     + "<label>" + loc("SMT.Himorogi.Pending") + select("message", messages.map(m => [m.id, m.speaker?.alias || m.id])) + "</label>"
     + "<label>" + loc("SMT.Himorogi.Stored") + '<input name="magatsuhi" type="number" min="0" step="1" value="' + (state.himorogi[0]?.magatsuhi ?? 0) + '"></label>'
     + "<h3>" + loc("SMT.Himorogi.Summon") + "</h3>"
-    + select("god", CONFIG.SMT.himorogi.gods.map(g => [g, g]))
+    + select("god", CONFIG.SMT.himorogi.gods.map(g => [g, g]), loc("SMT.Himorogi.Summon"))
     + '<label><input type="checkbox" name="holy">' + loc("SMT.Himorogi.HolyGround") + "</label>";
   const actions = game.user.isGM ? ["contribute", "grant", "use", "setMagatsuhi", "summon", "session", "close"] : ["contribute", "close"];
   const result = await foundry.applications.api.DialogV2.wait({ window: { title: loc("SMT.Reason.Title") }, content,

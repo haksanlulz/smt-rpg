@@ -16,7 +16,7 @@ export async function contributeReason(actor, faction) {
   if (!next) return null;
   await actor.update({ "system.endorsements": next });
   await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor }), rolls: [roll],
-    content: "<p>" + game.i18n.format("SMT.Reason.Contributed", { name: actor.name, faction: foundry.utils.escapeHTML(faction), points: roll.total }) + "</p>" });
+    content: "<p>" + formatText("SMT.Reason.Contributed", { name: actor.name, faction, points: roll.total }) + "</p>" });
   return next;
 }
 export const magatsuhiForDefeat = exp => Math.floor(Math.max(0, Number(exp) || 0) * CONFIG.SMT.himorogi.defeatFraction);
@@ -142,7 +142,7 @@ export async function offerHimorogiBless(label, { actor, item } = {}) {
   const esc = value => foundry.utils.escapeHTML(String(value));
   const id = await foundry.applications.api.DialogV2.wait({
     window: { title: game.i18n.localize("SMT.Himorogi.Effect.bless") },
-    content: "<p>" + game.i18n.format("SMT.Himorogi.BlessPrompt", { skill: esc(label) }) + '</p><select name="himorogi">'
+    content: "<p>" + formatText("SMT.Himorogi.BlessPrompt", { skill: label }) + '</p><select name="himorogi" aria-label="' + esc(game.i18n.localize("SMT.Himorogi.Title")) + '">'
       + eligible.map(h => '<option value="' + h.id + '">' + esc(h.name) + " (" + h.magatsuhi + ")</option>").join("") + "</select>",
     buttons: [
       { action: "decline", label: game.i18n.localize("SMT.Himorogi.AllowSkill"), default: true },

@@ -2,7 +2,7 @@ import { partyState, setPartyMembers, recordDemonCard, reconstructCard, consumeD
   activePartyActors, activePartyLevel } from "./party.mjs";
 const loc = key => game.i18n.localize(key);
 const esc = value => foundry.utils.escapeHTML(String(value ?? ""));
-const select = (name, entries) => '<select name="' + name + '">' + entries.map(([id, label]) => '<option value="' + esc(id) + '">' + esc(label) + "</option>").join("") + "</select>";
+const select = (name, entries, label = null) => '<select name="' + name + '"' + (label ? ' aria-label="' + esc(label) + '"' : "") + '>' + entries.map(([id, label]) => '<option value="' + esc(id) + '">' + esc(label) + "</option>").join("") + "</select>";
 
 // The Cooldown (pp.54, 88): scenario EXP for each PC the GM confirms stayed to the end.
 export async function openCooldownDialog() {
@@ -31,8 +31,8 @@ export async function openPartyDialog() {
   const cards = state.cards.map(c => [c.id, c.name + " (" + c.actorData.system.level + ")"]);
   const records = Object.entries(state.records).map(([key, c]) => [key, c.name + " — " + reconstructionPrice(c.actorData.system.level)]);
   const content = "<h3>" + loc("SMT.Party.Members") + '</h3><div class="smt-party-members">' + members + "</div>"
-    + "<h3>" + loc("SMT.Party.Cards") + " (" + state.cards.length + ")</h3>" + select("card", cards)
-    + "<h3>" + loc("SMT.Party.Records") + "</h3>" + select("record", records)
+    + "<h3>" + loc("SMT.Party.Cards") + " (" + state.cards.length + ")</h3>" + select("card", cards, loc("SMT.Party.Cards"))
+    + "<h3>" + loc("SMT.Party.Records") + "</h3>" + select("record", records, loc("SMT.Party.Records"))
     + "<label>" + loc("SMT.Party.Payer") + select("payer", actors.map(a => [a.id, a.name])) + "</label>"
     + "<p>" + loc("SMT.Party.Cycle") + ": " + state.cycle + "</p>"
     + "<p>" + loc("SMT.Kagutsuchi.Phase") + ": " + game.settings.get("smt-rpg", "kagutsuchiPhase") + "</p>";

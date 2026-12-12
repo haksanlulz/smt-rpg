@@ -367,7 +367,7 @@ export async function openFountain(actor) {
       + `<label><input type="checkbox" name="include-${id}" ${a.id === actor.id ? "checked" : ""}>${local("SMT.Services.Include")}</label></fieldset>`;
   }).join("");
   const spot = SERVICES.map(key => `<label><input type="checkbox" name="offer-${key}" checked>${local(`SMT.Services.Offer.${key}`)}`
-    + `<input type="number" name="rate-${key}" min="0" step="1" value="${base[key]}"></label>`).join("");
+    + `<input type="number" name="rate-${key}" min="0" step="1" value="${base[key]}" aria-label="${esc(game.i18n.format("SMT.Services.RateLabel", { service: local(`SMT.Services.Offer.${key}`) }))}"></label>`).join("");
   const choice = await foundry.applications.api.DialogV2.prompt({
     window: { title: local("SMT.Services.Fountain") }, classes: ["smt-scroll-dialog"],
     content: `<p>${esc(local("SMT.Services.FountainRule"))}</p>${payerSelect(people)}${rows}`

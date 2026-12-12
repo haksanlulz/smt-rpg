@@ -31,7 +31,7 @@ export async function showEncounterBuilder() {
   }
   const result = await foundry.applications.api.DialogV2.prompt({
     window: { title: loc("SMT.Encounter.Builder") },
-    content: "<p>" + loc("SMT.Encounter.BuilderHint") + '</p><select name="group"><option value="weak">' + loc("SMT.Encounter.WeakGroup") + '</option><option value="mixed">' + loc("SMT.Encounter.MixedGroup") + '</option></select><select name="demons" multiple size="12">' + roster.map((d, i) => '<option value="' + i + '">' + esc(d.name) + " (" + d.level + ")</option>").join("") + "</select>",
+    content: "<p>" + loc("SMT.Encounter.BuilderHint") + '</p><select name="group" aria-label="' + foundry.utils.escapeHTML(loc("SMT.Encounter.GroupLabel")) + '"><option value="weak">' + loc("SMT.Encounter.WeakGroup") + '</option><option value="mixed">' + loc("SMT.Encounter.MixedGroup") + '</option></select><select name="demons" multiple size="12" aria-label="' + foundry.utils.escapeHTML(loc("SMT.Encounter.CandidatesLabel")) + '">' + roster.map((d, i) => '<option value="' + i + '">' + esc(d.name) + " (" + d.level + ")</option>").join("") + "</select>",
     ok: { label: loc("SMT.Encounter.Build"), callback: (_e, b) => ({
       group: b.form.elements.group.value,
       indices: [...b.form.elements.demons.selectedOptions].map(o => Number(o.value))

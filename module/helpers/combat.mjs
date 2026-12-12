@@ -244,7 +244,7 @@ export async function promptMultiAction(tn, plan, label) {
   const picked = await foundry.applications.api.DialogV2.prompt({
     window: { title: game.i18n.localize("SMT.MultiAction.Title") },
     content: `<p>${formatText("SMT.MultiAction.Prompt", { action: label, tn })}</p>`
-      + `<select name="parts" style="width:100%;">${options.join("")}</select>`,
+      + `<select name="parts" style="width:100%;" aria-label="${foundry.utils.escapeHTML(game.i18n.localize("SMT.MultiAction.Title"))}">${options.join("")}</select>`,
     ok: {
       label: game.i18n.localize("SMT.MultiAction.Confirm"),
       callback: (event, button) => button.form.elements.parts.value

@@ -32,7 +32,7 @@ for (const file of files) {
     }
     // String concatenation into markup.
     if (/['"]<[a-z]/.test(line) || /<\/[a-z]+>['"]/.test(line)) {
-      for (const m of line.matchAll(/\+\s*((?:game\.)?i18n\.format\([^)]*\)|[\w.?]+\.name)\b/g)) offenders.push(`${file.slice(root.length)}:${i + 1}: + ${m[1].slice(0, 60)}`);
+      for (const m of line.matchAll(/\+\s*((?:game\.)?i18n\.format\(|[\w.?]+\.name\b)/g)) offenders.push(`${file.slice(root.length)}:${i + 1}: + ${m[1].slice(0, 60)}`);
     }
   });
 }

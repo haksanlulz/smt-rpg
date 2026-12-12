@@ -444,9 +444,9 @@ export async function openDemonPicker() {
   const content = `
     <section class="smt-demon-picker">
       <div class="form-group"><label>${game.i18n.localize("SMT.Compendium.Filter")}</label>
-        <input type="text" name="filter" placeholder="${esc(game.i18n.localize("SMT.Compendium.FilterHint"))}" /></div>
+        <input type="text" name="filter" aria-label="${esc(game.i18n.localize("SMT.Compendium.Filter"))}" placeholder="${esc(game.i18n.localize("SMT.Compendium.FilterHint"))}" /></div>
       <div class="form-group picker-list"><label>${game.i18n.localize("SMT.Compendium.Demon")}</label>
-        <select name="demon" size="12">${options}</select></div>
+        <select name="demon" size="12" aria-label="${esc(game.i18n.localize("SMT.Compendium.Demon"))}">${options}</select></div>
     </section>`;
 
   const result = await foundry.applications.api.DialogV2.wait({

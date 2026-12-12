@@ -394,7 +394,7 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
     const action = await foundry.applications.api.DialogV2.prompt({
       window: { title: game.i18n.localize("SMT.Action.Concentrate") },
       content: `<p>${game.i18n.localize("SMT.Action.ConcentratePrompt")}</p>`
-        + `<select name="action" style="width:100%;">${optionTags}</select>`,
+        + `<select name="action" style="width:100%;" aria-label="${foundry.utils.escapeHTML(game.i18n.localize("SMT.Action.Concentrate"))}">${optionTags}</select>`,
       ok: {
         label: game.i18n.localize("SMT.Action.Concentrate"),
         callback: (event, button) => button.form.elements.action.value
@@ -437,7 +437,7 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
     const action = await foundry.applications.api.DialogV2.prompt({
       window: { title: game.i18n.localize("SMT.Action.Aid") },
       content: `<p>${formatText("SMT.Action.AidPrompt", { name: target.name })}</p>`
-        + `<select name="action" style="width:100%;">${optionTags}</select>`,
+        + `<select name="action" style="width:100%;" aria-label="${foundry.utils.escapeHTML(game.i18n.localize("SMT.Action.Aid"))}">${optionTags}</select>`,
       ok: {
         label: game.i18n.localize("SMT.Action.Aid"),
         callback: (event, button) => button.form.elements.action.value
