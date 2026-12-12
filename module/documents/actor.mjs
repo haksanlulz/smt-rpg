@@ -1,5 +1,5 @@
 import { calculateDamage, applyDamageToHp, fractionalEnd, drainAmounts } from "../helpers/damage.mjs";
-import { evaluatePercentile } from "../helpers/checks.mjs";
+import { evaluatePercentile, situationalTn } from "../helpers/checks.mjs";
 import { expThresholdForLevel, statGrowthFor } from "../helpers/advancement.mjs";
 import { incomingDamageMultiplier } from "../helpers/ailments.mjs";
 import { blocksMagatamaSwitch, magatamaLearnPlan } from "../helpers/magatama.mjs";
@@ -527,7 +527,10 @@ export default class SMTActor extends Actor {
 
 
   // Roll 1d100 vs tn, post the card, return the outcome.
-  async rollPercentile(tn, label, { hasMight = false, deferEffects = false, resultFlags, checkType } = {}) {
+  // `modifier` is a one-off TN modifier (p.57), added before Fate and shown on the card.
+  async rollPercentile(tn, label, { hasMight = false, deferEffects = false, resultFlags, checkType, modifier = 0 } = {}) {
+    const adjusted = situationalTn(tn, modifier);
+    tn = adjusted.modifier ? adjusted.tn : tn;
     let roll = new Roll("1d100");
     await roll.evaluate();
     if (!deferEffects) {
@@ -549,7 +552,7 @@ export default class SMTActor extends Actor {
 
     const content = await foundry.applications.handlebars.renderTemplate(
       "systems/smt-rpg/templates/chat/percentile-roll.hbs",
-      { label, result, tn, outcome, cssClass, fumbleNote }
+      { label, result, tn, outcome, cssClass, fumbleNote, modifierLabel: adjusted.label }
     );
 
     const msg = await ChatMessage.create({

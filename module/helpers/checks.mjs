@@ -6,6 +6,16 @@
 // DamageData: { targetTokenUuid, originalDamage, currentDamage, resolved }
 // DamageResult: { rawPower, affinity, afterAffinity, resistanceApplied, finalDamage, isDrain, isRepel, isNull, drainedAmount, reflectedDamage, dodgeFumble }
 
+// A one-off TN modifier (p.57: "TN = (Relevant Stat x 5) + Level + Modifiers"; a
+// "+20%" means +20 to the TN). Only a finite whole number counts; anything else is 0.
+// `label` is the signed text shown on the card, empty when there is no modifier.
+export function situationalTn(tn, modifier) {
+  const base = Number.isFinite(tn) ? Math.floor(tn) : 0;
+  const value = typeof modifier === "number" || (typeof modifier === "string" && modifier.trim()) ? Number(modifier) : NaN;
+  const mod = Number.isFinite(value) && Number.isInteger(value) ? value : 0;
+  return { tn: base + mod, modifier: mod, label: mod > 0 ? `+${mod}` : mod < 0 ? `${mod}` : "" };
+}
+
 // How many times a TN may be spent, and at what TN each (p.59-60).
 //
 // "Divide the original TN by the number of actions taken to find the TN for each

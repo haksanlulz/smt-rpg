@@ -4,6 +4,7 @@
     <span class="roll-value">{{result}}</span>
     <span class="roll-tn">/ {{tn}}%</span>
   </div>
+  {{#if modifierLabel}}<div class="roll-tn">{{localize "SMT.Check.Modifier"}}: {{modifierLabel}}%</div>{{/if}}
   <div class="roll-outcome {{cssClass}}">{{outcome}}</div>
   {{#if fumbleNote}}<p class="fumble-note">{{fumbleNote}}</p>{{/if}}
   <div class="fate-buttons"></div>
