@@ -33,9 +33,14 @@ function ok(cond, label) { eq(!!cond, true, label); }
 
 function walk(dir, out = []) {
   for (const entry of readdirSync(dir)) {
-    if (entry === ".git" || entry === "node_modules" || entry === "packs") continue;
+    if (entry === "node_modules" || entry === "packs") continue;
     const p = join(dir, entry);
-    if (statSync(p).isDirectory()) walk(p, out);
+    // Hidden directories hold git data and local tooling (worktrees included), never
+    // shipped code; .github is the one the release checks read.
+    if (statSync(p).isDirectory()) {
+      if (entry.startsWith(".") && entry !== ".github") continue;
+      walk(p, out);
+    }
     else out.push(p);
   }
   return out;
