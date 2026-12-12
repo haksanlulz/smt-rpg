@@ -11,6 +11,7 @@ import { usesFixedPower, explodingPowerDice } from "../helpers/power.mjs";
 import { canUseFate } from "../helpers/fate.mjs";
 import { withHitReceipt } from "../helpers/hit-receipts.mjs";
 import { heldItemsAllowed } from "../helpers/gear.mjs";
+import { pcTokenDefaults } from "../helpers/pc-token.mjs";
 
 // Cap on any single HP delta, guarding against NaN/Infinity or corrupted flag values.
 const MAX_HP_DELTA = 1_000_000;
@@ -32,6 +33,8 @@ export default class SMTActor extends Actor {
   // items (importer, duplication, compendium import) rather than refuse the actor.
   async _preCreate(data, options, user) {
     if (await super._preCreate(data, options, user) === false) return false;
+    const token = pcTokenDefaults(this.type, data);
+    if (Object.keys(token).length) this.updateSource(token);
     const items = this._source.items ?? [];
     const allowed = heldItemsAllowed(this.type, items);
     if (allowed.length === items.length) return;
