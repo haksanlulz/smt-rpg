@@ -4,7 +4,7 @@ import { displayTn, evaluatePercentile } from "./checks.mjs";
 import { talkKey, startNode, demandForNode, transitionNegotiation, demandApproachOutcome, classifyApproach, approachMode, supportPlan, ledgerChangeIsAction } from "./negotiation-rules.mjs";
 import { partyState, partyHasSpecies, addDemonCard, departActors } from "./party.mjs";
 import { canUseFate, fateShiftedTn } from "./fate.mjs";
-import { negotiationGearBonus } from "./gear.mjs";
+import { negotiationGearBonus, gearHoldRefusal } from "./gear.mjs";
 import { hitReceipt, withHitReceipt } from "./hit-receipts.mjs";
 const SCOPE = "smt-rpg", FLAG = "negotiationData", TALK_RECEIPTS = "talkReceipts", locks = new Set();
 const loc = key => game.i18n.localize(key);
@@ -91,6 +91,13 @@ export async function grantTalkItem(actor, name, quantity = 1, source = null) {
   }
   data ??= { name, type: "consumable", system: { consumableType: "gem" } };
   delete data._id;
+  // A fiend cannot hold Gear (p.34): it is set down where the fiend stands, for anyone
+  // to pick up (p.115). Returns "setDown" so the card can say so.
+  if (data.type === "gear" && gearHoldRefusal(actor.type, "gear")) {
+    data.system.equipped = false;
+    await setDownFor(actor, data, Math.max(1, quantity));
+    return "setDown";
+  }
   // A second piece of gear is a second document, received unequipped.
   if (data.type === "gear") {
     data.system.equipped = false;
@@ -98,6 +105,14 @@ export async function grantTalkItem(actor, name, quantity = 1, source = null) {
   }
   data.system.quantity = quantity;
   return actor.createEmbeddedDocuments("Item", [data]);
+}
+async function setDownFor(actor, data, quantity) {
+  const token = actor.token ?? actor.getActiveTokens?.()[0]?.document;
+  const scene = token?.parent ?? globalThis.canvas?.scene;
+  if (!scene) throw new Error(game.i18n.format("SMT.Talk.NoSceneForGear", { name: actor.name, item: data.name }));
+  const { withInventoryTransaction, groundItems } = await import("./inventory-transfer.mjs");
+  await withInventoryTransaction(() => scene.setFlag(SCOPE, "droppedItems", [...groundItems(scene),
+    ...Array.from({ length: quantity }, () => ({ id: foundry.utils.randomID(), itemData: structuredClone(data), x: token?.x ?? null, y: token?.y ?? null }))]));
 }
 async function removeItem(item) {
   if (item?.type === "gear") { await item.delete(); return true; }
@@ -346,8 +361,8 @@ async function deliverOutcome(message, data, talker, target) {
       await step("reward", async () => {
         const quantity = data.check.isCritical ? 2 : 1;
         if (data.tradeRewardName) {
-          await grantTalkItem(talker, data.tradeRewardName, quantity);
-          data.received = [receivedItem(data.tradeRewardName, quantity)];
+          const given = await grantTalkItem(talker, data.tradeRewardName, quantity);
+          data.received = [receivedItem(data.tradeRewardName, quantity, given)];
         } else data.received = await defeatGifts(talker, target, choice, quantity);
       });
     } else if (data.mode === "stone") await step("stone", () => stoneGift(talker));
@@ -446,14 +461,15 @@ async function defeatGifts(talker, target, kind, quantity = 1) {
   if (["item", "both"].includes(kind)) {
     const { parseDropItems } = await import("./rewards.mjs");
     for (const name of parseDropItems(target.system.drops?.normalItems)) {
-      await grantTalkItem(talker, name, quantity);
-      received.push(receivedItem(name, quantity));
+      const given = await grantTalkItem(talker, name, quantity);
+      received.push(receivedItem(name, quantity, given));
     }
   }
   return received;
 }
-function receivedItem(name, quantity) {
-  return quantity > 1 ? game.i18n.format("SMT.Talk.ReceivedItems", { name, quantity }) : name;
+function receivedItem(name, quantity, given = null) {
+  const line = quantity > 1 ? game.i18n.format("SMT.Talk.ReceivedItems", { name, quantity }) : name;
+  return given === "setDown" ? game.i18n.format("SMT.Talk.ReceivedSetDown", { item: line }) : line;
 }
 function receivedList(received) {
   const esc = foundry.utils?.escapeHTML ?? (s => s);

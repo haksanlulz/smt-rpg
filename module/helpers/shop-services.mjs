@@ -176,7 +176,8 @@ export function relearnRefusal(actor) {
   const record = recordedSkill(actor);
   if (!record) return "SMT.Services.NoRecord";
   const skills = actor.items.filter(item => item.type === "skill");
-  if (skills.some(item => skillKey(item.name) === skillKey(record.name))) return "SMT.Warnings.SkillKnown";
+  const repeatable = CONFIG.SMT.creation.repeatableSkills.some(name => skillKey(name) === skillKey(record.name));
+  if (!repeatable && skills.some(item => skillKey(item.name) === skillKey(record.name))) return "SMT.Warnings.SkillKnown";
   if (skills.length >= CONFIG.SMT.skillCap) return "SMT.Warnings.SkillCap";
   if (relearnCost(actor.system.level) === null) return "SMT.Services.Invalid";
   return null;
@@ -231,28 +232,47 @@ export function gemShortfall(holdings, gems = []) {
   });
 }
 
+// Take the gems. A payment that fails part way gives back every gem it already took,
+// so a failed exchange never costs anything.
 async function payGems(actor, gems) {
   const holdings = gemHoldings(actor);
-  for (const { name, count } of gems) {
-    let owed = count;
-    for (const item of holdings.get(nameKey(name))?.items ?? []) {
-      if (owed <= 0) break;
-      const held = actor.items.get(item.id);
-      if (!held) continue;
-      const take = Math.min(owed, held.system.quantity);
-      await removeItemQuantity(actor, held, take);
-      owed -= take;
+  const taken = [];
+  try {
+    for (const { name, count } of gems) {
+      let owed = count;
+      for (const item of holdings.get(nameKey(name))?.items ?? []) {
+        if (owed <= 0) break;
+        const held = actor.items.get(item.id);
+        if (!held) continue;
+        const take = Math.min(owed, held.system.quantity);
+        const before = held.toObject();
+        await removeItemQuantity(actor, held, take);
+        taken.push({ id: held.id, before, take });
+        owed -= take;
+      }
+      if (owed > 0) throw new Error("gem shortfall");
     }
-    if (owed > 0) throw new Error("gem shortfall");
+  } catch (error) {
+    for (const { id, before, take } of taken.reverse()) {
+      const still = actor.items.get(id);
+      if (still) await still.update({ "system.quantity": (Number(still.system.quantity) || 0) + take });
+      else await actor.createEmbeddedDocuments("Item", [before], { keepId: true });
+    }
+    throw error;
   }
 }
 
-async function findPackDocument(type, name) {
+// The first visible compendium document of this kind and name; `subtype` narrows Items
+// to one item type, so a consumable that shares a skill's name is never taken for it.
+async function findPackDocument(type, name, subtype = null) {
   for (const pack of game.packs.values()) {
     if (pack.documentName !== type || pack.visible === false) continue;
-    const index = await pack.getIndex();
-    const row = [...index.values()].find(entry => nameKey(entry.name) === nameKey(name));
-    if (row) return pack.getDocument(row._id);
+    const index = await pack.getIndex({ fields: ["type"] });
+    const row = [...index.values()].find(entry => nameKey(entry.name) === nameKey(name)
+      && (!subtype || !entry.type || entry.type === subtype));
+    if (!row) continue;
+    const document = await pack.getDocument(row._id);
+    if (!subtype || document?.type === subtype) return document;
   }
   return null;
 }
@@ -296,20 +316,21 @@ export async function exchangeGems({ actor, kind, index, approved = false }) {
       } else {
         const skills = [], unknown = [];
         for (const skill of row.skills) {
-          const found = await findPackDocument("Item", skill);
+          const found = await findPackDocument("Item", skill, "skill");
           if (found?.type === "skill") skills.push(found.toObject()); else unknown.push(skill);
         }
         if (unknown.length) { warn("SMT.Services.NotImported", { name: unknown.join(", ") }); return false; }
         const data = exchangeDemonData(source.toObject(), row, skills);
-        data.ownership = { ...(actor.ownership ?? {}) };
-        created = await Actor.implementation.create(data);
-        if (!created) return false;
-        await created.update({ "system.hp.value": created.system.hp.max, "system.mp.value": created.system.mp.max });
+        const { addDemonCard, consumeDemonCards } = await import("./party.mjs");
+        // An Element or Mitama is a fusion ingredient (p.120): it joins the party's
+        // demon cards, where fusion takes its ingredients from.
+        const card = await addDemonCard(data, { starter: false, ownerId: actor.id });
+        created = { name: card.name, delete: () => consumeDemonCards([card.id]) };
       }
       await payGems(actor, row.gems);
-    } catch (_error) {
+    } catch (error) {
       if (created) await created.delete().catch(() => {});
-      warn("SMT.Services.Failed"); return false;
+      warn(error?.message === "SMT.Party.CapReached" ? "SMT.Party.CapReached" : "SMT.Services.Failed"); return false;
     }
     const gems = row.gems.map(gem => `${gem.name} ×${gem.count}`).join(", ");
     await notice(actor, [game.i18n.format("SMT.Services.Exchanged", { name: actor.name, gems, result: created.name })]);

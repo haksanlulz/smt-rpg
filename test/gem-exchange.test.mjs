@@ -6,9 +6,11 @@ globalThis.CONFIG = { SMT };
 let settings = {};
 const warnings = [];
 globalThis.game = { user: { isGM: true }, i18n: { localize: k => k, format: k => k },
-  settings: { get: (_scope, key) => settings[key] }, packs: new Map() };
+  settings: { get: (_scope, key) => settings[key], set: async (_scope, key, value) => {
+    if (settings.failPartySave) throw Error("save"); settings[key] = structuredClone(value); } }, packs: new Map() };
+const cards = () => settings.partyState?.cards ?? [];
 globalThis.ui = { notifications: { warn: k => warnings.push(k) } };
-globalThis.foundry = { utils: { escapeHTML: s => String(s) } };
+globalThis.foundry = { utils: { escapeHTML: s => String(s), randomID: () => `r${Math.random().toString(36).slice(2, 10)}` } };
 globalThis.ChatMessage = { getSpeaker: () => ({}), create: async () => ({}) };
 const createdActors = [];
 globalThis.Actor = { implementation: { create: async data => {
@@ -110,11 +112,13 @@ let serial = 0;
 class Collection extends Map { [Symbol.iterator]() { return this.values(); } filter(fn) { return [...this.values()].filter(fn); } }
 function holder(gems) {
   const a = { id: "pc", name: "PC", type: "human", ownership: { default: 0, player: 3 }, items: new Collection(),
-    async createEmbeddedDocuments(_t, rows) { if (a.failCreate) throw Error("fail"); return rows.map(add); },
+    async createEmbeddedDocuments(_t, rows, options = {}) { if (a.failCreate) throw Error("fail"); return rows.map(row => add(row, options.keepId)); },
     async deleteEmbeddedDocuments(_t, ids) { for (const id of ids) a.items.delete(id); } };
-  function add(row) {
-    const item = structuredClone(row); item.id = `i${++serial}`;
+  function add(row, keepId = false) {
+    const item = structuredClone(row); item.id = keepId && row.id ? row.id : `i${++serial}`;
     item.update = async changes => { if (a.failGemUpdate) throw Error("gem"); item.system.quantity = changes["system.quantity"]; };
+    item.delete = async () => { a.items.delete(item.id); };
+    item.toObject = () => ({ id: item.id, name: item.name, type: item.type, system: structuredClone(item.system) });
     a.items.set(item.id, item); return item;
   }
   for (const [name, quantity] of Object.entries(gems)) add({ name, type: "consumable", system: { consumableType: "gem", quantity } });
@@ -123,7 +127,7 @@ function holder(gems) {
 const count = (a, name) => [...a.items.values()].filter(i => i.name === name).reduce((s, i) => s + i.system.quantity, 0);
 function packs() {
   const pack = (documentName, docs) => ({ documentName, visible: true,
-    getIndex: async () => new Map(docs.map(d => [d._id, { _id: d._id, name: d.name }])),
+    getIndex: async () => new Map(docs.map(d => [d._id, { _id: d._id, name: d.name, type: d.type }])),
     getDocument: async id => { const d = docs.find(x => x._id === id); return d && { ...d, toObject: () => structuredClone(d) }; } });
   game.packs = new Map([
     ["world.smt-gear", pack("Item", [{ _id: "w", name: "WidgetA Box", type: "consumable", system: { quantity: 9 } }])],
@@ -143,22 +147,51 @@ await test("p.120 Rag trades the listed gems for the item, and only then", async
   assert.equal(await svc.exchangeGems({ actor: a, kind: "rag", index: 0, approved: true }), false, "no gems left");
   assert.equal(count(a, "WidgetA Box"), 1);
 });
-await test("p.120 an Element exchange builds the row's demon: level, stats and skills", async () => {
-  packs();
+await test("p.120 an Element exchange adds the row's demon to the party's demon cards", async () => {
+  packs(); settings.partyState = { memberIds: [], cards: [] };
   const a = holder({ Alpha: 2, Beta: 5 });
   assert.equal(await need(svc, "exchangeGems")({ actor: a, kind: "element", index: 3, approved: true }), true);
-  const demon = createdActors.at(-1);
-  assert.equal(demon.name, "Ignis"); assert.equal(demon.system.level, 13);
+  assert.equal(createdActors.length, 0, "no stray world actor: fusion takes its ingredients from cards");
+  assert.equal(cards().length, 1);
+  const card = cards()[0], demon = card.actorData;
+  assert.equal(card.name, "Ignis"); assert.equal(card.ownerId, "pc"); assert.equal(demon.system.level, 13);
   assert.deepEqual([demon.system.strength, demon.system.magic, demon.system.vitality, demon.system.agility, demon.system.luck], [6, 7, 8, 9, 10]);
   assert.deepEqual(demon.items.filter(i => i.type === "skill").map(i => i.name), ["Spellone", "Spell Two", "Third"]);
-  assert.equal(demon.system.hp.value, 77); assert.equal(demon.ownership.player, 3);
   assert.equal(count(a, "Alpha"), 1); assert.equal(count(a, "Beta"), 4);
 });
-await test("a failed gem payment deletes what Rag handed over", async () => {
-  packs();
+await test("a full card case refuses the Element and keeps the gems", async () => {
+  packs(); settings.partyState = { memberIds: [], cards: Array.from({ length: CONFIG.SMT.party.cardLimit }, (_, i) => ({ id: `c${i}`, name: "x", species: "x", actorData: {} })) };
+  const a = holder({ Alpha: 2, Beta: 5 });
+  assert.equal(await svc.exchangeGems({ actor: a, kind: "element", index: 3, approved: true }), false);
+  assert.equal(cards().length, CONFIG.SMT.party.cardLimit);
+  assert.equal(count(a, "Alpha"), 2); assert.equal(count(a, "Beta"), 5);
+});
+await test("a failed gem payment takes back the card Rag handed over", async () => {
+  packs(); settings.partyState = { memberIds: [], cards: [] };
   const a = holder({ Alpha: 2, Beta: 5 }); a.failGemUpdate = true;
   assert.equal(await need(svc, "exchangeGems")({ actor: a, kind: "element", index: 0, approved: true }), false);
-  assert.equal(createdActors.at(-1).deleted, true);
+  assert.equal(cards().length, 0);
+});
+await test("a payment that fails on its second gem gives back the first", async () => {
+  packs(); settings.partyState = { memberIds: [], cards: [] };
+  // Row 0 costs Alpha x1 and Beta x1; Alpha is a whole stack (deleted), Beta fails.
+  const a = holder({ Alpha: 1, Beta: 3 }); a.failGemUpdate = true;
+  assert.equal(await svc.exchangeGems({ actor: a, kind: "rag", index: 0, approved: true }), false);
+  assert.equal(count(a, "Alpha"), 1, "the Alpha taken first is given back");
+  assert.equal(count(a, "Beta"), 3);
+  assert.equal(count(a, "WidgetA Box"), 0);
+});
+await test("a skill name is looked up among skills only", async () => {
+  packs();
+  // A consumable named like a skill sits in an earlier pack.
+  const shadow = { documentName: "Item", visible: true,
+    getIndex: async () => new Map([["x", { _id: "x", name: "Spellone", type: "consumable" }]]),
+    getDocument: async () => ({ _id: "x", name: "Spellone", type: "consumable", system: {}, toObject() { return structuredClone(this); } }) };
+  game.packs = new Map([["world.shadow", shadow], ...game.packs]);
+  settings.partyState = { memberIds: [], cards: [] };
+  const a = holder({ Alpha: 2, Beta: 5 });
+  assert.equal(await svc.exchangeGems({ actor: a, kind: "element", index: 3, approved: true }), true);
+  assert.deepEqual(cards()[0].actorData.items.map(i => [i.name, i.type]), [["Spellone", "skill"], ["Spell Two", "skill"], ["Third", "skill"]]);
 });
 await test("unapproved or player exchange, and an absent import, refuse", async () => {
   packs();

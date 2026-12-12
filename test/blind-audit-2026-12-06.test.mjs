@@ -500,7 +500,8 @@ await check("p.113-114 gear counts as one tradeable item and a second copy is a 
   const negotiation = await import("../module/helpers/negotiation.mjs");
   assert.equal(negotiation.inventoryCount({ type: "gear", system: {} }), 1);
   assert.equal(negotiation.inventoryCount({ type: "consumable", system: { quantity: 0 } }), 0);
-  const owner = actor("collector");
+  // A human: a fiend cannot hold Gear (p.34), so Gear given to one is set down instead.
+  const owner = actor("collector"); owner.type = "human";
   const hood = { name: "Frost Hood", type: "gear", system: { gearType: "armor" }, toObject() { return { name: this.name, type: "gear", system: { ...this.system } }; },
     async update() { throw new Error("gear has no quantity"); } };
   owner.items = [hood]; owner.items.find = Array.prototype.find;
