@@ -335,8 +335,9 @@ function _registerStatusEffects() {
 // absent by design on a fresh clone (the data comes from the user's own rulebook PDF
 // via tools/import-rulebook.py), so each logs and moves on rather than failing.
 Hooks.once("ready", async () => {
-  const { registerCombatSequenceControls } = await import("./module/helpers/combat-sequence.mjs");
+  const { registerCombatSequenceControls, refreshSequenceControls } = await import("./module/helpers/combat-sequence.mjs");
   registerCombatSequenceControls();
+  await refreshSequenceControls();
   const { registerNegotiationHooks } = await import("./module/helpers/negotiation.mjs");
   registerNegotiationHooks();
   const { loadCharacterOptions } = await import("./module/helpers/character-options.mjs");
@@ -606,6 +607,10 @@ Hooks.on("updateCombat", async (combat, changed) => {
 // its ledger could still be persisted. Clear temporary combat state afterward.
 Hooks.on("deleteCombat", async (combat) => {
   if (!_isResponsibleGM()) return;
+
+  // Attacks with nothing left to resolve stop holding their attackers.
+  const { finishSequencesOfCombat } = await import("./module/helpers/combat-sequence.mjs");
+  await finishSequencesOfCombat(combat);
 
   // A combat deleted before it started was never fought: it completes nothing and
   // earns no combat-end recovery. Its leftover pre-fight effects are still cleared.

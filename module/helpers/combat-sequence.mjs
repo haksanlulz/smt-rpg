@@ -215,6 +215,49 @@ export async function advanceAttackSequence(message) {
   } finally { locks.delete(message.id); }
 }
 
+// A fight that ends finishes its combatants' attacks: a committed attack whose cards are
+// all resolved only had further parts left, and there is no fight left to take them in.
+// Without this the attacker stays held ("Resolve this part's attacks") until someone
+// finds the old card and presses Finish. Attacks still being resolved are left open.
+export async function finishSequencesOfCombat(combat, messages = game.messages ?? []) {
+  const since = Number(combat?._stats?.createdTime) || 0;
+  const refs = new Set([...(combat?.combatants ?? [])].flatMap(c => [c.token?.uuid, c.actor?.uuid, c.actor?.id, c.actorId].filter(Boolean)));
+  const ours = ref => !!ref && (refs.has(ref) || (String(ref).startsWith("Actor.") && refs.has(String(ref).slice(6))));
+  const finished = [];
+  for (const message of messages) {
+    if ((Number(message.timestamp) || 0) < since) continue;
+    const check = message.getFlag?.("smt-rpg", "checkData");
+    if (!attackInFlight(check) || !check.resolved || check.finalizing || !ours(check.actorTokenUuid)) continue;
+    if (sequenceHasPending(message.id)) continue;
+    await message.setFlag("smt-rpg", "checkData", { ...check, sequence: { ...check.sequence, done: true } });
+    finished.push(message.id);
+  }
+  return finished;
+}
+
+// Whether a card carries a sequence control: Commit, Finish part / continue, or Decline.
+export function needsSequenceControl(message) {
+  const check = message?.getFlag?.("smt-rpg", "checkData");
+  const counter = message?.getFlag?.("smt-rpg", "counterData");
+  return !!((check?.deferred && !check.cancelled && (!check.resolved || check.finalizing))
+    || (attackInFlight(check) && check.resolved) || (counter && !counter.resolved));
+}
+
+// The controls are added as cards render, and the chat log renders before the hook that
+// adds them is registered, so after a reload every open card lacked its button. Re-render
+// the cards already shown that need one; a card not shown is left alone, since asking
+// the log to update it would insert it.
+export async function refreshSequenceControls(messages = game.messages ?? []) {
+  const refreshed = [];
+  for (const message of messages) {
+    if (!needsSequenceControl(message)) continue;
+    if (!document.querySelector(`.message[data-message-id="${message.id}"]`)) continue;
+    await ui.chat?.updateMessage?.(message);
+    refreshed.push(message.id);
+  }
+  return refreshed;
+}
+
 export async function declineCounter(message) {
   const data = message?.getFlag("smt-rpg", "counterData");
   if (data && !data.resolved) await message.setFlag("smt-rpg", "counterData", { ...data, resolved: true });
