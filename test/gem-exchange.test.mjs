@@ -180,6 +180,8 @@ await test("a payment that fails on its second gem gives back the first", async 
   assert.equal(count(a, "Alpha"), 1, "the Alpha taken first is given back");
   assert.equal(count(a, "Beta"), 3);
   assert.equal(count(a, "WidgetA Box"), 0);
+  // Seen live: the warning said macca and characters were restored, for a trade of gems.
+  assert.equal(warnings.at(-1), "SMT.Services.GemsReturned");
 });
 await test("a skill name is looked up among skills only", async () => {
   packs();

@@ -1152,6 +1152,7 @@
   "SMT.Services.NotCursed": "That character is not cursed.",
   "SMT.Services.NoAilment": "That character has no ailment to remove.",
   "SMT.Services.Failed": "The service could not be completed. Macca and characters were restored.",
+  "SMT.Services.GemsReturned": "The exchange could not be completed. The gems were returned and nothing was handed over.",
   "SMT.Services.SkillRecording": "Skill Recording",
   "SMT.Services.SkillRecordingRule": "Record a learned skill for 200 macca. Relearn it later for the character's level x 200 macca. Only one skill is recorded at a time; a new record replaces the old one (pp.119-120).",
   "SMT.Services.RecordOption": "Record {skill} — {cost} macca",

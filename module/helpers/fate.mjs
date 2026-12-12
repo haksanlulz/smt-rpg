@@ -108,6 +108,47 @@ export function fatePayer(actor, combatants) {
 
 // Immediate checks (dodge, save, Aid, flee) must settle Fate before their caller
 // changes the world. Attack checks use the persisted chat sequence instead.
+// The Fate choice belongs to the character's player (p.59). A player's click is often
+// resolved on the GM's client (the relay), and a dialog opened there asked the GM to spend
+// the player's Fate. When the GM's client runs the roll and the character has an active
+// player owner, that player is asked through a Foundry user query; if they cannot be
+// reached, the dialog opens here as before.
+export const FATE_CHOICE_QUERY = "smt-rpg.fateChoice";
+const FATE_CHOICES = ["accept", "reroll", "boost", "lower"];
+const FATE_CHOICE_TIMEOUT = 5 * 60 * 1000;
+
+export function fateChoiceOwner(actor) {
+  if (!game.user?.isGM || !actor) return null;
+  const owners = [...(game.users ?? [])].filter(u => u.active && !u.isGM && u.id !== game.user.id
+    && (actor.testUserPermission?.(u, "OWNER") ?? false));
+  return owners.find(u => u.character?.id === actor.id) ?? owners[0] ?? null;
+}
+
+async function fateChoiceDialog({ title, content, actions }) {
+  const labels = { accept: "SMT.Combat.AcceptCheck", reroll: "SMT.FateReroll", boost: "SMT.FateBoostTN", lower: "SMT.FateLowerTN" };
+  const buttons = actions.map(action => ({ action, label: game.i18n.localize(labels[action]), default: action === "accept" }));
+  return foundry.applications.api.DialogV2.wait({ window: { title }, content, buttons, close: () => "accept" }).catch(() => "accept");
+}
+
+// The query handler, run on the player's client. Only the known choices come back.
+export async function answerFateChoice(data) {
+  const actions = Array.isArray(data?.actions) ? data.actions.filter(a => FATE_CHOICES.includes(a)) : [];
+  if (!actions.includes("accept") || typeof data?.content !== "string") return "accept";
+  const action = await fateChoiceDialog({ title: String(data.title ?? ""), content: data.content, actions });
+  return FATE_CHOICES.includes(action) ? action : "accept";
+}
+
+async function askFateChoice(actor, prompt) {
+  const owner = fateChoiceOwner(actor);
+  if (owner) {
+    try {
+      const action = await owner.query(FATE_CHOICE_QUERY, prompt, { timeout: FATE_CHOICE_TIMEOUT });
+      if (FATE_CHOICES.includes(action) && prompt.actions.includes(action)) return action;
+    } catch (_error) { /* the player could not be reached: decide here */ }
+  }
+  return fateChoiceDialog(prompt);
+}
+
 export async function settleFateRoll(actor, roll, { label, tn = null, hasMight = false, formula = "1d100" } = {}) {
   const payer = fatePayer(actor);
   if (!payer || !foundry.applications?.api?.DialogV2?.wait) return { roll, tn };
@@ -121,15 +162,8 @@ export async function settleFateRoll(actor, roll, { label, tn = null, hasMight =
         outcome: game.i18n.localize(evaluated.outcomeKey), tn: displayTn(tn) });
     const paidBy = payer === actor ? ""
       : `<p>${esc(game.i18n.format("SMT.FateMinion.BossPays", { boss: payer.name, points: payer.system.fatePoints.value }))}</p>`;
-    const buttons = [
-      { action: "accept", label: game.i18n.localize("SMT.Combat.AcceptCheck"), default: true },
-      { action: "reroll", label: game.i18n.localize("SMT.FateReroll") }
-    ];
-    if (tn !== null) buttons.push({ action: "boost", label: game.i18n.localize("SMT.FateBoostTN") },
-      { action: "lower", label: game.i18n.localize("SMT.FateLowerTN") });
-    const action = await foundry.applications.api.DialogV2.wait({
-      window: { title: label }, content: `<p>${esc(text)}</p>${paidBy}`, buttons, close: () => "accept"
-    }).catch(() => "accept");
+    const actions = tn === null ? ["accept", "reroll"] : ["accept", "reroll", "boost", "lower"];
+    const action = await askFateChoice(actor, { title: String(label ?? ""), content: `<p>${esc(text)}</p>${paidBy}`, actions });
     const direction = action === "boost" ? "raise" : action;
     if (action !== "reroll" && (tn === null || fateShiftedTn(tn, direction) === null)) break;
     if (!await spendFate(payer)) break;

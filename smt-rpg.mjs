@@ -44,6 +44,8 @@ Hooks.once("init", () => {
   console.log("smt-rpg | Initializing Shin Megami Tensei: Tokyo Conception");
 
   CONFIG.SMT = SMT;
+  // A player answers their own Fate prompt when the GM's client runs the roll (p.59).
+  CONFIG.queries["smt-rpg.fateChoice"] = async data => (await import("./module/helpers/fate.mjs")).answerFateChoice(data);
   for (const key of ["partyState", "characterOptions", "levelEventLedger"]) {
     game.settings.register("smt-rpg", key, { scope: "world", config: false, type: Object, default: {} });
   }

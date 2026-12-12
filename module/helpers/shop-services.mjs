@@ -330,7 +330,7 @@ export async function exchangeGems({ actor, kind, index, approved = false }) {
       await payGems(actor, row.gems);
     } catch (error) {
       if (created) await created.delete().catch(() => {});
-      warn(error?.message === "SMT.Party.CapReached" ? "SMT.Party.CapReached" : "SMT.Services.Failed"); return false;
+      warn(error?.message === "SMT.Party.CapReached" ? "SMT.Party.CapReached" : "SMT.Services.GemsReturned"); return false;
     }
     const gems = row.gems.map(gem => `${gem.name} ×${gem.count}`).join(", ");
     await notice(actor, [game.i18n.format("SMT.Services.Exchanged", { name: actor.name, gems, result: created.name })]);
