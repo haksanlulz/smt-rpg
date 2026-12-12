@@ -73,12 +73,15 @@ export default class SMTImporterApp extends HandlebarsApplicationMixin(Applicati
     super._onRender?.(context, options);
     const input = this.element.querySelector("input[type=file]");
     input?.addEventListener("change", () => {
+      // The file belongs to the import in progress until it ends.
+      if (this.#state === "working") return;
       this.#file = input.files?.[0] ?? null;
       this.render();
     });
   }
 
   static #onChooseFile() {
+    if (this.#state === "working") return;
     this.element.querySelector("input[type=file]")?.click();
   }
 
@@ -86,14 +89,22 @@ export default class SMTImporterApp extends HandlebarsApplicationMixin(Applicati
   // user-select rules for a 30-line list.
   static async #onCopyReport() {
     if (!this.#report.length) return;
-    await navigator.clipboard.writeText(this.#report.join("\n"));
-    ui.notifications.info(game.i18n.localize("SMT.Importer.Copied"));
+    // The clipboard can be missing (a plain-HTTP host) or refused; say so rather than fail silently.
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("no clipboard");
+      await navigator.clipboard.writeText(this.#report.join("\n"));
+      ui.notifications.info(game.i18n.localize("SMT.Importer.Copied"));
+    } catch (_error) {
+      ui.notifications.warn(game.i18n.localize("SMT.Importer.CopyFailed"));
+    }
   }
 
   static async #onRunImport() {
     if (!this.#file || this.#state === "working") return;
     this.#state = "working";
     this.#report = [];
+    // Show the working state (disabled controls, progress, status) before the work starts.
+    await this.render();
     try {
       await this.#run();
       this.#state = "done";
@@ -173,6 +184,7 @@ export default class SMTImporterApp extends HandlebarsApplicationMixin(Applicati
       this.#report = [
         i18n.format("SMT.Importer.VerifyFailed", { count: errs.length }),
         ...errs.slice(0, 30),
+        ...(errs.length > 30 ? [i18n.format("SMT.Importer.MoreProblems", { count: errs.length - 30 })] : []),
         i18n.localize("SMT.Importer.NothingWritten")
       ];
       throw new Error(i18n.localize("SMT.Importer.Refused"));
