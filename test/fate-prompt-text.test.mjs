@@ -32,6 +32,7 @@ for (const result of [1, 34, 100]) {
   await settleFateRoll(pc, { total: result }, { label: "Dodge TN", tn: 40 });
   const withTn = seen[0] ?? "";
   ok(withTn.includes("Walk Human") && withTn.includes("40"), `TN prompt names the actor and its TN (${result})`);
+  ok(!/[.!]\s*\./.test(withTn), `TN prompt has no doubled stop after the outcome (${result})`);
 }
 
 console.log(`fate-prompt-text: ${passed} passed, ${failed} failed`);

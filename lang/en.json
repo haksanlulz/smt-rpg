@@ -132,7 +132,7 @@
   "SMT.Grid.TooFar": "This movement exceeds the remaining Agility-based distance.",
   "SMT.Grid.FinishFirst": "Finish the current movement or double move before taking another action.",
   "SMT.Combat.AilmentFate": "Ailment check: a roll of {rate} or less inflicts the ailment",
-  "SMT.Combat.SettleFate": "{actor} — {name}: rolled {result}, TN {tn}%. {outcome}. Accept, or spend one Fate Point to change this roll before resolving its effects.",
+  "SMT.Combat.SettleFate": "{actor} — {name}: rolled {result}, TN {tn}% ({outcome}). Accept, or spend one Fate Point to change this roll before resolving its effects.",
   "SMT.Combat.SettleFateNoTn": "{actor} — {name}: rolled {result}. Accept, or spend one Fate Point to reroll before resolving its effects.",
   "SMT.Combat.RandomNPC": "Random NPC action",
   "SMT.Combat.Parts": "Action parts",
