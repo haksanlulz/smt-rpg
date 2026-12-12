@@ -491,6 +491,16 @@ Hooks.on("updateCombatant", async (combatant, changed) => {
   const { endCombatIfDecided } = await import("./module/helpers/party.mjs");
   await endCombatIfDecided(combatant.parent);
 });
+// A decided fight that waited for its last attack ends once that attack settles.
+async function _endSettledCombats() {
+  if (!_isResponsibleGM()) return;
+  const waiting = (game.combats?.contents ?? []).filter(c => c.started && c.getFlag("smt-rpg", "endWhenSettled"));
+  if (!waiting.length) return;
+  const { endCombatIfDecided } = await import("./module/helpers/party.mjs");
+  for (const combat of waiting) await endCombatIfDecided(combat);
+}
+Hooks.on("updateChatMessage", () => _endSettledCombats());
+Hooks.on("deleteChatMessage", () => _endSettledCombats());
 
 // Mirror system.ailment + death/curse flags onto the HUD icons (p.67-68). One common-slot
 // icon at a time; Death/Curse stack alongside. Removes stale ailment effects first.

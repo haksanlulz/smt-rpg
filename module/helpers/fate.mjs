@@ -61,6 +61,11 @@ export function applyFateChangeToCard(html, checkData) {
 // on their minions." A minion is a non-PC combatant on a living boss's side of the
 // current combat; the boss with the most Fate pays.
 const sideOf = combatant => combatant?.token?.disposition ?? combatant?.actor?.prototypeToken?.disposition;
+// Fallen as combat counts it (pp.63, 67): tracker Defeated, the Death ailment, or 0 HP.
+const fallen = combatant => {
+  const system = combatant?.actor?.system;
+  return !!combatant?.isDefeated || !!system?.deathAilment || (typeof system?.hp?.value === "number" && system.hp.value <= 0);
+};
 export function minionBossFor(actor, combatants = globalThis.game?.combat?.combatants ?? []) {
   if (!actor || canUseFate(actor)) return null;
   const list = [...(combatants ?? [])];
@@ -68,9 +73,26 @@ export function minionBossFor(actor, combatants = globalThis.game?.combat?.comba
   const own = list.find(same);
   if (!own || sideOf(own) === undefined) return null;
   const bosses = list.filter(c => !same(c) && c.actor?.system?.isBoss && !isPlayerCharacter(c.actor)
-    && !c.actor.system.deathAilment && sideOf(c) === sideOf(own)).map(c => c.actor);
+    && !fallen(c) && sideOf(c) === sideOf(own)).map(c => c.actor);
   bosses.sort((a, b) => (Number(b.system.fatePoints?.value) || 0) - (Number(a.system.fatePoints?.value) || 0));
   return bosses[0] ?? null;
+}
+
+// Spend Fate from one payer, one spend at a time: the balance is read again when the
+// spend runs, so two minions of one boss cannot both spend its last point. Resolves
+// false, spending nothing, when the payer no longer has enough.
+const fateQueues = new Map();
+export function spendFate(payer, points = 1) {
+  const key = payer?.uuid ?? payer?.id;
+  const job = (fateQueues.get(key) ?? Promise.resolve()).then(async () => {
+    const cost = CONFIG.SMT.fate.cost * points;
+    const have = Number(payer?.system?.fatePoints?.value) || 0;
+    if (!payer || !(points > 0) || have < cost) return false;
+    await payer.update({ "system.fatePoints.value": have - cost });
+    return true;
+  });
+  fateQueues.set(key, job.catch(() => false));
+  return job;
 }
 
 // Whose Fate pays for this actor's roll: its own, or its boss's (p.123).
@@ -105,7 +127,7 @@ export async function settleFateRoll(actor, roll, { label, tn = null, hasMight =
     }).catch(() => "accept");
     const direction = action === "boost" ? "raise" : action;
     if (action !== "reroll" && (tn === null || fateShiftedTn(tn, direction) === null)) break;
-    await payer.update({ "system.fatePoints.value": payer.system.fatePoints.value - CONFIG.SMT.fate.cost });
+    if (!await spendFate(payer)) break;
     if (action === "reroll") roll = await new Roll(formula).evaluate();
     else tn = fateShiftedTn(tn, direction);
   }

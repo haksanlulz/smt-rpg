@@ -4,7 +4,7 @@ import { canDodge, shatterPctFor } from "./ailments.mjs";
 import { nullifyAttackEffect, attackAllApplies, drainOnStrike, drainStrikeFraction } from "./passives.mjs";
 import { pinholeResistance, pinholeDodgeTn } from "./named-skills.mjs";
 import { spendUse, ledgerKey } from "./uses.mjs";
-import { fatePayer, fateShiftedTn, fateShownAfter, settleFateRoll } from "./fate.mjs";
+import { fatePayer, fateShiftedTn, fateShownAfter, settleFateRoll, spendFate } from "./fate.mjs";
 import { tacticalGridEnabled } from "./tactical-grid.mjs";
 import { hitReceipt, withHitReceipt } from "./hit-receipts.mjs";
 
@@ -881,7 +881,7 @@ export async function resolveCheckReroll(message, checkData) {
     const payer = fatePayer(actor);
     if (!payer || payer.system.fatePoints.value < CONFIG.SMT.fate.cost) return;
 
-    await payer.update({ "system.fatePoints.value": payer.system.fatePoints.value - CONFIG.SMT.fate.cost });
+    if (!await spendFate(payer)) return;
 
     // Re-cap: attacker may have become stunned since use time (p.66).
     const currentTN = applyStunHitCap(actor, _sanitizeTn(checkData.currentTN));
@@ -932,7 +932,7 @@ export async function resolveCheckBoost(message, direction = "raise") {
     const payer = fatePayer(actor);
     if (!payer || payer.system.fatePoints.value < CONFIG.SMT.fate.cost) return;
 
-    await payer.update({ "system.fatePoints.value": payer.system.fatePoints.value - CONFIG.SMT.fate.cost });
+    if (!await spendFate(payer)) return;
 
     const rollResult = _sanitizeAmount(checkData.rollResult);
     // Stun cap clamps the changed TN (p.66).

@@ -65,5 +65,55 @@ await check("the world hooks route deaths and Defeated marks to the same ending"
   assert.ok(actorHook && /deathAilment/.test(actorHook) && /hp\?\.value/.test(actorHook), "updateActor ends the combat on a death");
   assert.match(entry, /Hooks\.on\("updateCombatant"[\s\S]*?defeated[\s\S]*?endCombatIfDecided/);
 });
+// The fight is decided by an attack whose card is still open (a Last Resort that drops
+// its user still has its other targets to hit): the combat waits for the card.
+const posted = [];
+globalThis.ChatMessage = { create: async data => { posted.push(data); return data; } };
+game.i18n = { localize: k => k };
+const card = (flags, timestamp = 5) => ({ timestamp, getFlag: (_s, k) => flags[k] });
+await check("p.63 a decided fight waits while its attack card still has a row to resolve", async () => {
+  const pc = combatant("pcs", "zeroHp"), foe = combatant("demons", "alive");
+  const doc = combat([pc, foe]); doc._stats = { createdTime: 1 };
+  game.messages = [card({ attackData: { attackerTokenUuid: pc.actor.uuid, targets: [{ targetTokenUuid: foe.actor.uuid, resolved: false }] } })];
+  try {
+    assert.equal(await party.endCombatIfDecided(doc), false);
+    assert.equal(doc.deleted, 0);
+    assert.equal(doc.flags.endWhenSettled, true, "marked to end once the card settles");
+    game.messages[0] = card({ attackData: { attackerTokenUuid: pc.actor.uuid, resolved: true, targets: [{ targetTokenUuid: foe.actor.uuid, resolved: true }] } });
+    assert.equal(await party.endCombatIfDecided(doc), true);
+    assert.equal(doc.deleted, 1);
+  } finally { game.messages = undefined; }
+});
+await check("p.63 an attack check still in flight holds the ending too; older or other fights' cards do not", async () => {
+  const pc = combatant("pcs", "alive"), foe = combatant("demons", "death"), stranger = combatant("demons", "alive");
+  const doc = combat([pc, foe]); doc._stats = { createdTime: 10 };
+  const inFlight = { deferred: true, resolved: true, sequence: { done: false }, actorTokenUuid: pc.actor.uuid };
+  game.messages = [card({ checkData: inFlight }, 20)];
+  try {
+    assert.equal(await party.endCombatIfDecided(doc), false);
+    game.messages = [card({ checkData: inFlight }, 5), card({ checkData: { ...inFlight, actorTokenUuid: stranger.actor.uuid } }, 20)];
+    assert.equal(await party.endCombatIfDecided(doc), true);
+  } finally { game.messages = undefined; }
+});
+await check("with automatic rewards off a decided fight is left for the GM to pay and end", async () => {
+  const doc = combat([combatant("pcs", "alive"), combatant("demons", "zeroHp")]);
+  const get = game.settings.get;
+  game.settings.get = (_s, key) => key === "autoGrantRewards" ? false : get(_s, key);
+  posted.length = 0;
+  try {
+    assert.equal(await party.endCombatIfDecided(doc), false);
+    assert.equal(await party.endCombatIfDecided(doc), false);
+    assert.equal(doc.deleted, 0, "the unpaid fight is not deleted");
+    assert.equal(posted.length, 1, "the chat says once that the fight is decided");
+    assert.match(posted[0].content, /SMT\.Combat\.DecidedManual/);
+  } finally { game.settings.get = get; }
+});
+await check("a settled card ends the fight that waited for it", () => {
+  const entry = readFileSync(new URL("../smt-rpg.mjs", import.meta.url), "utf8");
+  assert.match(entry, /Hooks\.on\("updateChatMessage", \(\) => _endSettledCombats\(\)\)/);
+  assert.match(entry, /endWhenSettled/);
+  const lang = JSON.parse(readFileSync(new URL("../lang/en.json", import.meta.url), "utf8"));
+  assert.ok(lang["SMT.Combat.DecidedManual"]);
+});
 console.log(`combat-end: ${passed} passed, ${failed} failed`);
 if (failed) process.exitCode = 1;

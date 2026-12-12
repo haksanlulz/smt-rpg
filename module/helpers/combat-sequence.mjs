@@ -6,7 +6,7 @@ import { applyStunHitCap, buildCheckData, combatLocks, getActorFromTokenUuid, ge
 import { fumbleVictims, fumbleVictimPool } from "./fumble.mjs";
 import { godsCurseAilment } from "./named-skills.mjs";
 import { multiActionPlan, multiActionTn } from "./checks.mjs";
-import { fatePayer, fateShiftedTn, settleFateRoll } from "./fate.mjs";
+import { fatePayer, fateShiftedTn, settleFateRoll, spendFate } from "./fate.mjs";
 
 const locks = combatLocks;
 const tokenFor = uuid => fromUuidSync(uuid)?.object ?? (() => {
@@ -33,14 +33,16 @@ export async function prepareAttackPlan(actor, tn, { label, autoSuccess = false,
       direction: button.form.elements.direction?.value ?? "raise", parts: Number(button.form.elements.parts.value) }) }
   }).catch(() => null);
   if (!selected) return null;
-  const points = Math.min(Math.max(0, Math.floor(Number(selected?.points) || 0)), available);
+  // The dialog waited on the GM or a player; another roll may have spent Fate meanwhile.
+  const live = Math.floor((payer?.system.fatePoints?.value ?? 0) / CONFIG.SMT.fate.cost);
+  const points = Math.min(Math.max(0, Math.floor(Number(selected?.points) || 0)), available, live);
   // Each point raises or lowers the TN by 20 before division (p.59, p.60, p.298).
   const direction = selected?.direction ?? "raise";
   if (fateShiftedTn(0, direction) === null) return null;
   const boosted = applyStunHitCap(actor, tn + points * fateShiftedTn(0, direction));
   const plan = multiActionPlan(boosted);
   const parts = noMultiAction ? 1 : Math.min(Math.max(1, Math.floor(Number(selected?.parts) || 1)), plan.actions);
-  if (points) await payer.update({ "system.fatePoints.value": payer.system.fatePoints.value - points * CONFIG.SMT.fate.cost });
+  if (points && !await spendFate(payer, points)) return null;
   return { tn: multiActionTn(boosted, parts), parts };
 }
 
@@ -80,7 +82,7 @@ export async function finalizeAttackCheck(message) {
   // `finalizing` is the record of a finalize that began and has not finished. A check
   // carrying it is closed to rerolls and boosts but can be committed again, and the
   // retry resumes from what the record says already happened.
-  if (!data?.deferred || (data.resolved && !data.finalizing) || locks.has(message.id)) return;
+  if (!data?.deferred || data.cancelled || (data.resolved && !data.finalizing) || locks.has(message.id)) return;
   locks.add(message.id);
   try {
     const actor = getActorFromTokenUuid(data.actorTokenUuid);
@@ -241,7 +243,7 @@ export async function cancelPendingAttack(message) {
   locks.add(checkId);
   try {
     if (check) {
-      await checkMessage.setFlag("smt-rpg", "checkData", { ...check, resolved: true, cancelled: true, isSuccess: false,
+      await checkMessage.setFlag("smt-rpg", "checkData", { ...check, resolved: true, cancelled: true, isSuccess: false, finalizing: null,
         sequence: { ...(check.sequence ?? {}), done: true } });
       if (check.selfKO) await getActorFromTokenUuid(check.actorTokenUuid)?.update({ "system.hp.value": 0, "system.deathAilment": true });
     }
@@ -263,7 +265,7 @@ export function registerCombatSequenceControls() {
     const actor = getActorFromTokenUuid(check?.actorTokenUuid ?? counter?.defenderTokenUuid);
     if (!actor || (!game.user.isGM && !actor.isOwner)) return;
     let action, label;
-    if (check?.deferred && (!check.resolved || check.finalizing)) { action = "finalizeAttackCheck"; label = "SMT.Combat.CommitCheck"; }
+    if (check?.deferred && !check.cancelled && (!check.resolved || check.finalizing)) { action = "finalizeAttackCheck"; label = "SMT.Combat.CommitCheck"; }
     else if (attackInFlight(check) && check.resolved) { action = "advanceAttackSequence"; label = "SMT.Combat.ContinueAction"; }
     else if (counter && !counter.resolved) { action = "declineCounter"; label = "SMT.Combat.DeclineCounter"; }
     if (!action) return;

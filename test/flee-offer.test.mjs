@@ -77,19 +77,56 @@ await check("the GM takes each offered strike once, as a reaction", async () => 
   const { runner } = fight(fumble);
   await flee.attemptFlee(runner);
   const card = posted.find(m => m.getFlag("smt-rpg", "fleeStrikes"));
-  await flee.takeFleeStrike(card, 1);
-  assert.deepEqual(strikes.map(s => [s.id, s.reaction]), [["foeB", true]]);
+  const made = [];
+  const strike = async (foe, opts) => { made.push([foe.id, opts.isReaction, opts.targets[0]?.document?.uuid]); return { id: "check-" + foe.id }; };
+  await flee.takeFleeStrike(card, 1, { strike });
+  assert.deepEqual(made, [["foeB", true, "Token.runner"]]);
   assert.equal(card.getFlag("smt-rpg", "fleeStrikes").strikers[1].taken, true);
+  assert.equal(card.getFlag("smt-rpg", "fleeStrikes").strikers[1].checkMessageId, "check-foeB");
   assert.equal(card.getFlag("smt-rpg", "fleeStrikes").strikers[0].taken, false);
-  await flee.takeFleeStrike(card, 1);
-  assert.equal(strikes.length, 1, "a taken strike cannot be taken again");
-  for (const bad of [2, -1, 0.5, "0", null]) await flee.takeFleeStrike(card, bad);
-  assert.equal(strikes.length, 1);
+  await flee.takeFleeStrike(card, 1, { strike });
+  assert.equal(made.length, 1, "a taken strike cannot be taken again");
+  for (const bad of [2, -1, 0.5, "0", null]) await flee.takeFleeStrike(card, bad, { strike });
+  assert.equal(made.length, 1);
   game.user.isGM = false;
-  try { await flee.takeFleeStrike(card, 0); } finally { game.user.isGM = true; }
-  assert.equal(strikes.length, 1, "only the GM takes an enemy's strike");
-  await flee.takeFleeStrike(card, 0);
-  assert.deepEqual(strikes.map(s => s.id), ["foeB", "foeA"]);
+  try { await flee.takeFleeStrike(card, 0, { strike }); } finally { game.user.isGM = true; }
+  assert.equal(made.length, 1, "only the GM takes an enemy's strike");
+  await flee.takeFleeStrike(card, 0, { strike });
+  assert.deepEqual(made.map(s => s[0]), ["foeB", "foeA"]);
+});
+await check("a strike that is refused leaves the offer open", async () => {
+  posted.length = 0;
+  const { runner } = fight(fumble);
+  await flee.attemptFlee(runner);
+  const card = posted.find(m => m.getFlag("smt-rpg", "fleeStrikes"));
+  await flee.takeFleeStrike(card, 0, { strike: async () => undefined });
+  assert.equal(card.getFlag("smt-rpg", "fleeStrikes").strikers[0].taken, false);
+});
+await check("two clicks at once: each strike once, neither claim lost", async () => {
+  posted.length = 0;
+  const { runner } = fight(fumble);
+  await flee.attemptFlee(runner);
+  const card = posted.find(m => m.getFlag("smt-rpg", "fleeStrikes"));
+  const made = [];
+  const strike = async foe => { await new Promise(r => setTimeout(r, 5)); made.push(foe.id); return { id: "c" + foe.id }; };
+  await Promise.all([flee.takeFleeStrike(card, 0, { strike }), flee.takeFleeStrike(card, 0, { strike }), flee.takeFleeStrike(card, 1, { strike })]);
+  await flee.takeFleeStrike(card, 1, { strike });
+  assert.deepEqual(made.sort(), ["foeA", "foeB"]);
+  assert.deepEqual(card.getFlag("smt-rpg", "fleeStrikes").strikers.map(s => s.taken), [true, true]);
+});
+await check("the strike goes at the token that fumbled", async () => {
+  posted.length = 0;
+  const { runner } = fight(fumble);
+  await flee.attemptFlee(runner);
+  const card = posted.find(m => m.getFlag("smt-rpg", "fleeStrikes"));
+  const fumbled = { documentName: "Token", uuid: "Token.runner", object: { id: "the-fumbler" } };
+  const other = { id: "another-token" };
+  runner.getActiveTokens = () => [other];
+  globalThis.fromUuidSync = uuid => uuid === "Token.runner" ? fumbled : null;
+  let hit = null;
+  try { await flee.takeFleeStrike(card, 0, { strike: async (_foe, opts) => { hit = opts.targets[0]; return { id: "x" }; } }); }
+  finally { globalThis.fromUuidSync = () => null; }
+  assert.equal(hit?.id, "the-fumbler");
 });
 await check("fleeStrikeOffer sweep: one untaken entry per identifiable enemy", () => {
   for (let count = 0; count <= 6; count++) {
@@ -102,7 +139,7 @@ await check("fleeStrikeOffer sweep: one untaken entry per identifiable enemy", (
 await check("the offered strike stays a reaction, so it cannot trigger Counter", () => {
   const src = readFileSync(new URL("../module/helpers/flee.mjs", import.meta.url), "utf8");
   const body = src.slice(src.indexOf("export async function takeFleeStrike"));
-  assert.match(body, /performBasicStrike\(foe, \{[\s\S]*?isReaction: true/);
+  assert.match(body, /\(strikeWith \?\? performBasicStrike\)\(foe, \{[\s\S]*?isReaction: true/);
   const combatSrc = readFileSync(new URL("../module/helpers/combat.mjs", import.meta.url), "utf8");
   assert.match(combatSrc, /noCounter: isReaction/);
 });

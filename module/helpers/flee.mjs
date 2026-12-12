@@ -178,26 +178,38 @@ export async function postFleeStrikeOffer(actor, foes) {
 
 // One enemy takes its offered strike. It goes through the ordinary strike path so
 // damage, affinity and riders all behave, as a reaction — which carries noCounter,
-// p.70's "These attacks cannot trigger the Counter skill". The strike is claimed on
-// the card before it rolls, so a second click cannot give the same enemy two.
-export async function takeFleeStrike(message, index) {
-  if (!game.user.isGM || !message || !Number.isInteger(index)) return null;
-  const data = structuredClone(message.getFlag("smt-rpg", "fleeStrikes") ?? null);
-  const striker = data?.strikers?.[index];
-  if (!striker || striker.taken) return null;
-  const { getActorFromTokenUuid, performBasicStrike } = await import("./combat.mjs");
-  const foe = getActorFromTokenUuid(striker.tokenUuid);
-  const fumbler = getActorFromTokenUuid(data.fumblerTokenUuid);
-  const target = fumbler?.getActiveTokens?.()[0];
-  if (!foe || !target) return null;
-  striker.taken = true;
-  await message.setFlag("smt-rpg", "fleeStrikes", data);
-  await message.update({ content: await renderFleeStrikeCard(fumbler.name, data) });
-  return performBasicStrike(foe, {
-    targets: [target],
-    isReaction: true,
-    label: game.i18n.localize("SMT.Flee.FreeStrike")
-  });
+// p.70's "These attacks cannot trigger the Counter skill". One claim runs per card at
+// a time, against the card as it stands, and only a strike that was actually made is
+// marked taken: a refused strike leaves the offer open.
+const strikeLocks = new Set();
+export async function takeFleeStrike(message, index, { strike: strikeWith = null } = {}) {
+  if (!game.user.isGM || !message || !Number.isInteger(index) || strikeLocks.has(message.id)) return null;
+  strikeLocks.add(message.id);
+  try {
+    const offer = message.getFlag("smt-rpg", "fleeStrikes");
+    const striker = offer?.strikers?.[index];
+    if (!striker || striker.taken) return null;
+    const { getActorFromTokenUuid, performBasicStrike } = await import("./combat.mjs");
+    const foe = getActorFromTokenUuid(striker.tokenUuid);
+    const fumbler = getActorFromTokenUuid(offer.fumblerTokenUuid);
+    // The token that fumbled, not just any token of its actor.
+    const fumblerToken = globalThis.fromUuidSync?.(offer.fumblerTokenUuid);
+    const target = fumblerToken?.documentName === "Token" ? fumblerToken.object : fumbler?.getActiveTokens?.()[0];
+    if (!foe || !target) return null;
+    const strike = await (strikeWith ?? performBasicStrike)(foe, {
+      targets: [target],
+      isReaction: true,
+      label: game.i18n.localize("SMT.Flee.FreeStrike")
+    });
+    if (!strike) return null;
+    const data = structuredClone(message.getFlag("smt-rpg", "fleeStrikes"));
+    data.strikers[index] = { ...data.strikers[index], taken: true, checkMessageId: strike.id ?? null };
+    await message.setFlag("smt-rpg", "fleeStrikes", data);
+    await message.update({ content: await renderFleeStrikeCard(fumbler.name, data) });
+    return strike;
+  } finally {
+    strikeLocks.delete(message.id);
+  }
 }
 
 // Smoke items resolve a guaranteed nonboss escape after their own action/payment.
