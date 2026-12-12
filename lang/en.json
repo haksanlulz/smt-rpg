@@ -1091,5 +1091,12 @@
   "SMT.UI.ImportProgress": "Import progress",
   "SMT.UI.Check": "Check",
   "SMT.InheritTraits": "Inherit Traits",
-  "SMT.InheritTraitsHint": "Space-separated, as printed (e.g. Mouth Eye Lunge). Fusion uses these to decide which typed skills this demon can inherit."
+  "SMT.InheritTraitsHint": "Space-separated, as printed (e.g. Mouth Eye Lunge). Fusion uses these to decide which typed skills this demon can inherit.",
+  "SMT.Party.Action.cooldown": "Cooldown: scenario EXP",
+  "SMT.Cooldown.Title": "Cooldown",
+  "SMT.Cooldown.Hint": "Scenario EXP = Party Level x 10: {exp} EXP at party level {level}. Tick each PC who was with the story the whole way through.",
+  "SMT.Cooldown.AlreadyPaid": "already awarded this session",
+  "SMT.Cooldown.Award": "Award scenario EXP",
+  "SMT.Cooldown.Awarded": "Scenario EXP: {exp} (party level {level}) to {names}.",
+  "SMT.Cooldown.NoParty": "No active party members to award."
 }

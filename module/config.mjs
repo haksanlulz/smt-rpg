@@ -700,6 +700,10 @@ SMT.rewards = {
   // foundry.CONST.TOKEN_DISPOSITIONS values, read via rewards.harvestFoes.
   excludedFoeDispositions: ["FRIENDLY"]
 };
+// Scenario EXP at the Cooldown = Party Level x 10 (pp.48, 54, 88).
+SMT.rewards.scenarioExpPerLevel = 10;
+// A raised demon grants +10% EXP and macca per level or special effect added (p.275).
+SMT.rewards.raisedPercentPerStep = 10;
 
 // Demon fusion (p.79-82) — read by helpers/fusion.mjs.
 SMT.fusion = {

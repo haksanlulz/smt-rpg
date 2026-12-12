@@ -500,3 +500,35 @@ export async function postRewardCard({ foes, recipients, exp, maccaTotal, maccaP
     content
   });
 }
+
+// Scenario EXP (pp.48, 54, 88): Party Level x 10 for each PC who was with the story
+// to the end, handed out at the Cooldown. Banked like combat EXP; a PC with enough
+// may then level up as usual.
+export function scenarioExp(partyLevel) {
+  const level = sanitizeRewardValue(Number(partyLevel));
+  return checkedTotal(level * CONFIG.SMT.rewards.scenarioExpPerLevel);
+}
+
+const SCENARIO_KEY = "scenarioExpSession";
+export const scenarioExpPaidFor = (actor, session) => actor?.getFlag?.(FLAG_SCOPE, SCENARIO_KEY) === session;
+
+// The GM names who stayed to the end. A repeat is never refused; the session mark
+// only lets the dialog leave already-paid PCs unticked.
+export async function grantScenarioExp(actors, { partyLevel, session }) {
+  if (!canGrantRewards()) {
+    ui.notifications.warn(game.i18n.localize("SMT.Warnings.RewardsGM"));
+    return 0;
+  }
+  const exp = scenarioExp(partyLevel);
+  if (!actors?.length || exp <= 0) return 0;
+  // Stage every balance before the first write, as the combat payout does.
+  const updates = actors.map(actor => [actor, { ..._actorRewardUpdate(actor, exp, 0),
+    [`flags.${FLAG_SCOPE}.${SCENARIO_KEY}`]: session }]);
+  for (const [actor, update] of updates) await actor.update(update);
+  await ChatMessage.create({
+    speaker: ChatMessage.getSpeaker({ alias: game.i18n.localize("SMT.Cooldown.Title") }),
+    content: `<p>${foundry.utils.escapeHTML(game.i18n.format("SMT.Cooldown.Awarded",
+      { exp, level: partyLevel, names: actors.map(actor => actor.name).join(", ") }))}</p>`
+  });
+  return exp;
+}
