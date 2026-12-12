@@ -278,8 +278,10 @@ export default class SMTItem extends Item {
 
     const exploration = ["estoma", "riberama", "liftoma", "lightoma"].find(n => n === this.name.toLowerCase());
     if (exploration) {
-      const { applyExplorationEffect } = await import("../helpers/exploration-effects.mjs");
-      return applyExplorationEffect(actor, exploration);
+      const { applyExplorationEffect, announceExplorationEffect } = await import("../helpers/exploration-effects.mjs");
+      const applied = await applyExplorationEffect(actor, exploration);
+      if (applied) await announceExplorationEffect(actor, this.name, exploration);
+      return applied;
     }
     if (this.name.trim().toLowerCase() === "makatora") {
       const { resolveTargets } = await import("../helpers/combat.mjs");

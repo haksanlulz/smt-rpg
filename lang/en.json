@@ -83,6 +83,7 @@
   "SMT.ItemEffect.Riberama": "Double encounter rate",
   "SMT.ItemEffect.Liftoma": "Ignore damage zones",
   "SMT.ItemEffect.Lightoma": "Ignore dark zones",
+  "SMT.Exploration.Cast": "{name} casts {source}: {effect} until the next New phase.",
   "SMT.ItemEffect.BossImmune": "This effect cannot be used against a boss.",
   "SMT.ItemEffect.MuscleResult": "Muscle Drink result: {roll}",
   "SMT.ItemEffect.Information": "{name}: HP {hp}, MP {mp}; {affinities}",
