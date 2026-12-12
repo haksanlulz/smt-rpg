@@ -1,3 +1,4 @@
+import { attackInFlight } from "./attack-state.mjs";
 import { sameActor } from "./actions.mjs";
 // Optional square-grid combat, p.71. The printed range diagram includes diagonals.
 const movementLocks = new WeakSet();
@@ -91,7 +92,7 @@ export async function reserveGridMovement(doc, movement, { deferCommit = false }
     const state = movementState(actor);
     const pending = [...(game.messages ?? [])].some(message => {
       const check = message.getFlag?.("smt-rpg", "checkData");
-      return check?.deferred && !check.sequence?.done && [doc.uuid, actor.id].includes(check.actorTokenUuid);
+      return attackInFlight(check) && [doc.uuid, actor.id].includes(check.actorTokenUuid);
     });
     if (pending) { warn("SMT.Combat.ResolvePending"); return false; }
     if (!sameActor(game.combat.combatant?.actor, actor) || !actor.canAct()

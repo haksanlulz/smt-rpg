@@ -12,6 +12,7 @@ import { canUseFate } from "../helpers/fate.mjs";
 import { withHitReceipt } from "../helpers/hit-receipts.mjs";
 import { heldItemsAllowed } from "../helpers/gear.mjs";
 import { pcTokenDefaults } from "../helpers/pc-token.mjs";
+import { attackInFlight } from "../helpers/attack-state.mjs";
 
 // Cap on any single HP delta, guarding against NaN/Infinity or corrupted flag values.
 const MAX_HP_DELTA = 1_000_000;
@@ -256,7 +257,7 @@ export default class SMTActor extends Actor {
     const held = this.system.actionLedger ?? {};
     if (!reaction && !support && [...(game.messages ?? [])].some(m => {
       const check = m.getFlag?.("smt-rpg", "checkData");
-      return check?.deferred && !check.sequence?.done && (check.actorTokenUuid === this.id || this.getActiveTokens().some(t => t.document.uuid === check.actorTokenUuid));
+      return attackInFlight(check) && (check.actorTokenUuid === this.id || this.getActiveTokens().some(t => t.document.uuid === check.actorTokenUuid));
     })) {
       ui.notifications.warn(game.i18n.localize("SMT.Combat.ResolvePending")); return false;
     }

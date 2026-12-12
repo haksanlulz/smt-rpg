@@ -1,6 +1,7 @@
 // A check remains editable with Fate until the player commits it (p.59). Each
 // multi-action part then waits for its attacks and counter offers before advancing
 // (p.60). All continuation data lives on chat documents, so a reload loses nothing.
+import { attackInFlight } from "./attack-state.mjs";
 import { applyStunHitCap, buildCheckData, combatLocks, getActorFromTokenUuid, getAutoTargets, getTokenUuid, postAttacksToTargets } from "./combat.mjs";
 import { fumbleVictims, fumbleVictimPool } from "./fumble.mjs";
 import { godsCurseAilment } from "./named-skills.mjs";
@@ -240,7 +241,8 @@ export async function cancelPendingAttack(message) {
   locks.add(checkId);
   try {
     if (check) {
-      await checkMessage.setFlag("smt-rpg", "checkData", { ...check, resolved: true, cancelled: true, isSuccess: false });
+      await checkMessage.setFlag("smt-rpg", "checkData", { ...check, resolved: true, cancelled: true, isSuccess: false,
+        sequence: { ...(check.sequence ?? {}), done: true } });
       if (check.selfKO) await getActorFromTokenUuid(check.actorTokenUuid)?.update({ "system.hp.value": 0, "system.deathAilment": true });
     }
     for (const card of game.messages) {
@@ -262,7 +264,7 @@ export function registerCombatSequenceControls() {
     if (!actor || (!game.user.isGM && !actor.isOwner)) return;
     let action, label;
     if (check?.deferred && (!check.resolved || check.finalizing)) { action = "finalizeAttackCheck"; label = "SMT.Combat.CommitCheck"; }
-    else if (check?.deferred && check.resolved && !check.sequence?.done) { action = "advanceAttackSequence"; label = "SMT.Combat.ContinueAction"; }
+    else if (attackInFlight(check) && check.resolved) { action = "advanceAttackSequence"; label = "SMT.Combat.ContinueAction"; }
     else if (counter && !counter.resolved) { action = "declineCounter"; label = "SMT.Combat.DeclineCounter"; }
     if (!action) return;
     const button = document.createElement("button"); button.type = "button"; button.dataset.action = action;
