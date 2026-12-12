@@ -1091,5 +1091,21 @@
   "SMT.UI.ImportProgress": "Import progress",
   "SMT.UI.Check": "Check",
   "SMT.InheritTraits": "Inherit Traits",
-  "SMT.InheritTraitsHint": "Space-separated, as printed (e.g. Mouth Eye Lunge). Fusion uses these to decide which typed skills this demon can inherit."
+  "SMT.InheritTraitsHint": "Space-separated, as printed (e.g. Mouth Eye Lunge). Fusion uses these to decide which typed skills this demon can inherit.",
+  "TYPES.RegionBehavior.damageZone": "Damage Zone",
+  "TYPES.RegionBehavior.darkZone": "Dark Zone",
+  "SMT.Zone.DamageLoss": "{name} spends a phase in the damage zone's miasma and loses {loss} HP (p.240).",
+  "SMT.Zone.DamagePoison": "{name} is poisoned by the miasma.",
+  "SMT.Zone.DamageLifted": "A lift effect (Liftoma / Float Ball) carries the party safely over the damage zone.",
+  "SMT.Zone.DarkCheck": "Dark Zone (Luck)",
+  "SMT.Zone.DarkLost": "Nobody finds the way: the party wastes time wandering around, lost (p.240).",
+  "SMT.Zone.DarkFound": "Someone finds the way through the dark.",
+  "SMT.Zone.DarkLifted": "Light (Lightoma / Light Ball) shows the way: the dark zone has no effect.",
+  "SMT.Zone.DarkAmbushRoll": "Dark zone: ambush roll {roll} against {chance}% (p.240).",
+  "SMT.Change.Title": "Become a Fiend",
+  "SMT.Change.Confirm": "{name} ingests {magatama} and becomes a fiend (p.46). This change is one-way: a fiend can never be a human again. Level and EXP carry over (p.49). Fiends cannot hold Gear (p.34), so all of {name}'s Gear is set down on the scene for others to pick up.",
+  "SMT.Change.Done": "{name} ingests {magatama} and becomes a fiend.",
+  "SMT.Change.GearDropped": "{name} sets down their Gear: {items}.",
+  "SMT.Change.GearKept": "No scene to set Gear down on: {items} stays on {name}'s sheet, unequipped. Fiends cannot hold Gear (p.34); hand it to another character.",
+  "SMT.Change.GMOnly": "Only the GM can turn a human into a fiend."
 }

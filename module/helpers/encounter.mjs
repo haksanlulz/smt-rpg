@@ -182,7 +182,17 @@ export async function runEncounterCheck(combat, { pcsPrepared = false, demonsPre
   }
 
   const sum = encounterSum(results);
-  const effect = encounterEffect(sum);
+  let effect = encounterEffect(sum);
+
+  // p.240: in a dark zone the chance of being ambushed goes up to 50%.
+  const { darkZoneActive, darkZoneEncounterEffect } = await import("./zones.mjs");
+  const dark = await darkZoneActive(combat);
+  let darkLine = "";
+  if (dark) {
+    const darkRoll = await new Roll("1d100").evaluate();
+    effect = darkZoneEncounterEffect(effect, darkRoll.total);
+    darkLine = `<p>${game.i18n.format("SMT.Zone.DarkAmbushRoll", { roll: darkRoll.total, chance: CONFIG.SMT.zones.darkAmbushChance })}</p>`;
+  }
 
   if (CONFIG.SMT.debug) console.log("smt-rpg | Encounter check", { tnShift, results, sum, effect });
 
@@ -190,7 +200,7 @@ export async function runEncounterCheck(combat, { pcsPrepared = false, demonsPre
     content: `<div class="smt-roll effect-notice"><p><strong>${game.i18n.localize("SMT.Encounter.CheckLabel")}</strong></p>`
       + `<p>${lines.join("<br>")}</p>`
       + `<p><strong>${game.i18n.format("SMT.Encounter.Total", { sum })}</strong> — `
-      + `${game.i18n.localize(`SMT.Encounter.Effect.${effect.id}`)}</p></div>`
+      + `${game.i18n.localize(`SMT.Encounter.Effect.${effect.id}`)}</p>${darkLine}</div>`
   });
 
   await applyEncounterEffect(combat, effect);
@@ -201,6 +211,8 @@ export async function runEncounterCheck(combat, { pcsPrepared = false, demonsPre
 // result" (p.70) reaches the same code path as one who rolled for it.
 export async function applyEncounterEffect(combat, effect) {
   if (!combat || !game.user.isGM || !effect?.side) return 0;
+  const { darkZoneActive, darkZoneInitiativeFormula } = await import("./zones.mjs");
+  const dark = await darkZoneActive(combat);
 
   const { applyDefenseless } = await import("./effects.mjs");
   let touched = 0;
@@ -214,7 +226,10 @@ export async function applyEncounterEffect(combat, effect) {
     // entirely (p.71). Rolled here rather than left to the tracker, because the
     // treatment has to be in place before anyone acts.
     const treatment = initiativeTreatment(effect, side);
-    const roll = await evaluateInitiativeRoll(actor, treatment.formula);
+    // p.240: enemies in a dark zone add 1d10 to initiative.
+    const formula = dark ? darkZoneInitiativeFormula(treatment.formula,
+      { side, aggressor: isAggressor(effect, side), flat: treatment.flat }) : treatment.formula;
+    const roll = await evaluateInitiativeRoll(actor, formula);
     await combat.updateEmbeddedDocuments("Combatant", [{ _id: combatant.id, initiative: roll.total }]);
 
     if (defenseless(effect, side)) {

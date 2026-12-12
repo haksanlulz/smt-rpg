@@ -41,8 +41,14 @@ export default class SMTActorSheet extends SMTBaseActorSheet {
     const config = super._getTabsConfig(group);
     if (group !== "primary" || !config) return config;
     return { ...config, tabs: config.tabs.filter(tab =>
-      (tab.id !== "magatama" || this.document.type === "fiend")
+      (tab.id !== "magatama" || this._showMagatama())
       && (tab.id !== "gear" || this.document.type === "human" || this.document.items.some(item => item.type === "gear"))) };
+  }
+
+  // Fiends hold Magatama; a human holding one can ingest it and become a fiend (p.46).
+  _showMagatama() {
+    return this.document.type === "fiend"
+      || (this.document.type === "human" && this.document.items.some(item => item.type === "magatama"));
   }
 
   async _prepareContext(options) {
@@ -60,6 +66,7 @@ export default class SMTActorSheet extends SMTBaseActorSheet {
       isFiend: this.document.type === "fiend",
       isDemon: this.document.type === "demon",
       isHuman: this.document.type === "human",
+      showMagatama: this._showMagatama(),
       showManualSubclassSkills: humanSchedule && !humanSchedule.imported,
       subclassSkillRows: humanSchedule?.rows ?? [],
       hasGear: this.document.items.some(item => item.type === "gear"),

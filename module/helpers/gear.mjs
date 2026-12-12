@@ -141,9 +141,15 @@ export async function promptItemEligibilityTN(item) {
 }
 
 export async function setMagatamaIngested(actor, item, ingested) {
-  if (actor.type !== "fiend" || item.type !== "magatama") return false;
+  if (!["fiend", "human"].includes(actor.type) || item.type !== "magatama") return false;
+  if (actor.type === "human" && !ingested) return false;
   if (game.combat?.started && game.combat.combatants.some(c => c.actor?.id === actor.id)) {
     ui.notifications.warn(game.i18n.localize("SMT.Warnings.MagatamaInCombat")); return false;
+  }
+  // A human who ingests a Magatama becomes a fiend (p.46).
+  if (actor.type === "human") {
+    const { becomeFiend } = await import("./class-change.mjs");
+    return becomeFiend(actor, item);
   }
   const current = actor.items.filter(other => other.type === "magatama"
     && (other.system.ingested || other.id === actor.system.activeMagatama));

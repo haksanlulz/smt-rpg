@@ -367,6 +367,14 @@ SMT.encounter = {
   backAttackAilment: "shock"
 };
 
+// Damage zones and dark zones (p.240). Marked by Scene Region behaviors.
+SMT.zones = {
+  damageHpPercent: 10,
+  damagePoisonChance: 20,
+  darkAmbushChance: 50,
+  darkInitiativeBonus: "1d10"
+};
+
 // God's Curse (p.103): "Roll 1d10: 1-2: Charm; 3-4: Panic; 5-6: Sleep; 7-8: Restrain;
 // 9-10: Stun." The d10 picks WHICH ailment; the printed 60% is the ordinary effect rate
 // and still runs the affinity/crit/dodge-fumble modifiers, so the two rolls stay apart.

@@ -132,11 +132,24 @@ export async function advanceKagutsuchi(steps = 1, { reason = "scene" } = {}) {
       for (const actor of activePartyActors()) await applyPoisonDrain(actor);
     }
   }
-  for (let i = 0; i < passings; i++) {
+  // Step by step: each phase spent in a damage zone costs HP (p.240), and the
+  // exploration effects read for a step are the ones that held during it. Liftoma or
+  // Riberama lasts "until the next New phase" (p.101), so it still covers the step that
+  // reaches New and the check made there, and is cleared after.
+  const { explorationEffects, clearExplorationEffects } = await import("./exploration-effects.mjs");
+  const { applyDamageZonePhase, newPassingCheckCount } = await import("./zones.mjs");
+  const start = normalizePhase(from);
+  const moved = Number.isFinite(steps) && steps > 0 ? Math.floor(steps) : 0;
+  let effects = explorationEffects(activePartyActors());
+  for (let i = 1; i <= moved; i++) {
+    await applyDamageZonePhase(effects);
+    if (!isNew(start + i)) continue;
     await advancePartyCycle();
-    const { clearExplorationEffects } = await import("./exploration-effects.mjs");
+    if (game.settings.get("smt-rpg", "dungeonMode")) {
+      for (let c = 0; c < newPassingCheckCount(effects); c++) await runNewPassingCheck();
+    }
     await clearExplorationEffects();
-    if (game.settings.get("smt-rpg", "dungeonMode")) await runNewPassingCheck();
+    effects = explorationEffects(activePartyActors());
   }
   return { from, to, passings };
 }
