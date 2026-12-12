@@ -1,0 +1,62 @@
+name: Release
+
+# Publishes a Foundry-installable release when a version tag is pushed.
+# system.json's manifest points at releases/latest/download/system.json and its
+# download at releases/download/v<version>/smt-rpg.zip, so a tag that disagrees
+# with system.json's version would publish an archive no manifest can reach.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: tag matches system.json
+        run: |
+          version=$(node -p "require('./system.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match system.json version $version"
+            exit 1
+          fi
+          download=$(node -p "require('./system.json').download")
+          case "$download" in
+            */releases/download/$GITHUB_REF_NAME/smt-rpg.zip) ;;
+            *) echo "::error::system.json download ($download) is not this tag's asset"; exit 1 ;;
+          esac
+
+      - name: run every test file
+        run: |
+          set -u
+          failed=0
+          for f in test/*.test.mjs; do
+            node "$f" > /tmp/out.txt 2>&1 || { failed=$((failed + 1)); echo "::error file=$f::$f failed"; tail -20 /tmp/out.txt; }
+          done
+          [ "$failed" -eq 0 ]
+
+      - name: rulebook material is not tracked
+        run: |
+          tracked=$(git ls-files -- rulebook-text data-local '*.pdf')
+          [ -z "$tracked" ] || { echo "::error::rulebook material is tracked: $tracked"; exit 1; }
+
+      - name: build the archive
+        # Runtime files only, at the archive root, so Foundry finds system.json directly.
+        run: |
+          git archive --format=zip -o smt-rpg.zip HEAD -- \
+            system.json smt-rpg.mjs module templates styles lang LICENSE README.md
+          unzip -l smt-rpg.zip | tail -1
+
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" system.json smt-rpg.zip \
+            --title "$GITHUB_REF_NAME" --generate-notes

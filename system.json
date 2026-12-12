@@ -9,8 +9,8 @@
     "verified": "14"
   },
   "url": "https://github.com/haksanlulz/smt-rpg",
-  "manifest": "https://raw.githubusercontent.com/haksanlulz/smt-rpg/main/system.json",
-  "download": "https://github.com/haksanlulz/smt-rpg/archive/refs/heads/main.zip",
+  "manifest": "https://github.com/haksanlulz/smt-rpg/releases/latest/download/system.json",
+  "download": "https://github.com/haksanlulz/smt-rpg/releases/download/v0.1.13/smt-rpg.zip",
   "authors": [
     {
       "name": "Abishai James"
