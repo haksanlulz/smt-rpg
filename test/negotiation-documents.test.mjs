@@ -216,7 +216,8 @@ eq(supported.getFlag("smt-rpg", "negotiationData").demand.itemName, "Chakra Drop
 // Seen live: a met demand paid 22 macca and the card only said "fulfills your request".
 {
   const strings = JSON.parse((await import("node:fs")).readFileSync(new URL("../lang/en.json", import.meta.url), "utf8"));
-  const format = game.i18n.format;
+  const format = game.i18n.format, localize = game.i18n.localize;
+  game.i18n.localize = k => strings[k] ?? k;
   game.i18n.format = (k, d = {}) => (strings[k] ?? k).replace(/\{(\w+)\}/g, (_m, key) => String(d[key] ?? `{${key}}`));
   const lastNotice = () => game.messages.filter(m => typeof m.content === "string" && m.content.includes("effect-notice")).at(-1)?.content ?? "";
   for (const [skillName, drops, isCritical, expect] of [
@@ -239,6 +240,21 @@ eq(supported.getFlag("smt-rpg", "negotiationData").demand.itemName, "Chakra Drop
     eq(card.getFlag("smt-rpg", "negotiationData").resolved, true);
     eq(game.messages.length > before && lastNotice().includes(expect), true);
   }
-  game.i18n.format = format;
+  // Gift cards name the gem and the HP recovered (seen live: "gives you a gem." with an Agate received).
+  const giver = actor("giftGiver", { baseMagicalPower: 11 }), taker = actor("giftTaker", { hp: { value: 30, max: 100 } });
+  const band = kind => SMT.talk.giftTable.find(e => e.kind === kind).min;
+  const gemName = strings[SMT.talk.gemTable.find(e => 1 >= e.min && 1 <= e.max).label];
+  rolls = [band("gem"), 1];
+  await n.resolveGift(null, taker, giver);
+  eq(lastNotice().includes("You receive " + gemName + "."), true);
+  eq(taker.items.some(i => i.name === gemName), true);
+  rolls = [band("hp"), 7];
+  await n.resolveGift(null, taker, giver);
+  eq(lastNotice().includes("giftTaker recovers 18 HP."), true);
+  taker.system.hp.value = 95;
+  rolls = [band("hp"), 7];
+  await n.resolveGift(null, taker, giver);
+  eq(lastNotice().includes("giftTaker recovers 5 HP."), true);
+  game.i18n.format = format; game.i18n.localize = localize;
 }
 console.log(passed + " passed, 0 failed");

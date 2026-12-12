@@ -461,14 +461,22 @@ function receivedList(received) {
 }
 export async function resolveGift(_message, talker, target) {
   const entry = lookupBand(SMT.talk.giftTable, await rollDie("1d10"));
-  let received = [];
+  let received = [], healed = null;
   if (entry.kind === "hp") {
     const heal = await rollDie("1d10x10") + Number(target.system.baseMagicalPower ?? 0);
-    await talker.update({ "system.hp.value": Math.min(talker.system.hp.max, talker.system.hp.value + heal) });
+    const before = talker.system.hp.value;
+    await talker.update({ "system.hp.value": Math.min(talker.system.hp.max, before + heal) });
+    healed = talker.system.hp.value - before;
   } else if (["macca", "item"].includes(entry.kind)) received = await defeatGifts(talker, target, entry.kind);
-  else if (entry.kind === "gem") await grantTalkItem(talker, loc(lookupBand(SMT.talk.gemTable, await rollDie("1d10")).label));
+  else if (entry.kind === "gem") {
+    const gem = loc(lookupBand(SMT.talk.gemTable, await rollDie("1d10")).label);
+    await grantTalkItem(talker, gem);
+    received = [gem];
+  }
   const items = receivedList(received);
-  await notice(talker, game.i18n.format(items ? "SMT.Talk.GiftPrefixReceived" : "SMT.Talk.GiftPrefix", { name: target.name, gift: loc(entry.label), items }));
+  let text = game.i18n.format(items ? "SMT.Talk.GiftPrefixReceived" : "SMT.Talk.GiftPrefix", { name: target.name, gift: loc(entry.label), items });
+  if (healed !== null) text += " " + game.i18n.format("SMT.Talk.Gift.HPLine", { name: talker.name, amount: healed });
+  await notice(talker, text);
   return entry.kind;
 }
 async function stoneGift(talker) {
