@@ -127,6 +127,57 @@ export default class SMTActorSheet extends SMTBaseActorSheet {
     if (tab) this.changeTab(tab, target.dataset.group, { event, navElement: target });
   }
 
+  // The section tabs are a tablist (docs: WAI-ARIA tabs). Core's changeTab moves the
+  // active class and sets aria-pressed; the tab state here is aria-selected plus a roving
+  // tabindex, so only the active tab sits in the Tab order.
+  changeTab(tab, group, options = {}) {
+    super.changeTab(tab, group, options);
+    this.#syncTabs();
+  }
+
+  #syncTabs() {
+    for (const button of this.element?.querySelectorAll('[role="tab"][data-group]') ?? []) {
+      const selected = this.tabGroups[button.dataset.group] === button.dataset.tab;
+      button.setAttribute("aria-selected", String(selected));
+      button.tabIndex = selected ? 0 : -1;
+      button.removeAttribute("aria-pressed");
+    }
+  }
+
+  // Arrow keys, Home and End move between tabs and open the one reached.
+  static TAB_KEYS = Object.freeze({ ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 });
+  #onTabKey(event) {
+    const current = event.target.closest?.('[role="tab"]');
+    if (!current) return;
+    const tabs = [...current.closest('[role="tablist"]').querySelectorAll('[role="tab"]')];
+    const at = tabs.indexOf(current);
+    let next = null;
+    if (event.key === "Home") next = tabs[0];
+    else if (event.key === "End") next = tabs.at(-1);
+    else if (SMTActorSheet.TAB_KEYS[event.key]) next = tabs[(at + SMTActorSheet.TAB_KEYS[event.key] + tabs.length) % tabs.length];
+    if (!next) return;
+    event.preventDefault();
+    this.changeTab(next.dataset.tab, next.dataset.group, { event, navElement: next });
+    next.focus();
+  }
+
+  _onRender(context, options) {
+    super._onRender?.(context, options);
+    this.#syncTabs();
+    const list = this.element.querySelector('[role="tablist"]');
+    if (list && !list.dataset.smtKeys) {
+      list.dataset.smtKeys = "1";
+      list.addEventListener("keydown", event => this.#onTabKey(event));
+    }
+  }
+
+  // A sheet the user cannot edit disables every form control; the section tabs only
+  // navigate, so observers keep them.
+  _toggleDisabled(disabled) {
+    super._toggleDisabled(disabled);
+    for (const button of this.element?.querySelectorAll('[role="tab"][data-action="switchTab"]') ?? []) button.disabled = false;
+  }
+
   static async #changeSubclassSkillRows(event, target) {
     const actor = this.document;
     if (actor.type !== "human" || target.dataset.subclass !== actor.system.subclass) return;

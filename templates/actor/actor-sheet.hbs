@@ -72,34 +72,34 @@
     </div>
   </header>
 
-  {{!-- Navigation Tabs. Buttons, so keyboard users reach them; core's changeTab sets
-        aria-pressed on button tabs. --}}
-  <nav class="sheet-tabs tabs" data-group="primary" aria-label="{{localize 'SMT.UI.SheetSections'}}">
-    <button type="button" class="item {{#if (eq activeTab 'combat')}}active{{/if}}" data-tab="combat" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-combat" aria-pressed="{{#if (eq activeTab 'combat')}}true{{else}}false{{/if}}">{{localize "SMT.Tab.Combat"}}</button>
-    <button type="button" class="item {{#if (eq activeTab 'skills')}}active{{/if}}" data-tab="skills" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-skills" aria-pressed="{{#if (eq activeTab 'skills')}}true{{else}}false{{/if}}">{{localize "SMT.Tab.Skills"}}</button>
+  {{!-- Navigation tabs: a tablist of tab buttons. Only the active tab is in the Tab
+        order; arrow keys, Home and End move between tabs (the sheet class binds them). --}}
+  <nav class="sheet-tabs tabs" data-group="primary" role="tablist" aria-label="{{localize 'SMT.UI.SheetSections'}}">
+    <button type="button" class="item {{#if (eq activeTab 'combat')}}active{{/if}}" id="{{rootId}}-tabbtn-combat" role="tab" data-tab="combat" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-combat" aria-selected="{{#if (eq activeTab 'combat')}}true{{else}}false{{/if}}" tabindex="{{#if (eq activeTab 'combat')}}0{{else}}-1{{/if}}">{{localize "SMT.Tab.Combat"}}</button>
+    <button type="button" class="item {{#if (eq activeTab 'skills')}}active{{/if}}" id="{{rootId}}-tabbtn-skills" role="tab" data-tab="skills" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-skills" aria-selected="{{#if (eq activeTab 'skills')}}true{{else}}false{{/if}}" tabindex="{{#if (eq activeTab 'skills')}}0{{else}}-1{{/if}}">{{localize "SMT.Tab.Skills"}}</button>
     {{#if showMagatama}}
-      <button type="button" class="item {{#if (eq activeTab 'magatama')}}active{{/if}}" data-tab="magatama" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-magatama" aria-pressed="{{#if (eq activeTab 'magatama')}}true{{else}}false{{/if}}">{{localize "SMT.Tab.Magatama"}}</button>
+      <button type="button" class="item {{#if (eq activeTab 'magatama')}}active{{/if}}" id="{{rootId}}-tabbtn-magatama" role="tab" data-tab="magatama" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-magatama" aria-selected="{{#if (eq activeTab 'magatama')}}true{{else}}false{{/if}}" tabindex="{{#if (eq activeTab 'magatama')}}0{{else}}-1{{/if}}">{{localize "SMT.Tab.Magatama"}}</button>
     {{/if}}
     {{#if showGear}}
-      <button type="button" class="item {{#if (eq activeTab 'gear')}}active{{/if}}" data-tab="gear" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-gear" aria-pressed="{{#if (eq activeTab 'gear')}}true{{else}}false{{/if}}">{{localize "SMT.Tab.Gear"}}</button>
+      <button type="button" class="item {{#if (eq activeTab 'gear')}}active{{/if}}" id="{{rootId}}-tabbtn-gear" role="tab" data-tab="gear" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-gear" aria-selected="{{#if (eq activeTab 'gear')}}true{{else}}false{{/if}}" tabindex="{{#if (eq activeTab 'gear')}}0{{else}}-1{{/if}}">{{localize "SMT.Tab.Gear"}}</button>
     {{/if}}
-    <button type="button" class="item {{#if (eq activeTab 'inventory')}}active{{/if}}" data-tab="inventory" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-inventory" aria-pressed="{{#if (eq activeTab 'inventory')}}true{{else}}false{{/if}}">{{localize "SMT.Tab.Inventory"}}</button>
-    <button type="button" class="item {{#if (eq activeTab 'effects')}}active{{/if}}" data-tab="effects" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-effects" aria-pressed="{{#if (eq activeTab 'effects')}}true{{else}}false{{/if}}">{{localize "SMT.Tab.Effects"}}</button>
-    <button type="button" class="item {{#if (eq activeTab 'bio')}}active{{/if}}" data-tab="bio" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-bio" aria-pressed="{{#if (eq activeTab 'bio')}}true{{else}}false{{/if}}">{{localize "SMT.Tab.Bio"}}</button>
+    <button type="button" class="item {{#if (eq activeTab 'inventory')}}active{{/if}}" id="{{rootId}}-tabbtn-inventory" role="tab" data-tab="inventory" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-inventory" aria-selected="{{#if (eq activeTab 'inventory')}}true{{else}}false{{/if}}" tabindex="{{#if (eq activeTab 'inventory')}}0{{else}}-1{{/if}}">{{localize "SMT.Tab.Inventory"}}</button>
+    <button type="button" class="item {{#if (eq activeTab 'effects')}}active{{/if}}" id="{{rootId}}-tabbtn-effects" role="tab" data-tab="effects" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-effects" aria-selected="{{#if (eq activeTab 'effects')}}true{{else}}false{{/if}}" tabindex="{{#if (eq activeTab 'effects')}}0{{else}}-1{{/if}}">{{localize "SMT.Tab.Effects"}}</button>
+    <button type="button" class="item {{#if (eq activeTab 'bio')}}active{{/if}}" id="{{rootId}}-tabbtn-bio" role="tab" data-tab="bio" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-bio" aria-selected="{{#if (eq activeTab 'bio')}}true{{else}}false{{/if}}" tabindex="{{#if (eq activeTab 'bio')}}0{{else}}-1{{/if}}">{{localize "SMT.Tab.Bio"}}</button>
   </nav>
 
   {{!-- Tab Content --}}
   <section class="sheet-body">
 
     {{!-- COMBAT TAB --}}
-    <div class="tab combat {{#if (eq activeTab 'combat')}}active{{/if}}" id="{{rootId}}-tab-combat" data-tab="combat" data-group="primary">
+    <div class="tab combat {{#if (eq activeTab 'combat')}}active{{/if}}" id="{{rootId}}-tab-combat" role="tabpanel" aria-labelledby="{{rootId}}-tabbtn-combat" data-tab="combat" data-group="primary">
       {{> "systems/smt-rpg/templates/actor/partials/combat.hbs"}}
       {{> "systems/smt-rpg/templates/actor/partials/stats.hbs"}}
       {{> "systems/smt-rpg/templates/actor/partials/affinities.hbs"}}
     </div>
 
     {{!-- SKILLS TAB --}}
-    <div class="tab skills {{#if (eq activeTab 'skills')}}active{{/if}}" id="{{rootId}}-tab-skills" data-tab="skills" data-group="primary">
+    <div class="tab skills {{#if (eq activeTab 'skills')}}active{{/if}}" id="{{rootId}}-tab-skills" role="tabpanel" aria-labelledby="{{rootId}}-tabbtn-skills" data-tab="skills" data-group="primary">
       {{> "systems/smt-rpg/templates/actor/partials/skills.hbs"}}
       {{#if showManualSubclassSkills}}
       <fieldset class="subclass-schedule">
@@ -118,7 +118,7 @@
 
     {{!-- MAGATAMA TAB (Fiend only) --}}
     {{#if showMagatama}}
-    <div class="tab magatama {{#if (eq activeTab 'magatama')}}active{{/if}}" id="{{rootId}}-tab-magatama" data-tab="magatama" data-group="primary">
+    <div class="tab magatama {{#if (eq activeTab 'magatama')}}active{{/if}}" id="{{rootId}}-tab-magatama" role="tabpanel" aria-labelledby="{{rootId}}-tabbtn-magatama" data-tab="magatama" data-group="primary">
       <div class="list-actions">
         <button type="button" class="add-item-btn" data-action="createItem" data-type="magatama"><i class="fas fa-plus" inert></i> {{localize "SMT.AddMagatama"}}</button>
       </div>
@@ -161,7 +161,7 @@
 
     {{!-- Gear may be carried by all classes; only humans can equip it. --}}
     {{#if showGear}}
-    <div class="tab gear {{#if (eq activeTab 'gear')}}active{{/if}}" id="{{rootId}}-tab-gear" data-tab="gear" data-group="primary">
+    <div class="tab gear {{#if (eq activeTab 'gear')}}active{{/if}}" id="{{rootId}}-tab-gear" role="tabpanel" aria-labelledby="{{rootId}}-tabbtn-gear" data-tab="gear" data-group="primary">
       {{#if isFiend}}
       <p class="hint">{{localize "SMT.Gear.FiendHeldNotice"}}</p>
       {{else}}
@@ -203,7 +203,7 @@
     {{/if}}
 
     {{!-- INVENTORY TAB --}}
-    <div class="tab inventory {{#if (eq activeTab 'inventory')}}active{{/if}}" id="{{rootId}}-tab-inventory" data-tab="inventory" data-group="primary">
+    <div class="tab inventory {{#if (eq activeTab 'inventory')}}active{{/if}}" id="{{rootId}}-tab-inventory" role="tabpanel" aria-labelledby="{{rootId}}-tabbtn-inventory" data-tab="inventory" data-group="primary">
       {{#if isDemon}}{{#if isGM}}<label class="smt-check-label"><input type="checkbox" data-action="toggleItemPermission" {{checked itemUseAllowed}} /> {{localize "SMT.ItemUsePermission"}}</label>{{/if}}{{/if}}
       <div class="list-actions">
         <button type="button" class="add-item-btn" data-action="pickupItem"><i class="fas fa-hand" inert></i> {{localize "SMT.Inventory.Pickup"}}</button>
@@ -249,12 +249,12 @@
     </div>
 
     {{!-- EFFECTS TAB --}}
-    <div class="tab effects {{#if (eq activeTab 'effects')}}active{{/if}}" id="{{rootId}}-tab-effects" data-tab="effects" data-group="primary">
+    <div class="tab effects {{#if (eq activeTab 'effects')}}active{{/if}}" id="{{rootId}}-tab-effects" role="tabpanel" aria-labelledby="{{rootId}}-tabbtn-effects" data-tab="effects" data-group="primary">
       {{> "systems/smt-rpg/templates/actor/partials/effects.hbs"}}
     </div>
 
     {{!-- BIO TAB --}}
-    <div class="tab bio {{#if (eq activeTab 'bio')}}active{{/if}}" id="{{rootId}}-tab-bio" data-tab="bio" data-group="primary">
+    <div class="tab bio {{#if (eq activeTab 'bio')}}active{{/if}}" id="{{rootId}}-tab-bio" role="tabpanel" aria-labelledby="{{rootId}}-tabbtn-bio" data-tab="bio" data-group="primary">
       {{#if isDemon}}
       <div class="npc-behavior">
         <h3>{{localize "SMT.Behavior"}}</h3>
