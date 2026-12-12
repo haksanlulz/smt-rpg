@@ -1529,3 +1529,14 @@ SMT.fusion.mitamaFatePenalty = 1;
 SMT.fusion.evolutionInherited = 2;
 SMT.fusion.manifestInheritanceDivisor = 10;
 SMT.fusion.sacrificeGrowth = { levels: 10, all: 1, favored: 3, chosen: 2 };
+
+// Shop services (pp.119-120), read by helpers/shop-services.mjs. Fountain prices are the
+// printed defaults; a heal spot may offer fewer services or change the price (p.119).
+// The book gives no HP for a Fountain revival: the character returns at 1 HP, as with
+// the Revival Bead (p.116), and buys any further HP at the HP rate.
+SMT.shopServices = {
+  fountain: { hp: 1, mp: 2, revive: 400, curse: 400, ailment: 100 },
+  reviveHp: 1,
+  skillRecord: 200,
+  skillRelearnPerLevel: 200
+};

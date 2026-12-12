@@ -9,6 +9,7 @@ import { ITEM_PAGES, GEAR_PAGE, parseGearItems, verifyGearItems } from "./gear-p
 import { CHARACTER_PAGES, parseCharacterOptions } from "./character-parse.mjs";
 import { STARTER_DEMON_PAGE, parseStarterDemons } from "./starter-parse.mjs";
 import { LEVEL_EVENT_PAGES, parseLevelEvents } from "./level-event-parse.mjs";
+import { EXCHANGE_PAGES, parseGemExchange } from "./exchange-parse.mjs";
 
 // PDF page indices (printed page + offset) every parser below reads.
 export function importPageIndices() {
@@ -23,6 +24,7 @@ export function importPageIndices() {
   for (const p of CHARACTER_PAGES) indices.push(p + PRINTED_OFFSET);
   indices.push(STARTER_DEMON_PAGE + PRINTED_OFFSET);
   for (const p of LEVEL_EVENT_PAGES) indices.push(p + PRINTED_OFFSET);
+  for (const p of EXCHANGE_PAGES) indices.push(p + PRINTED_OFFSET);
   return indices;
 }
 
@@ -38,12 +40,14 @@ export function parseAndVerify(pages) {
   characterOptions.starterDemons = starterDemons;
   const { options: levelEvents, errs: eventErrs } = parseLevelEvents(pages);
   characterOptions.levelEvents = levelEvents;
+  const { exchange: gemExchange, errs: exchangeErrs } = parseGemExchange(pages);
+  characterOptions.gemExchange = gemExchange;
 
   const dv = verifyDemons(demons);
   const mv = verifyMagatama(magatama);
   const sv = verifySkillList(skills, demons, magatama, junk);
   const gv = verifyGearItems(consumables, gear, gearTableErrs);
-  const errs = [...dv.errs, ...tableErrs, ...mv.errs, ...sv.errs, ...gv.errs, ...characterErrs, ...starterErrs, ...eventErrs];
+  const errs = [...dv.errs, ...tableErrs, ...mv.errs, ...sv.errs, ...gv.errs, ...characterErrs, ...starterErrs, ...eventErrs, ...exchangeErrs];
   const warns = [...dv.warns, ...mv.warns, ...sv.warns, ...gv.warns];
   return { demons, magatama, ignored, skills, junk, consumables, gear, characterOptions, errs, warns };
 }
