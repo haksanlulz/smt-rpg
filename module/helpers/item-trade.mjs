@@ -66,8 +66,10 @@ export async function tradeItem({ actor, mode, packId, itemId, quantity = 1, app
         warn("SMT.Shop.Failed"); return false;
       }
     }
-    const summary = game.i18n.format(mode === "buy" ? "SMT.Shop.Purchased" : "SMT.Shop.Sold",
-      { actor: actor.name, item: item.name, quantity, cost });
+    // The receipt counts lots, the unit the price is quoted in; a lot of more than one
+    // item names its size and the total, so two ten-bullet lots never read as two bullets.
+    const key = (mode === "buy" ? "SMT.Shop.Purchased" : "SMT.Shop.Sold") + (lot > 1 ? "Lots" : "");
+    const summary = game.i18n.format(key, { actor: actor.name, item: item.name, quantity, lot, units, cost });
     await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor }),
       content: `<p>${foundry.utils.escapeHTML(summary)}</p>` }).catch(() => warn("SMT.Shop.NoticeFailed"));
     return true;

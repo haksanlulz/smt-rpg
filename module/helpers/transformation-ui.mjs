@@ -16,7 +16,7 @@ export async function chooseInheritance({ payload, initial, candidates, allowed,
     + options.map(item => `<label><input type="checkbox" name="skill" value="${esc(item.name)}">${esc(item.name)}</label>`).join("<br>")
     + (options.some(item => /^wing buffet$/i.test(item.name)) ? `<p><label><input type="checkbox" name="hasWings">${loc("SMT.Transform.HasWings")}</label></p>` : "");
   return foundry.applications.api.DialogV2.prompt({
-    window: { title: loc("SMT.Transform.Inheritance") }, content,
+    window: { title: loc("SMT.Transform.Inheritance") }, classes: ["smt-scroll-dialog"], content,
     ok: { label: loc("SMT.Transform.Confirm"), callback: (_e, button) => ({
       names: [...button.form.querySelectorAll('[name="skill"]:checked')].map(input => input.value),
       hasWings: !!button.form.elements.hasWings?.checked

@@ -2,6 +2,7 @@ import { SMT } from "../config.mjs";
 import SMTBaseActorSheet from "./base-actor-sheet.mjs";
 import { hasPendingLevelEvent } from "../helpers/level-events.mjs";
 import { humanClassSchedule } from "../helpers/character-creation.mjs";
+import { applyPendingFocus, focusAfterRender } from "./row-focus.mjs";
 
 export default class SMTActorSheet extends SMTBaseActorSheet {
 
@@ -164,6 +165,7 @@ export default class SMTActorSheet extends SMTBaseActorSheet {
   _onRender(context, options) {
     super._onRender?.(context, options);
     this.#syncTabs();
+    applyPendingFocus(this);
     const list = this.element.querySelector('[role="tablist"]');
     if (list && !list.dataset.smtKeys) {
       list.dataset.smtKeys = "1";
@@ -184,11 +186,15 @@ export default class SMTActorSheet extends SMTBaseActorSheet {
     const schedule = humanClassSchedule(actor);
     if (!this.isEditable || schedule.imported) return;
     const rows = schedule.rows.map(row => ({...row}));
-    if (target.dataset.action === "addSubclassSkill") rows.push({name: "", level: 1});
-    else {
+    const field = i => `[name="system.subclassSkills.${actor.system.subclass}.${i}.name"]`;
+    if (target.dataset.action === "addSubclassSkill") {
+      rows.push({name: "", level: 1});
+      focusAfterRender(this, field(rows.length - 1));
+    } else {
       const index = Number(target.dataset.index);
       if (!Number.isInteger(index) || index < 0 || index >= rows.length) return;
       rows.splice(index, 1);
+      focusAfterRender(this, field(index), field(index - 1), `[id="${this.id}-add-subclass-skill"]`);
     }
     await actor.update({[`system.subclassSkills.${actor.system.subclass}`]: rows});
   }

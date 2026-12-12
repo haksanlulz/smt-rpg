@@ -24,10 +24,11 @@ export async function openCooldownDialog() {
   return grantScenarioExp(members.filter(actor => ids.includes(actor.id)), { partyLevel, session });
 }
 
-export async function openPartyDialog() {
+export async function openPartyDialog({ members: pendingMembers = null } = {}) {
   const state = partyState();
+  const checkedIds = pendingMembers ?? state.memberIds;
   const actors = game.actors.filter(a => ["fiend", "human", "demon"].includes(a.type));
-  const members = actors.map(a => '<label><input type="checkbox" name="member" value="' + esc(a.id) + '" ' + (state.memberIds.includes(a.id) ? "checked" : "") + (game.user.isGM ? "" : " disabled") + ">" + esc(a.name) + "</label>").join("");
+  const members = actors.map(a => '<label><input type="checkbox" name="member" value="' + esc(a.id) + '" ' + (checkedIds.includes(a.id) ? "checked" : "") + (game.user.isGM ? "" : " disabled") + ">" + esc(a.name) + "</label>").join("");
   const cards = state.cards.map(c => [c.id, c.name + " (" + c.actorData.system.level + ")"]);
   const records = Object.entries(state.records).map(([key, c]) => [key, c.name + " — " + reconstructionPrice(c.actorData.system.level)]);
   const content = "<h3>" + loc("SMT.Party.Members") + '</h3><div class="smt-party-members">' + members + "</div>"
@@ -38,7 +39,7 @@ export async function openPartyDialog() {
     + "<p>" + loc("SMT.Kagutsuchi.Phase") + ": " + game.settings.get("smt-rpg", "kagutsuchiPhase") + "</p>";
   const actions = game.user.isGM ? ["save", "record", "reconstruct", "view", "discard", "fuse", "manifest", "evolve", "nextScene", "randomPhase", "sudden", "buildEncounter", "reason", "cooldown", "close"] : ["view", "reason", "close"];
   const result = await foundry.applications.api.DialogV2.wait({
-    classes: ["smt-party-dialog"], position: { width: 760 },
+    classes: ["smt-party-dialog", "smt-scroll-dialog"], position: { width: 760 },
     window: { title: loc("SMT.Party.Title") }, content,
     buttons: actions.map(action => ({ action, label: loc("SMT.Party.Action." + action), callback: (_e, b) => ({
       action, card: b.form.elements.card?.value, record: b.form.elements.record?.value, payer: b.form.elements.payer?.value,
@@ -59,7 +60,15 @@ export async function openPartyDialog() {
     if (result.action === "save") await setPartyMembers(result.members);
     if (result.action === "record") await recordDemonCard(result.card);
     if (result.action === "reconstruct") await reconstructCard(result.record, game.actors.get(result.payer));
-    if (result.action === "discard") await consumeDemonCards([result.card]);
+    if (result.action === "discard") {
+      const card = state.cards.find(c => c.id === result.card);
+      const sure = card && await foundry.applications.api.DialogV2.confirm({
+        window: { title: loc("SMT.Party.Action.discard") },
+        content: "<p>" + foundry.utils.escapeHTML(game.i18n.format("SMT.Party.DiscardConfirm", { name: card.name })) + "</p>",
+        rejectClose: false
+      });
+      if (sure) await consumeDemonCards([result.card]);
+    }
     if (result.action === "view") {
       const card = state.cards.find(c => c.id === result.card);
       if (card) new CONFIG.Actor.documentClass(card.actorData).sheet.render(true);
@@ -83,5 +92,8 @@ export async function openPartyDialog() {
       await showEncounterBuilder();
     }
   } catch (error) { ui.notifications.warn(loc(error.message)); }
-  return openPartyDialog();
+  // Unsaved member ticks survive the other actions; only Save writes them.
+  const unsaved = game.user.isGM && result.action !== "save"
+    && [...result.members].sort().join() !== [...partyState().memberIds].sort().join();
+  return openPartyDialog({ members: unsaved ? result.members : null });
 }

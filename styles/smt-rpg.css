@@ -280,7 +280,8 @@
 /* ---- Combat Resources ---- */
 .combat-resources {
   display: flex;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 8px 16px;
   margin-bottom: 12px;
 }
 
@@ -660,9 +661,12 @@
 .effect-label img {
   border: none;
 }
-.effect-row.disabled {
-  opacity: 0.45;
+.effect-row.disabled > th,
+.effect-row.disabled > td:not(.item-controls) {
+  color: var(--smt-text-dim);
+  font-style: italic;
 }
+.effect-row.disabled .effect-label img { opacity: 0.5; }
 .effect-row.buff > :first-child { box-shadow: inset 3px 0 var(--smt-success); }
 .effect-row.debuff > :first-child { box-shadow: inset 3px 0 var(--smt-failure); }
 .effect-row.concentrate > :first-child,
@@ -1745,7 +1749,10 @@ button.condition-pip.ailment-save:hover {
   height: 100%;
   width: 0%;
   background: var(--smt-accent);
-  transition: width 120ms linear;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .smt-importer-bar { transition: width 120ms linear; }
 }
 
 .smt-importer-status {
@@ -1818,7 +1825,11 @@ button.condition-pip.ailment-save:hover {
   border: 2px solid var(--smt-text-dim);
   cursor: pointer;
   position: relative;
-  transition: border-color 80ms linear, background-color 80ms linear;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .smt-rpg input[type="checkbox"],
+  .smt-rpg input[type="radio"] { transition: border-color 80ms linear, background-color 80ms linear; }
 }
 
 .smt-rpg input[type="checkbox"] { border-radius: 3px; }
@@ -1880,6 +1891,12 @@ button.condition-pip.ailment-save:hover {
   transform: translate(-50%, -50%);
 }
 
+@media (forced-colors: active) {
+  .smt-rpg input[type="checkbox"]:checked { forced-color-adjust: none; background: Highlight; border-color: Highlight; }
+  .smt-rpg input[type="checkbox"]:checked::after { border-color: HighlightText; }
+  .smt-rpg input[type="radio"]:checked::after { forced-color-adjust: none; background: CanvasText; }
+}
+
 .smt-rpg input[type="checkbox"]:disabled,
 .smt-rpg input[type="radio"]:disabled {
   opacity: 0.4;
@@ -1917,5 +1934,22 @@ button.condition-pip.ailment-save:hover {
 .smt-talk-controls summary:focus-visible { outline: 2px solid var(--smt-accent-text); }
 .smt-talk-controls label { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.25rem; }
 .smt-talk-controls input { flex: 1; min-width: 0; }
+
+/* A wide table scrolls inside its own keyboard-reachable region, not the whole sheet;
+   the name column stays in view while the rest scrolls. */
+.smt-table-scroll {
+  overflow-x: auto;
+  max-inline-size: 100%;
+  container-type: inline-size;
+}
+.smt-table-scroll:focus-visible {
+  outline: 2px solid var(--smt-accent);
+  outline-offset: 2px;
+}
+.smt-table-scroll .items-table tbody th[scope="row"] {
+  position: sticky;
+  inset-inline-start: 0;
+  background: var(--smt-bg);
+}
 
 } /* @layer system */

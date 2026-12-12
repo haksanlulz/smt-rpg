@@ -111,7 +111,7 @@
           <button type="button" class="item-control" data-action="removeSubclassSkill" data-index="{{idx}}" data-subclass="{{@root.system.subclass}}" aria-label="{{localize 'SMT.RemoveSkillRow'}}" data-tooltip="{{localize 'SMT.RemoveSkillRow'}}"><i class="fas fa-trash" inert></i></button>
         </div>
         {{/each}}
-        <button type="button" class="add-item-btn" data-action="addSubclassSkill" data-subclass="{{system.subclass}}"><i class="fas fa-plus" inert></i> {{localize "SMT.AddSkillRow"}}</button>
+        <button type="button" class="add-item-btn" id="{{@root.rootId}}-add-subclass-skill" data-action="addSubclassSkill" data-subclass="{{system.subclass}}"><i class="fas fa-plus" inert></i> {{localize "SMT.AddSkillRow"}}</button>
       </fieldset>
       {{/if}}
     </div>
@@ -140,9 +140,10 @@
             {{!-- The whole cell is the hit target, not just the ~15px control. The group name
                   is per-sheet and outside the form's fields, so it groups the radios without
                   being submitted. --}}
-            <label class="smt-active-toggle">
-              <input type="radio" name="{{@root.rootId}}-active-magatama" form="{{@root.rootId}}-no-form" data-action="activateMagatama" value="{{mag._id}}" {{#unless mag.isIngested}}disabled{{/unless}}
+            <label class="smt-active-toggle" {{#unless mag.isIngested}}data-tooltip="{{localize 'SMT.Magatama.MustIngest'}}"{{/unless}}>
+              <input type="radio" name="{{@root.rootId}}-active-magatama" form="{{@root.rootId}}-no-form" data-action="activateMagatama" value="{{mag._id}}" {{#unless mag.isIngested}}disabled aria-describedby="{{@root.rootId}}-must-ingest-{{mag._id}}"{{/unless}}
                 {{#if (eq mag._id ../system.activeMagatama)}}checked{{/if}} aria-label="{{localize 'SMT.UI.ActiveOf' name=mag.name}}" />
+              {{#unless mag.isIngested}}<span class="smt-visually-hidden" id="{{@root.rootId}}-must-ingest-{{mag._id}}">{{localize "SMT.Magatama.MustIngest"}}</span>{{/unless}}
             </label>
           </td>
           <td class="item-controls">
@@ -231,7 +232,7 @@
           <th scope="row" class="item-name"><button type="button" class="smt-link" data-action="viewItem">{{item.name}}</button></th>
           <td>{{localize (lookup @root.consumableTypeLabels item.system.consumableType)}}</td>
           <td>
-            <input type="number" value="{{item.system.quantity}}" data-quantity-input min="0" aria-label="{{localize 'SMT.UI.QuantityOf' name=item.name}}" />
+            <input type="number" id="{{@root.rootId}}-qty-{{item._id}}" value="{{item.system.quantity}}" data-quantity-input min="0" aria-label="{{localize 'SMT.UI.QuantityOf' name=item.name}}" />
           </td>
           <td class="item-controls">
             <button type="button" class="item-control" data-action="useItem" aria-label="{{localize 'SMT.ItemControl.Use'}}" data-tooltip="{{localize 'SMT.ItemControl.Use'}}"><i class="fas fa-flask" inert></i></button>
@@ -297,38 +298,38 @@
       </div>
       {{/if}}
       <div class="bio-fields">
-        <div class="form-group full-width">
-          <span class="field-label">{{localize "SMT.Background"}} 1</span>
+        <div class="form-group full-width" role="group" aria-labelledby="{{rootId}}-bio-background1">
+          <span class="field-label" id="{{rootId}}-bio-background1">{{localize "SMT.Background"}} 1</span>
           <div class="smt-editor-frame">
             <prose-mirror name="system.background1" value="{{system.background1}}" button="true" toggled="false">{{{enriched.background1}}}</prose-mirror>
           </div>
         </div>
-        <div class="form-group full-width">
-          <span class="field-label">{{localize "SMT.Background"}} 2</span>
+        <div class="form-group full-width" role="group" aria-labelledby="{{rootId}}-bio-background2">
+          <span class="field-label" id="{{rootId}}-bio-background2">{{localize "SMT.Background"}} 2</span>
           <div class="smt-editor-frame">
             <prose-mirror name="system.background2" value="{{system.background2}}" button="true" toggled="false">{{{enriched.background2}}}</prose-mirror>
           </div>
         </div>
-        <div class="form-group full-width">
-          <span class="field-label">{{localize "SMT.Goal"}}</span>
+        <div class="form-group full-width" role="group" aria-labelledby="{{rootId}}-bio-goal">
+          <span class="field-label" id="{{rootId}}-bio-goal">{{localize "SMT.Goal"}}</span>
           <div class="smt-editor-frame">
             <prose-mirror name="system.goal" value="{{system.goal}}" button="true" toggled="false">{{{enriched.goal}}}</prose-mirror>
           </div>
         </div>
-        <div class="form-group full-width">
-          <span class="field-label">{{localize "SMT.Contacts"}}</span>
+        <div class="form-group full-width" role="group" aria-labelledby="{{rootId}}-bio-contacts">
+          <span class="field-label" id="{{rootId}}-bio-contacts">{{localize "SMT.Contacts"}}</span>
           <div class="smt-editor-frame">
             <prose-mirror name="system.contacts" value="{{system.contacts}}" button="true" toggled="false">{{{enriched.contacts}}}</prose-mirror>
           </div>
         </div>
-        <div class="form-group full-width">
-          <span class="field-label">{{localize "SMT.Bonds"}}</span>
+        <div class="form-group full-width" role="group" aria-labelledby="{{rootId}}-bio-bonds">
+          <span class="field-label" id="{{rootId}}-bio-bonds">{{localize "SMT.Bonds"}}</span>
           <div class="smt-editor-frame">
             <prose-mirror name="system.bonds" value="{{system.bonds}}" button="true" toggled="false">{{{enriched.bonds}}}</prose-mirror>
           </div>
         </div>
-        <div class="form-group full-width">
-          <span class="field-label">{{localize "SMT.Notes"}}</span>
+        <div class="form-group full-width" role="group" aria-labelledby="{{rootId}}-bio-notes">
+          <span class="field-label" id="{{rootId}}-bio-notes">{{localize "SMT.Notes"}}</span>
           <div class="smt-editor-frame large">
             <prose-mirror name="system.notes" value="{{system.notes}}" button="true" toggled="false">{{{enriched.notes}}}</prose-mirror>
           </div>

@@ -41,7 +41,9 @@ export async function prepareAttackPlan(actor, tn, { label, autoSuccess = false,
   if (fateShiftedTn(0, direction) === null) return null;
   const boosted = applyStunHitCap(actor, tn + points * fateShiftedTn(0, direction));
   const plan = multiActionPlan(boosted);
-  const parts = noMultiAction ? 1 : Math.min(Math.max(1, Math.floor(Number(selected?.parts) || 1)), plan.actions);
+  const asked = noMultiAction ? 1 : Math.max(1, Math.floor(Number(selected?.parts) || 1));
+  const parts = Math.min(asked, noMultiAction ? 1 : plan.actions);
+  if (parts < asked) ui.notifications.warn(game.i18n.format("SMT.MultiAction.Reduced", { asked, parts, tn: boosted }));
   if (points && !await spendFate(payer, points)) return null;
   return { tn: multiActionTn(boosted, parts), parts };
 }
@@ -330,7 +332,35 @@ export function registerCombatSequenceControls() {
     if (!action) return;
     const button = document.createElement("button"); button.type = "button"; button.dataset.action = action;
     button.textContent = game.i18n.localize(label);
+    const container = html.querySelector(".smt-roll");
+    if (action === "advanceAttackSequence" && sequenceHasPending(message.id)) {
+      button.disabled = true;
+      const note = document.createElement("p");
+      note.className = "sequence-note";
+      note.id = `smt-sequence-note-${message.id}`;
+      note.textContent = game.i18n.localize("SMT.Combat.ResolvePending");
+      button.setAttribute("aria-describedby", note.id);
+      container?.append(button, note);
+      return;
+    }
     button.addEventListener("click", async () => { const { runRelayed } = await import("./socket.mjs"); await runRelayed(action, { messageId: message.id }); });
-    html.querySelector(".smt-roll")?.append(button);
+    container?.append(button);
   });
+  Hooks.on("updateChatMessage", message => {
+    const ancestors = [];
+    let parentId = sequenceParentId(message);
+    while (parentId && !ancestors.some(m => m.id === parentId)) {
+      const parent = game.messages.get(parentId);
+      if (!parent) break;
+      ancestors.push(parent);
+      parentId = sequenceParentId(parent);
+    }
+    if (ancestors.length) refreshSequenceControls(ancestors);
+  });
+}
+
+function sequenceParentId(message) {
+  return message.getFlag("smt-rpg", "attackData")?.checkMessageId
+    ?? message.getFlag("smt-rpg", "counterData")?.parentCheckId
+    ?? message.getFlag("smt-rpg", "checkData")?.sequence?.parentCheckId ?? null;
 }

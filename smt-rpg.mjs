@@ -389,7 +389,8 @@ async function _bindFleeStrikeButtons(message, html) {
       event.preventDefault();
       btn.disabled = true;
       const { takeFleeStrike } = await import("./module/helpers/flee.mjs");
-      await takeFleeStrike(message, index);
+      const strike = await takeFleeStrike(message, index);
+      if (!strike) btn.disabled = !!message.getFlag("smt-rpg", "fleeStrikes")?.strikers?.[index]?.taken;
     });
   }
 }
@@ -929,7 +930,11 @@ async function _bindFateDamageButtons(message, html) {
 // a GM may take it up, and the offer is declined simply by never clicking.
 async function _bindCounterButton(message, html) {
   const counterData = message.getFlag("smt-rpg", "counterData");
-  if (!counterData || counterData.resolved) return;
+  if (!counterData) return;
+  if (counterData.resolved) {
+    html.querySelectorAll(".counter-offer .card-buttons, .counter-offer .counter-note").forEach(el => el.remove());
+    return;
+  }
   const { getActorFromTokenUuid } = await import("./module/helpers/combat.mjs");
   const btn = html.querySelector('[data-action="counterAttack"]');
   if (!btn) return;

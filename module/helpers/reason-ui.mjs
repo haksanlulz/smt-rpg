@@ -24,7 +24,14 @@ export async function openReasonDialog() {
       action, actor: b.form.elements.actor.value, faction: b.form.elements.faction.value.trim(),
       himorogi: b.form.elements.himorogi.value, effect: b.form.elements.effect.value, message: b.form.elements.message.value,
       god: b.form.elements.god.value, holy: b.form.elements.holy.checked, magatsuhi: Number(b.form.elements.magatsuhi.value)
-    }) })), rejectClose: false
+    }) })), rejectClose: false,
+    render: (_event, dialog) => {
+      const select = dialog.element.querySelector('[name="himorogi"]'), stored = dialog.element.querySelector('[name="magatsuhi"]');
+      select?.addEventListener("change", () => {
+        const chosen = state.himorogi.find(h => h.id === select.value);
+        if (chosen && stored) stored.value = chosen.magatsuhi;
+      });
+    }
   }).catch(() => null);
   if (!result || result.action === "close") return;
   const actor = game.actors.get(result.actor);

@@ -39,6 +39,7 @@ export async function showEncounterBuilder() {
   }).catch(() => null);
   if (!result) return null;
   const candidates = result.indices.map(i => roster[i]).filter(Boolean);
+  if (!candidates.length) { ui.notifications.warn(loc("SMT.Encounter.NoneSelected")); return []; }
   const partySize = activePartyActors().length;
   const chosen = result.group === "mixed" ? buildMixedGroup(candidates, { partySize }) : buildWeakGroup(candidates, { partySize });
   const created = [];

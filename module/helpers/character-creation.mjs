@@ -239,17 +239,21 @@ async function initializeCharacterChoices(actor) {
   // equipment or Magatama bonuses. A single allocation dialog handles high levels.
   if (actor.type !== "demon" && level > 1) {
     const stats = Object.keys(CONFIG.SMT.stats);
-    const allocation = await foundry.applications.api.DialogV2.prompt({
-      window: { title: localize("SMT.Creation.StatAllocation") },
-      content: `<p>${formatText("SMT.Creation.AllocatePoints", { points: level - 1 })}</p>`
-        + stats.map(stat => `<label>${localize(CONFIG.SMT.stats[stat])}<input type="number" name="${stat}" min="0" max="${40 - updates[`system.${stat}`]}" value="0"></label>`).join(""),
-      ok: { label: localize("SMT.Creation.Choose"), callback: (event, button) => Object.fromEntries(stats.map(stat => [stat, Number(button.form.elements[stat].value)])) }
-    });
-    if (!allocation) return null;
-    if (Object.values(allocation).reduce((sum, value) => sum + value, 0) !== level - 1
-      || stats.some(stat => !Number.isInteger(allocation[stat]) || allocation[stat] < 0 || allocation[stat] + updates[`system.${stat}`] > 40)) {
+    const invalid = values => Object.values(values).reduce((sum, value) => sum + value, 0) !== level - 1
+      || stats.some(stat => !Number.isInteger(values[stat]) || values[stat] < 0 || values[stat] + updates[`system.${stat}`] > 40);
+    let allocation = null, entered = {};
+    // A wrong total reopens the dialog with what was entered; only Cancel abandons creation.
+    for (;;) {
+      allocation = await foundry.applications.api.DialogV2.prompt({
+        window: { title: localize("SMT.Creation.StatAllocation") },
+        content: `<p>${formatText("SMT.Creation.AllocatePoints", { points: level - 1 })}</p>`
+          + stats.map(stat => `<label>${localize(CONFIG.SMT.stats[stat])}<input type="number" name="${stat}" min="0" max="${40 - updates[`system.${stat}`]}" value="${Number.isFinite(entered[stat]) ? entered[stat] : 0}"></label>`).join(""),
+        ok: { label: localize("SMT.Creation.Choose"), callback: (event, button) => Object.fromEntries(stats.map(stat => [stat, Number(button.form.elements[stat].value)])) }
+      }).catch(() => null);
+      if (!allocation) return null;
+      if (!invalid(allocation)) break;
       ui.notifications.warn(localize("SMT.Creation.InvalidAllocation"));
-      return null;
+      entered = allocation;
     }
     for (const stat of stats) updates[`system.${stat}`] += allocation[stat];
   }

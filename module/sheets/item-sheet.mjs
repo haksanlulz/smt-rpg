@@ -1,5 +1,6 @@
 import { SMT } from "../config.mjs";
 import { ELEMENTS, AFFINITY_CATEGORIES } from "../data/fields.mjs";
+import { applyPendingFocus, focusAfterRender } from "./row-focus.mjs";
 
 const { HandlebarsApplicationMixin } = foundry.applications.api;
 const { ItemSheetV2 } = foundry.applications.sheets;
@@ -137,6 +138,7 @@ export default class SMTItemSheet extends HandlebarsApplicationMixin(ItemSheetV2
   static async #onAddSkillRow() {
     const rows = this.document.system.skillList.map(r => ({ ...r }));
     rows.push({ skillName: "", learnLevel: 1 });
+    focusAfterRender(this, `[name="system.skillList.${rows.length - 1}.skillName"]`);
     await this.document.update({ "system.skillList": rows });
   }
 
@@ -146,6 +148,7 @@ export default class SMTItemSheet extends HandlebarsApplicationMixin(ItemSheetV2
     const rows = this.document.system.skillList
       .map(r => ({ ...r }))
       .filter((_, i) => i !== index);
+    focusAfterRender(this, `[name="system.skillList.${index}.skillName"]`, `[name="system.skillList.${index - 1}.skillName"]`, `[id="${this.id}-add-skillrow"]`);
     await this.document.update({ "system.skillList": rows });
   }
 
@@ -153,12 +156,21 @@ export default class SMTItemSheet extends HandlebarsApplicationMixin(ItemSheetV2
     const { group, index } = target.dataset;
     if (!this.isEditable || !["impress", "offend"].includes(group)) return;
     const rows = [...this.document.system.talk[group]];
-    if (index === undefined) rows.push({ speaker: "", subject: "" });
-    else {
+    const field = i => `[name="system.talk.${group}.${i}.speaker"]`;
+    if (index === undefined) {
+      rows.push({ speaker: "", subject: "" });
+      focusAfterRender(this, field(rows.length - 1));
+    } else {
       if (!/^\d+$/.test(index) || Number(index) >= rows.length) return;
       rows.splice(Number(index), 1);
+      focusAfterRender(this, field(Number(index)), field(Number(index) - 1), `[id="${this.id}-add-talk-${group}"]`);
     }
     await this.document.update({ [`system.talk.${group}`]: rows });
+  }
+
+  _onRender(context, options) {
+    super._onRender?.(context, options);
+    applyPendingFocus(this);
   }
 
   // v13+ FilePicker (replaces deprecated `new FilePicker`).

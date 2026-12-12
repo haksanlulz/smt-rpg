@@ -146,6 +146,21 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
     return takeNPCAction(this.document, { random: true });
   }
 
+  // Core opens a tooltip on pointer hover only, so a keyboard user never saw one (the stat
+  // bonus breakdown lives in one). A control that takes keyboard focus opens its tooltip too.
+  _onRender(context, options) {
+    super._onRender?.(context, options);
+    if (this.element.dataset.smtFocusTips) return;
+    this.element.dataset.smtFocusTips = "1";
+    this.element.addEventListener("focusin", event => {
+      const target = event.target.closest?.("[data-tooltip]");
+      if (target && target.matches(":focus-visible")) game.tooltip?.activate(target);
+    });
+    this.element.addEventListener("focusout", event => {
+      if (event.target.closest?.("[data-tooltip]")) game.tooltip?.deactivate();
+    });
+  }
+
   // `base` binds to the source stat so derived/magatama mutations don't round-trip on submit.
   _prepareStatEntries() {
     const sys = this.document.system;
@@ -642,7 +657,8 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
   static #onDeleteItem(event, target) {
     const itemId = target.closest("[data-item-id]")?.dataset.itemId;
     const item = this.document.items.get(itemId);
-    if (item) item.delete();
+    // A deleted item cannot be restored from the sheet, so core's confirmation runs first.
+    if (item) item.deleteDialog();
   }
 
   static #onViewItem(event, target) {
@@ -676,7 +692,8 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
     const item = this.document.items.get(itemId);
     if (item) {
       const { equipGear } = await import("../helpers/gear.mjs");
-      await equipGear(this.document, item);
+      const changed = await equipGear(this.document, item);
+      if (!changed) target.checked = !!item.system.equipped;
     }
   }
 
