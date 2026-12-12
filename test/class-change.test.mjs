@@ -31,12 +31,12 @@ const warnings = [], chat = [];
 let idSeq = 0;
 globalThis.foundry = {
   data: { operators: { ForcedReplacement } },
-  utils: { escapeHTML: String, randomID: () => `r${++idSeq}` },
+  utils: { escapeHTML: s => String(s).replace(/</g, "&lt;"), randomID: () => `r${++idSeq}` },
   applications: { api: { DialogV2: { confirm: async () => confirmAnswer } } }
 };
 globalThis.game = {
   user: { isGM: true }, combat: null,
-  i18n: { localize: k => k, format: k => k }
+  i18n: { localize: k => k, format: (k, d = {}) => k + JSON.stringify(d) }
 };
 globalThis.ui = { notifications: { warn: m => warnings.push(m), info() {} } };
 globalThis.ChatMessage = { create: async d => { chat.push(d); return d; }, getSpeaker: () => ({}) };
@@ -47,7 +47,7 @@ const { fiendSystemFromHuman, typeChangeUpdate, canBecomeFiend, HUMAN_ONLY_FIELD
 
 function makeItem(actor, id, type, system = {}) {
   const item = {
-    id, name: id, type, system: { ...system },
+    id, uuid: `Actor.h1.Item.${id}`, name: id, type, system: { ...system },
     async update(changes) { for (const [k, v] of Object.entries(changes)) this.system[k.replace("system.", "")] = v; },
     toObject() { return { _id: this.id, name: this.name, type: this.type, system: structuredClone(this.system), ownership: {}, folder: null }; }
   };
@@ -93,6 +93,7 @@ fiendSystemFromHuman(src, "x");
 ok("subclass" in src, "the human's source object is not mutated");
 
 eq(canBecomeFiend({ type: "human" }, { type: "magatama" }), true, "human + Magatama may change");
+eq(canBecomeFiend({ type: "human", system: { subclass: "manikin" } }, { type: "magatama" }), false, "p.47: a Manikin cannot use Magatama");
 for (const type of ["fiend", "demon", "npc"]) eq(canBecomeFiend({ type }, { type: "magatama" }), false, `${type} does not take the human change`);
 eq(canBecomeFiend({ type: "human" }, { type: "gear" }), false, "only a Magatama changes a human");
 
@@ -109,16 +110,17 @@ foundry.data.operators = saved;
   const actor = human();
   const mag = makeItem(actor, "mag1", "magatama", { ingested: false });
   const gun = makeItem(actor, "gun", "gear", { equipped: true, gearType: "weapon-ranged" });
-  eq(await setMagatamaIngested(actor, mag, true), true, "a human ingesting a Magatama is accepted");
+  eq(await setMagatamaIngested(actor, mag, true), false, "Gear and no scene: refused, nothing changes");
+  eq([actor.type, mag.system.ingested, actor.updates.length], ["human", false, 0], "still a human holding the Magatama");
+  ok(warnings.some(w => w.startsWith("SMT.Change.NoScene")), "and told to set the Gear down first");
+  actor.items.splice(actor.items.indexOf(gun), 1);
+  eq(await setMagatamaIngested(actor, mag, true), true, "a human with no Gear changes without a scene");
   eq(actor.type, "fiend", "and becomes a fiend");
   eq(actor.system.activeMagatama, "mag1", "with that Magatama active");
   eq(mag.system.ingested, true, "and ingested");
   eq(actor.system.level, 12, "level unchanged");
   eq(actor.system.exp, 2197, "EXP unchanged");
   ok(!("subclass" in actor.system), "no subclass on the fiend");
-  // No scene: the gear stays, unequipped, and the chat flags it.
-  eq(actor.items.find(i => i.id === "gun")?.system.equipped, false, "no scene: Gear stays on the sheet unequipped");
-  ok(chat.some(c => String(c.content).includes("SMT.Change.GearKept")), "and the chat says it must be handed on");
 }
 {
   const scene = sceneFixture();
@@ -134,6 +136,35 @@ foundry.data.operators = saved;
   eq(ground.map(r => r.itemData.name).sort(), ["sword", "vest"], "the Gear is set down on the scene, not destroyed");
   ok(ground.every(r => r.itemData.system.equipped === false && !("_id" in r.itemData)), "dropped Gear is unequipped and id-free");
   eq([ground[0]?.x, ground[0]?.y], [100, 200], "dropped where the character stands");
+}
+{
+  // A Manikin is told why, and nothing changes.
+  const actor = human();
+  actor.system.subclass = "manikin";
+  const mag = makeItem(actor, "mag1", "magatama", { ingested: false });
+  eq(await setMagatamaIngested(actor, mag, true), false, "a Manikin cannot ingest a Magatama");
+  eq([actor.type, mag.system.ingested], ["human", false], "still a Manikin");
+  ok(warnings.includes("SMT.Change.Manikin"), "and is told why");
+}
+{
+  // A failure after the Gear is down: the retry finishes without setting it down twice.
+  const scene = sceneFixture();
+  const actor = human({ scene });
+  actor.name = "<b>Hiro</b>";
+  const mag = makeItem(actor, "mag1", "magatama", { ingested: false });
+  makeItem(actor, "sword", "gear", { equipped: true });
+  const del = actor.deleteEmbeddedDocuments;
+  let fail = true;
+  actor.deleteEmbeddedDocuments = async (...a) => { if (fail) { fail = false; throw new Error("delete failed"); } return del.apply(actor, a); };
+  let threw = false;
+  try { await setMagatamaIngested(actor, mag, true); } catch { threw = true; }
+  ok(threw, "the injected failure surfaces");
+  eq([actor.type, mag.system.ingested], ["human", false], "a failure while setting Gear down leaves a human, not a half-made fiend");
+  eq(await setMagatamaIngested(actor, mag, true), true, "the retry completes");
+  eq(actor.type, "fiend", "as a fiend");
+  eq((scene.flags.droppedItems ?? []).map(r => r.itemData.name), ["sword"], "the Gear is on the ground once");
+  eq(actor.items.filter(i => i.type === "gear").length, 0, "and off the fiend");
+  ok(chat.every(c => !String(c.content).includes("<b>")), "names are escaped in every card");
 }
 {
   const actor = human();
@@ -168,7 +199,7 @@ ok(/_showMagatama\(\)/.test(sheet) && /type === "human" && this\.document\.items
 const hbs = read("templates/actor/actor-sheet.hbs");
 eq((hbs.match(/\{\{#if showMagatama\}\}/g) ?? []).length, 2, "tab button and tab body both gate on showMagatama");
 const lang = JSON.parse(read("lang/en.json"));
-for (const key of ["SMT.Change.Title", "SMT.Change.Confirm", "SMT.Change.Done", "SMT.Change.GearDropped", "SMT.Change.GearKept", "SMT.Change.GMOnly"]) {
+for (const key of ["SMT.Change.Title", "SMT.Change.Confirm", "SMT.Change.Done", "SMT.Change.GearDropped", "SMT.Change.NoScene", "SMT.Change.Manikin", "SMT.Change.GMOnly"]) {
   ok(typeof lang[key] === "string", `lang has ${key}`);
 }
 
