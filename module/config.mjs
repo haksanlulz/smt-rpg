@@ -705,6 +705,11 @@ SMT.rewards.scenarioExpPerLevel = 10;
 // A raised demon grants +10% EXP and macca per level or special effect added (p.275).
 SMT.rewards.raisedPercentPerStep = 10;
 
+// Manikin restrictions (p.47): evolution to Sakahagi from party level 60.
+SMT.manikin = { sakahagiPartyLevel: 60, evolution: "Sakahagi" };
+// The Manikin schedule prints "Dark Null" (p.48) for the Null Dark passive (p.109).
+SMT.passiveEffects.nullDark.legacyNames.push("Dark Null");
+
 // Demon fusion (p.79-82) — read by helpers/fusion.mjs.
 SMT.fusion = {
   // Result level: (L1 + L2) / 2 + 2, then the new clan's nearest demon no lower (p.80).

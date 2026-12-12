@@ -1098,5 +1098,7 @@
   "SMT.Cooldown.AlreadyPaid": "already awarded this session",
   "SMT.Cooldown.Award": "Award scenario EXP",
   "SMT.Cooldown.Awarded": "Scenario EXP: {exp} (party level {level}) to {names}.",
-  "SMT.Cooldown.NoParty": "No active party members to award."
+  "SMT.Cooldown.NoParty": "No active party members to award.",
+  "SMT.Transform.SakahagiTendency": "A Manikin evolves to Sakahagi only if their evil tendency is strong.",
+  "SMT.Transform.SakahagiTendencyConfirm": "This Manikin's evil tendency is strong (Sakahagi, party level 60 or higher)."
 }

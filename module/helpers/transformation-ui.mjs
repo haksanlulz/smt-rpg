@@ -1,5 +1,5 @@
 import { partyState, activePartyActors } from "./party.mjs";
-import { fusePartyDemons, inheritanceOptions, manifestDemon, evolveDemon } from "./transformations.mjs";
+import { fusePartyDemons, inheritanceOptions, manifestDemon, evolveDemon, evolveManikin, sakahagiAvailable, isManikin } from "./transformations.mjs";
 const loc = key => game.i18n.localize(key);
 const esc = value => foundry.utils.escapeHTML(String(value ?? ""));
 const select = (name, options) => `<select name="${name}">${options.map(([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`).join("")}</select>`;
@@ -64,15 +64,22 @@ export async function showManifestationDialog() {
 
 export async function showEvolutionDialog(actor = null) {
   if (!game.user.isGM) return null;
-  const pcs = activePartyActors().filter(pc => pc.type === "demon" && pc.system.evolvePath?.demonName);
+  // Demons follow their evolve path; a Manikin evolves to Sakahagi (p.47).
+  const pcs = activePartyActors().filter(pc => (pc.type === "demon" && pc.system.evolvePath?.demonName) || sakahagiAvailable(pc));
   if (actor) pcs.splice(0, pcs.length, actor);
   if (!pcs.length) { ui.notifications.warn(loc("SMT.Transform.CannotEvolve")); return null; }
+  const target = pc => isManikin(pc) ? CONFIG.SMT.manikin.evolution : pc.system.evolvePath?.demonName;
   const choice = await foundry.applications.api.DialogV2.prompt({
     window: { title: loc("SMT.Transform.Evolve") },
-    content: select("actor", pcs.map(pc => [pc.id, `${pc.name} → ${pc.system.evolvePath.demonName}`]))
-      + `<label><input type="checkbox" name="starterException">${loc("SMT.Transform.StarterException")}</label>`,
-    ok: { label: loc("SMT.Transform.Preview"), callback: (_e, b) => ({ actor: game.actors.get(b.form.elements.actor.value), starterException: b.form.elements.starterException.checked }) }, rejectClose: false
+    content: select("actor", pcs.map(pc => [pc.id, `${pc.name} → ${target(pc)}`]))
+      + `<label><input type="checkbox" name="starterException">${loc("SMT.Transform.StarterException")}</label>`
+      + (pcs.some(isManikin) ? `<label><input type="checkbox" name="evilTendency">${loc("SMT.Transform.SakahagiTendencyConfirm")}</label>` : ""),
+    ok: { label: loc("SMT.Transform.Preview"), callback: (_e, b) => ({ actor: game.actors.get(b.form.elements.actor.value),
+      starterException: b.form.elements.starterException.checked, evilTendency: !!b.form.elements.evilTendency?.checked }) }, rejectClose: false
   }).catch(() => null);
   if (!choice) return null;
-  try { return await evolveDemon(choice); } catch (error) { ui.notifications.warn(loc(error.message)); return null; }
+  try {
+    if (isManikin(choice.actor)) return await evolveManikin({ actor: choice.actor, evilTendency: choice.evilTendency });
+    return await evolveDemon({ actor: choice.actor, starterException: choice.starterException });
+  } catch (error) { ui.notifications.warn(loc(error.message)); return null; }
 }

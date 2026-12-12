@@ -21,7 +21,9 @@ const stats = (name, clan, level, extra = {}) => ({ name, clan, level, stats: { 
   affinities: "", favoredStat: "magic", skills: [{ name: "Native", learnLv: level }], ...extra });
 const corpus = [stats("Aeros", "element", 11), stats("Saki Mitama", "mitama", 35), stats("Shiva", "fury", 20),
   stats("Alpha", "fairy", 2), stats("Beta", "fairy", 3), stats("Evolved", "fairy", 8),
-  stats("Michael", "seraph", 12), stats("Cursed Form", "vile", 20)];
+  stats("Michael", "seraph", 12), stats("Cursed Form", "vile", 20),
+  // p.221 prints Sakahagi as a boss; the HP/MP here are synthetic, not the printed pools.
+  stats("Sakahagi", "corpus", 69, { boss: true, hp: 999, mp: 555, skills: [{ name: "Boss Native" }] })];
 globalThis.fetch = async () => ({ ok: true, json: async () => ({ demons: corpus }) });
 const actors = new Map(); actors.filter = fn => [...actors.values()].filter(fn);
 globalThis.game = { user: { isGM: true }, actors, packs: new Map(), settings: {
@@ -464,6 +466,58 @@ await check("pp.85,87 sacrifice growth counts toward the PC's party-level cap", 
   party.cards = [card("b", demon("Beta", "fairy", 3)), card("s", demon("Sacrifice", "brute", 12))];
   await assert.rejects(transform.fusePartyDemons({ pcId: pc.id, cardIds: ["b", "s"], inheritNames: [] }), /PartyLevel/);
   assert.equal(party.cards.length, 2);
+});
+// M17: Manikin restrictions (p.47).
+const manikin = (level = 40, owned = [item("Item Pro"), item("Dark Null")], subclass = "manikin") => {
+  const pc = fakePC({ ...demon("Manikin PC", "", level, owned), type: "human" });
+  pc.system.subclass = subclass; pc.system.exp = 5; return pc;
+};
+for (const partyLevel of [40, 59, 60, 61, 80]) {
+  await check(`p.47 a Manikin evolves to Sakahagi only from party level 60 (party ${partyLevel})`, async () => {
+    const pc = manikin(); raiseParty(pc, partyLevel);
+    assert.equal(transform.sakahagiAvailable(pc), partyLevel >= 60);
+    const run = transform.evolveManikin({ actor: pc, evilTendency: true, inheritNames: ["Item Pro"] });
+    if (partyLevel < 60) { await assert.rejects(run, /CannotEvolve/); assert.equal(pc.type, "human"); return; }
+    await run;
+    assert.equal(pc.type, "demon"); assert.equal(pc.system.species, "Sakahagi"); assert.equal(pc.system.level, 69);
+    assert.equal(pc.system.isBoss, undefined, "a PC Sakahagi is not a boss");
+    assert.deepEqual([pc.system.hpMaxOverride, pc.system.mpMaxOverride], [0, 0], "the doubled boss pools do not carry over");
+    assert.equal(pc.system.exp, Math.floor(69 ** 3 * 1.3), "a human moves to the demon EXP curve");
+    assert.deepEqual(pc.items.map(i => i.name), ["Boss Native", "Item Pro"]);
+  });
+}
+await check("p.47 Sakahagi needs the GM to confirm a strong evil tendency", async () => {
+  const pc = manikin(); raiseParty(pc, 60);
+  await assert.rejects(transform.evolveManikin({ actor: pc, inheritNames: [] }), /SakahagiTendency/);
+  assert.equal(pc.type, "human");
+});
+await check("p.47 only a Manikin evolves to Sakahagi", async () => {
+  const pc = manikin(40, [], "potential"); raiseParty(pc, 70);
+  assert.equal(transform.sakahagiAvailable(pc), false);
+  await assert.rejects(transform.evolveManikin({ actor: pc, evilTendency: true, inheritNames: [] }), /CannotEvolve/);
+});
+await check("p.47 a Manikin loses Null Dark when it stops being a Manikin", async () => {
+  const pc = manikin(); raiseParty(pc, 60);
+  await assert.rejects(transform.evolveManikin({ actor: pc, evilTendency: true, inheritNames: ["Dark Null"] }), /InvalidInheritance/);
+  const other = manikin(20, [item("Null Dark"), item("Item Pro")]);
+  party.cards = [card("form", demon("Form", "fairy", 10))];
+  await assert.rejects(transform.manifestDemon({ actor: other, cardId: "form", inheritNames: ["Null Dark"] }), /InvalidInheritance/);
+  assert.equal(other.type, "human"); assert.equal(party.cards.length, 1);
+});
+await check("p.47 a non-Manikin human still inherits Null Dark on manifestation", async () => {
+  const pc = manikin(20, [item("Null Dark")], "potential");
+  party.cards = [card("form", demon("Form", "fairy", 10))];
+  await transform.manifestDemon({ actor: pc, cardId: "form", inheritNames: ["Null Dark"] });
+  assert.deepEqual(pc.items.map(i => i.name), ["Null Dark"]);
+});
+await check("p.48 the Manikin schedule's Dark Null grants the p.109 Null Dark passive", async () => {
+  const { resolvePassiveEffect } = await import("../module/helpers/passives.mjs");
+  assert.equal(resolvePassiveEffect({ name: "Dark Null", system: {} }, SMT.passiveEffects)?.id, "nullDark");
+});
+await check("p.47 a Manikin cannot be a fusion ingredient", async () => {
+  const pc = manikin(); raiseParty(pc, 99);
+  party.cards = [card("b", demon("Beta", "fairy", 3))];
+  await assert.rejects(transform.fusePartyDemons({ pcId: pc.id, cardIds: ["b"], inheritNames: [] }), /InvalidPC/);
 });
 console.log(`fusion-play: ${passed} passed, ${failed} failed`);
 if (failed) process.exitCode = 1;
