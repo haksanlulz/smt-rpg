@@ -1,7 +1,7 @@
 // Stateful negotiation, pp.72-77: demand -> payment/check -> support/Fate -> commit.
 import { SMT } from "../config.mjs";
 import { evaluatePercentile } from "./checks.mjs";
-import { talkKey, startNode, demandForNode, transitionNegotiation, classifyApproach, approachMode, supportPlan, ledgerChangeIsAction } from "./negotiation-rules.mjs";
+import { talkKey, startNode, demandForNode, transitionNegotiation, demandApproachOutcome, classifyApproach, approachMode, supportPlan, ledgerChangeIsAction } from "./negotiation-rules.mjs";
 import { partyState, partyHasSpecies, addDemonCard, departActors } from "./party.mjs";
 import { canUseFate, fateShiftedTn } from "./fate.mjs";
 import { negotiationGearBonus } from "./gear.mjs";
@@ -188,7 +188,8 @@ export async function startNegotiation({ talker, target, skill, skillName = "", 
   }
   await prepareDemand(data, target);
   const message = await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor: talker }), content: "", flags: { [SCOPE]: { [FLAG]: data } } });
-  if (["duplicate", "demand"].includes(data.mode)) await checkNegotiation(data, talker, false, target);
+  // A demand approach still faces the space's demand before its one check (p.74-76).
+  if (data.mode === "duplicate") await checkNegotiation(data, talker, false, target);
   await saveCard(message, data); return message;
 }
 async function checkNegotiation(data, talker, met, target = null) {
@@ -201,12 +202,12 @@ async function checkNegotiation(data, talker, met, target = null) {
 function updatePending(data) {
   if (data.mode === "information") { data.pending = { node: data.node, terminal: "information" }; return; }
   if (data.mode === "duplicate") data.pending = { node: data.node, terminal: "leave" };
-  else if (data.mode === "demand") data.pending = { node: data.node, terminal: data.check.isSuccess ? "deal" : "angry" };
+  else if (data.mode === "demand") data.pending = demandApproachOutcome(data.node, data.met, data.check.outcome);
   else data.pending = transitionNegotiation(data.node, data.met, data.check.outcome);
 }
 export async function payNegotiationDemand(message, met) {
   return guarded(message, async (data, { talker, target }) => {
-    if (data.phase !== "demand" || !["ordinary", "stone"].includes(data.mode)) return null;
+    if (data.phase !== "demand" || !["ordinary", "stone", "demand"].includes(data.mode)) return null;
     const d = data.demand;
     // A met demand is paid once. The talker's payment carries a receipt in the same
     // update, and an item handed over is staged on the card, so a retry after a later
