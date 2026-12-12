@@ -84,15 +84,31 @@ await check("p.63 a decided fight waits while its attack card still has a row to
     assert.equal(doc.deleted, 1);
   } finally { game.messages = undefined; }
 });
-await check("p.63 an attack check still in flight holds the ending too; older or other fights' cards do not", async () => {
+await check("p.63 an uncommitted attack check holds the ending too; older or other fights' cards do not", async () => {
   const pc = combatant("pcs", "alive"), foe = combatant("demons", "death"), stranger = combatant("demons", "alive");
   const doc = combat([pc, foe]); doc._stats = { createdTime: 10 };
-  const inFlight = { deferred: true, resolved: true, sequence: { done: false }, actorTokenUuid: pc.actor.uuid };
+  const inFlight = { deferred: true, resolved: false, sequence: { done: false }, actorTokenUuid: pc.actor.uuid };
   game.messages = [card({ checkData: inFlight }, 20)];
   try {
     assert.equal(await party.endCombatIfDecided(doc), false);
     game.messages = [card({ checkData: inFlight }, 5), card({ checkData: { ...inFlight, actorTokenUuid: stranger.actor.uuid } }, 20)];
     assert.equal(await party.endCombatIfDecided(doc), true);
+  } finally { game.messages = undefined; }
+});
+await check("p.63 a committed attack waiting only for Finish part does not hold the ending", async () => {
+  // Seen live: the check committed, its damage card resolved, the last foe fell, and the
+  // fight stayed open until someone pressed "Finish part / continue action".
+  const pc = combatant("pcs", "zeroHp"), foe = combatant("demons", "zeroHp");
+  const doc = combat([pc, foe]); doc._stats = { createdTime: 1 };
+  const committed = { deferred: true, resolved: true, finalizing: false, sequence: { done: false, part: 0, parts: 1 }, actorTokenUuid: pc.actor.uuid };
+  game.messages = [card({ checkData: committed }), card({ attackData: { attackerTokenUuid: pc.actor.uuid, resolved: true, targets: [{ targetTokenUuid: foe.actor.uuid, resolved: true }] } })];
+  try {
+    assert.equal(await party.endCombatIfDecided(doc), true);
+    assert.equal(doc.deleted, 1);
+    game.messages = [card({ checkData: { ...committed, finalizing: { stage: 1 } } })];
+    const again = combat([combatant("pcs", "zeroHp"), combatant("demons", "alive")]);
+    again.combatants[0].actor.uuid = pc.actor.uuid; again._stats = { createdTime: 1 };
+    assert.equal(await party.endCombatIfDecided(again), false, "a commit still finalizing holds it");
   } finally { game.messages = undefined; }
 });
 await check("with automatic rewards off a decided fight is left for the GM to pay and end", async () => {

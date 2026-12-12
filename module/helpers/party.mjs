@@ -201,11 +201,13 @@ export async function endCombatIfDecided(combat, { excluding = [] } = {}) {
   } finally { endingCombats.delete(combat.id); }
 }
 
-// Whether an attack from this fight is still being resolved: a pending attack card with
-// an unresolved row, or an attack check whose sequence is not finished. Only cards made
-// since the combat began, by or against one of its combatants, count.
+// Whether an attack from this fight can still change who is standing: a pending attack
+// card with an unresolved row, or an attack check not yet committed. A committed check
+// whose cards are all resolved only waits for "Finish part / continue action", and a
+// further part has nobody left to fight once a side has fallen, so it does not hold the
+// ending. Only cards made since the combat began, by or against one of its combatants,
+// count.
 export async function actionsInFlight(combat, messages = game.messages ?? []) {
-  const { attackInFlight } = await import("./attack-state.mjs");
   const since = Number(combat?._stats?.createdTime) || 0;
   const refs = new Set([...(combat?.combatants ?? [])].flatMap(c => [c.token?.uuid, c.actor?.uuid, c.actor?.id].filter(Boolean)));
   const ours = ref => !!ref && (refs.has(ref) || (String(ref).startsWith("Actor.") && refs.has(String(ref).slice(6))));
@@ -215,7 +217,7 @@ export async function actionsInFlight(combat, messages = game.messages ?? []) {
     if (attack && !attack.resolved && (attack.targets ?? []).some(t => !t.resolved)
       && (ours(attack.attackerTokenUuid) || attack.targets.some(t => ours(t.targetTokenUuid)))) return true;
     const check = message.getFlag?.("smt-rpg", "checkData");
-    if (check && attackInFlight(check) && ours(check.actorTokenUuid)) return true;
+    if (check?.deferred && !check.cancelled && (!check.resolved || check.finalizing) && ours(check.actorTokenUuid)) return true;
   }
   return false;
 }
