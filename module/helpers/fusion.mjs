@@ -195,6 +195,7 @@ export function specialInheritanceAllowed(skill, result, { mitama = false, hasWi
   if (mitama) return true;
   const key = fusionKey(skill.name);
   const behavior = result.behavior ?? result.system?.behavior ?? {};
+  // p.85: a female result without the Granny or Witch behavior.
   if (key === "maidensplea") return /female|woman|girl/i.test(behavior.gender ?? "") && !/granny|witch/i.test(Object.values(behavior).join(" "));
   if (key === "wingbuffet") return hasWings;
   const restriction = skill.system?.userRestriction;

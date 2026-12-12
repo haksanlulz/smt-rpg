@@ -33,6 +33,8 @@ export function resolveFusionIngredients({ cardIds = [], pcId = "" }, state = pa
 export function fusionRecipe(demons, { cursed = false, full = false } = {}) {
   const [a, b, sacrifice] = demons;
   if (!a || !b || demons.length > 3) fail("SMT.Warnings.FusionTwoDemons");
+  // Any third demon, the special triples included: p.84 selects it "like in
+  // sacrificial fusion", which p.80 allows only while Kagutsuchi is Full.
   if (sacrifice && !full) fail("SMT.Transform.FullRequired");
   if (sacrifice && demons.some(d => d.system.clan === "mitama")) fail("SMT.Transform.NoMitamaSacrifice");
   const mitama = b.system.clan === "mitama" ? b : a.system.clan === "mitama" ? a : null;
@@ -142,6 +144,9 @@ export async function prepareFusion(options) {
   await loadDemonStats();
   const resolved = resolveFusionIngredients(options);
   const recipe = fusionRecipe(resolved.demons, { cursed: cursedParty(), full: game.settings.get("smt-rpg", "kagutsuchiPhase") === 8 });
+  // A demon PC who fuses becomes the result, so the manifestation cap applies:
+  // no level above the party level (pp.85, 87). Cards may exceed it until manifested.
+  if (resolved.pc && recipe.level > activePartyLevel()) fail("SMT.Transform.PartyLevel");
   let payload, candidates, allowed;
   if (recipe.kind === "mitama") {
     payload = cardSnapshot(recipe.target);
@@ -210,7 +215,8 @@ export async function fusePartyDemons(options) {
     if (fresh.cards.some((card, i) => JSON.stringify(card) !== prepared.fingerprints[i])
         || (pc && JSON.stringify(pc.toObject()) !== prepared.pcFingerprint)) fail("SMT.Transform.Stale");
     const currentRecipe = fusionRecipe(fresh.demons, { cursed: cursedParty(), full: game.settings.get("smt-rpg", "kagutsuchiPhase") === 8 });
-    if (currentRecipe.name !== recipe.name || currentRecipe.level !== recipe.level) fail("SMT.Transform.Stale");
+    if (currentRecipe.name !== recipe.name || currentRecipe.level !== recipe.level
+        || (pc && currentRecipe.level > activePartyLevel())) fail("SMT.Transform.Stale");
     if (pc) {
       // Start rollback coverage only when this request owns the write.
       before = pc.toObject();
