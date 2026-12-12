@@ -122,26 +122,22 @@ export async function advanceKagutsuchi(steps = 1, { reason = "scene" } = {}) {
     })}</p>${isFull(to) ? `<p><em>${game.i18n.localize("SMT.Kagutsuchi.FullNotice")}</em></p>` : ""}</div>`
   });
 
-  // Poison outside combat: "for each Kagutsuchi phase (i.e., each scene), you lose 1d10
-  // HP" (p.66). One drain per step moved, for each poisoned party member.
+  // Phase by phase, in order, so moving the track several steps at once comes out the
+  // same as moving it one step at a time. In each phase: poison outside combat drains
+  // "for each Kagutsuchi phase (i.e., each scene), you lose 1d10 HP" (p.66), then a
+  // damage zone costs HP and may poison (p.240), which drains from the next phase on.
+  // The exploration effects read for a phase are the ones that held during it. Liftoma
+  // or Riberama lasts "until the next New phase" (p.101), so it still covers the phase
+  // that reaches New and the check made there, and is cleared after.
   const { advancePartyCycle, activePartyActors } = await import("./party.mjs");
-  if (!game.combat?.started) {
-    const { applyPoisonDrain } = await import("./effects.mjs");
-    const moved = Number.isFinite(steps) && steps > 0 ? Math.floor(steps) : 0;
-    for (let i = 0; i < moved; i++) {
-      for (const actor of activePartyActors()) await applyPoisonDrain(actor);
-    }
-  }
-  // Step by step: each phase spent in a damage zone costs HP (p.240), and the
-  // exploration effects read for a step are the ones that held during it. Liftoma or
-  // Riberama lasts "until the next New phase" (p.101), so it still covers the step that
-  // reaches New and the check made there, and is cleared after.
+  const { applyPoisonDrain } = await import("./effects.mjs");
   const { explorationEffects, clearExplorationEffects } = await import("./exploration-effects.mjs");
   const { applyDamageZonePhase, newPassingCheckCount } = await import("./zones.mjs");
   const start = normalizePhase(from);
   const moved = Number.isFinite(steps) && steps > 0 ? Math.floor(steps) : 0;
   let effects = explorationEffects(activePartyActors());
   for (let i = 1; i <= moved; i++) {
+    if (!game.combat?.started) for (const actor of activePartyActors()) await applyPoisonDrain(actor);
     await applyDamageZonePhase(effects);
     if (!isNew(start + i)) continue;
     await advancePartyCycle();

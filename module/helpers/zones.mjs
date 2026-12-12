@@ -79,6 +79,7 @@ export function newPassingCheckCount(effects) {
 // ---------------------------------------------------------------- Foundry side
 
 export const tokenInZone = (tokenDoc, type) => regionsHaveZone(tokenDoc?.regions, type);
+const esc = s => (foundry.utils?.escapeHTML ?? String)(s);
 
 // The scenes the party can be standing on: the active scene and the one being viewed.
 function candidateScenes() {
@@ -89,6 +90,18 @@ function candidateScenes() {
 export function actorInZone(actor, type, scenes = candidateScenes()) {
   if (!actor) return false;
   return scenes.some(scene => scene.tokens.some(token => token.actor?.id === actor.id && tokenInZone(token, type)));
+}
+
+// The actors of party members' tokens standing in a zone. An unlinked token has an actor
+// of its own, and that is the one the zone acts on; each actor once.
+export function partyActorsInZone(members, type, scenes = candidateScenes()) {
+  const ids = new Set((members ?? []).map(a => a.id));
+  const found = new Map();
+  for (const scene of scenes) for (const token of scene.tokens) {
+    const actor = token.actor;
+    if (actor && ids.has(actor.id) && tokenInZone(token, type)) found.set(actor.uuid ?? actor.id, actor);
+  }
+  return [...found.values()];
 }
 
 async function partyEffects() {
@@ -115,7 +128,7 @@ export async function darkZoneActive(combat) {
 export async function applyDamageZonePhase(effects) {
   if (!game.user.isGM) return [];
   const { activePartyActors } = await import("./party.mjs");
-  const victims = activePartyActors().filter(actor => actorInZone(actor, ZONE_TYPES.damage));
+  const victims = partyActorsInZone(activePartyActors(), ZONE_TYPES.damage);
   if (!victims.length) return [];
   if (effects?.ignoreDamageZones) {
     await ChatMessage.create({ content: `<div class="smt-roll effect-notice"><p>${game.i18n.localize("SMT.Zone.DamageLifted")}</p></div>` });
@@ -144,8 +157,8 @@ export async function applyDamageZonePhase(effects) {
     if (CONFIG.SMT.debug) console.log("smt-rpg | Damage zone", { actor: actor.name, loss, newHp, rate, roll: roll?.total, poisoned });
     await ChatMessage.create({
       speaker: ChatMessage.getSpeaker({ actor }),
-      content: `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Zone.DamageLoss", { name: actor.name, loss })}</p>`
-        + (poisoned ? `<p>${game.i18n.format("SMT.Zone.DamagePoison", { name: actor.name })}</p>` : "") + `</div>`,
+      content: `<div class="smt-roll effect-notice"><p>${esc(game.i18n.format("SMT.Zone.DamageLoss", { name: actor.name, loss }))}</p>`
+        + (poisoned ? `<p>${esc(game.i18n.format("SMT.Zone.DamagePoison", { name: actor.name }))}</p>` : "") + `</div>`,
       rolls: roll ? [roll] : []
     });
     results.push({ actor, loss, newHp, poisoned });
@@ -153,16 +166,34 @@ export async function applyDamageZonePhase(effects) {
   return results;
 }
 
+// Which party tokens each dark region has seen enter and not leave. Kept on the region
+// so it survives a reload, and mirrored here so that tokens entering together in one move
+// see each other as the same entry: the record is read and written before any await.
+const occupancy = new Map();
+function partyInside(region) {
+  let inside = occupancy.get(region.uuid);
+  if (!inside) { inside = new Set(region.getFlag?.("smt-rpg", "partyInside") ?? []); occupancy.set(region.uuid, inside); }
+  const present = new Set([...(region.tokens ?? [])].map(t => t.uuid));
+  for (const uuid of inside) if (!present.has(uuid)) inside.delete(uuid);
+  return inside;
+}
+const saveInside = (region, inside) => region.setFlag?.("smt-rpg", "partyInside", [...inside]);
+
 // The party enters a dark zone (p.240): every member makes a Luck check, and unless one
 // passes, the party is lost. Fires once per entry: a party token joining others already
-// inside does not re-roll. Runs on the active GM.
+// inside, or entering in the same move as another, does not re-roll. Entry by moving,
+// by being placed, or by the region being drawn around the party all count. Runs on the
+// active GM.
 export async function onDarkZoneEntered(region, tokenDoc) {
-  if (!game.user.isActiveGM || !tokenDoc?.actor) return null;
-  const { party, effects } = await partyEffects();
-  const ids = new Set(party.map(a => a.id));
-  if (!ids.has(tokenDoc.actor.id)) return null;
-  const alreadyInside = [...(region?.tokens ?? [])].some(t => t !== tokenDoc && t.id !== tokenDoc.id && ids.has(t.actor?.id));
+  if (!game.user.isActiveGM || !tokenDoc?.actor || !region) return null;
+  const { activePartyActors } = await import("./party.mjs");
+  if (!activePartyActors().some(a => a.id === tokenDoc.actor.id)) return null;
+  const inside = partyInside(region);
+  const alreadyInside = [...inside].some(uuid => uuid !== tokenDoc.uuid);
+  inside.add(tokenDoc.uuid);
+  await saveInside(region, inside);
   if (alreadyInside) return null;
+  const { party, effects } = await partyEffects();
   if (effects.ignoreDarkZones) {
     await ChatMessage.create({ content: `<div class="smt-roll effect-notice"><p>${game.i18n.localize("SMT.Zone.DarkLifted")}</p></div>` });
     return { lost: false, lifted: true };
@@ -181,6 +212,13 @@ export async function onDarkZoneEntered(region, tokenDoc) {
   return { lost, lifted: false };
 }
 
+export async function onDarkZoneExited(region, tokenDoc) {
+  if (!game.user.isActiveGM || !region || !tokenDoc) return;
+  const inside = partyInside(region);
+  if (!inside.delete(tokenDoc.uuid)) return;
+  await saveInside(region, inside);
+}
+
 // Region Behavior types. Built lazily so the pure half above loads without Foundry.
 export function registerZoneBehaviors() {
   const Base = foundry.data.regionBehaviors.RegionBehaviorType;
@@ -191,10 +229,13 @@ export function registerZoneBehaviors() {
 
   class DarkZoneBehaviorType extends Base {
     static defineSchema() { return {}; }
-    static async #onTokenMoveIn(event) {
+    static async #onTokenEnter(event) {
       await onDarkZoneEntered(this.region, event.data.token);
     }
-    static events = { [CONST.REGION_EVENTS.TOKEN_MOVE_IN]: this.#onTokenMoveIn };
+    static async #onTokenExit(event) {
+      await onDarkZoneExited(this.region, event.data.token);
+    }
+    static events = { [CONST.REGION_EVENTS.TOKEN_ENTER]: this.#onTokenEnter, [CONST.REGION_EVENTS.TOKEN_EXIT]: this.#onTokenExit };
   }
 
   CONFIG.RegionBehavior.dataModels[ZONE_TYPES.damage] = DamageZoneBehaviorType;
