@@ -110,8 +110,9 @@ export default class SMTImporterApp extends HandlebarsApplicationMixin(Applicati
     this.#status = text;
     const el = this.element.querySelector(".smt-importer-status");
     if (el) el.textContent = text;
-    // Yield a frame so the status paints between async stages.
-    await new Promise(r => requestAnimationFrame(r));
+    // Yield a frame so the status paints between async stages. A hidden tab gets no
+    // frames, so a short timer settles the wait there and the import keeps going.
+    await new Promise(r => { requestAnimationFrame(r); setTimeout(r, 50); });
   }
 
   #progress(done, total) {
