@@ -1,11 +1,12 @@
 // A check remains editable with Fate until the player commits it (p.59). Each
 // multi-action part then waits for its attacks and counter offers before advancing
 // (p.60). All continuation data lives on chat documents, so a reload loses nothing.
+import { attackInFlight } from "./attack-state.mjs";
 import { applyStunHitCap, buildCheckData, combatLocks, getActorFromTokenUuid, getAutoTargets, getTokenUuid, postAttacksToTargets } from "./combat.mjs";
 import { fumbleVictims, fumbleVictimPool } from "./fumble.mjs";
 import { godsCurseAilment } from "./named-skills.mjs";
 import { multiActionPlan, multiActionTn } from "./checks.mjs";
-import { canUseFate, settleFateRoll } from "./fate.mjs";
+import { fatePayer, fateShiftedTn, settleFateRoll, spendFate } from "./fate.mjs";
 
 const locks = combatLocks;
 const tokenFor = uuid => fromUuidSync(uuid)?.object ?? (() => {
@@ -15,7 +16,9 @@ const tokenFor = uuid => fromUuidSync(uuid)?.object ?? (() => {
 
 export async function prepareAttackPlan(actor, tn, { label, autoSuccess = false, noMultiAction = false } = {}) {
   if (autoSuccess) return { tn, parts: 1 };
-  const available = canUseFate(actor) ? Math.floor((actor.system.fatePoints?.value ?? 0) / CONFIG.SMT.fate.cost) : 0;
+  // A minion's pre-roll Fate comes from its boss (p.123).
+  const payer = fatePayer(actor);
+  const available = payer ? Math.floor((payer.system.fatePoints?.value ?? 0) / CONFIG.SMT.fate.cost) : 0;
   const natural = multiActionPlan(tn);
   if ((!available && (!natural.eligible || noMultiAction)) || !foundry.applications.api?.DialogV2) return { tn, parts: 1 };
   const esc = foundry.utils.escapeHTML ?? (s => s);
@@ -23,15 +26,25 @@ export async function prepareAttackPlan(actor, tn, { label, autoSuccess = false,
     window: { title: game.i18n.localize("SMT.MultiAction.Title") },
     content: `<p>${esc(game.i18n.format("SMT.Combat.PlanAttack", { name: label, tn }))}</p>`
       + `<label>${esc(game.i18n.localize("SMT.Combat.FateCount"))}<input type="number" name="points" min="0" max="${available}" value="0" step="1"></label>`
+      + `<label>${esc(game.i18n.localize("SMT.FateTn.Direction"))}<select name="direction"><option value="raise">${esc(game.i18n.localize("SMT.FateTn.Raise"))}</option><option value="lower">${esc(game.i18n.localize("SMT.FateTn.Lower"))}</option></select></label>`
+      + (payer && payer !== actor ? `<p>${esc(game.i18n.format("SMT.FateMinion.BossPays", { boss: payer.name, points: payer.system.fatePoints?.value ?? 0 }))}</p>` : "")
       + `<label>${esc(game.i18n.localize("SMT.Combat.Parts"))}<select name="parts"><option value="1">1</option>${noMultiAction ? "" : '<option value="2">2</option><option value="3">3</option>'}</select></label>`,
-    ok: { label: game.i18n.localize("SMT.MultiAction.Confirm"), callback: (event,button) => ({ points: Number(button.form.elements.points.value), parts: Number(button.form.elements.parts.value) }) }
+    ok: { label: game.i18n.localize("SMT.MultiAction.Confirm"), callback: (event,button) => ({ points: Number(button.form.elements.points.value),
+      direction: button.form.elements.direction?.value ?? "raise", parts: Number(button.form.elements.parts.value) }) }
   }).catch(() => null);
   if (!selected) return null;
-  const points = Math.min(Math.max(0, Math.floor(Number(selected?.points) || 0)), available);
-  const boosted = applyStunHitCap(actor, tn + points * CONFIG.SMT.fate.boostTN);
+  // The dialog waited on the GM or a player; another roll may have spent Fate meanwhile.
+  const live = Math.floor((payer?.system.fatePoints?.value ?? 0) / CONFIG.SMT.fate.cost);
+  const points = Math.min(Math.max(0, Math.floor(Number(selected?.points) || 0)), available, live);
+  // Each point raises or lowers the TN by 20 before division (p.59, p.60, p.298).
+  const direction = selected?.direction ?? "raise";
+  if (fateShiftedTn(0, direction) === null) return null;
+  const boosted = applyStunHitCap(actor, tn + points * fateShiftedTn(0, direction));
   const plan = multiActionPlan(boosted);
-  const parts = noMultiAction ? 1 : Math.min(Math.max(1, Math.floor(Number(selected?.parts) || 1)), plan.actions);
-  if (points) await actor.update({ "system.fatePoints.value": actor.system.fatePoints.value - points * CONFIG.SMT.fate.cost });
+  const asked = noMultiAction ? 1 : Math.max(1, Math.floor(Number(selected?.parts) || 1));
+  const parts = Math.min(asked, noMultiAction ? 1 : plan.actions);
+  if (parts < asked) ui.notifications.warn(game.i18n.format("SMT.MultiAction.Reduced", { asked, parts, tn: boosted }));
+  if (points && !await spendFate(payer, points)) return null;
   return { tn: multiActionTn(boosted, parts), parts };
 }
 
@@ -71,7 +84,7 @@ export async function finalizeAttackCheck(message) {
   // `finalizing` is the record of a finalize that began and has not finished. A check
   // carrying it is closed to rerolls and boosts but can be committed again, and the
   // retry resumes from what the record says already happened.
-  if (!data?.deferred || (data.resolved && !data.finalizing) || locks.has(message.id)) return;
+  if (!data?.deferred || data.cancelled || (data.resolved && !data.finalizing) || locks.has(message.id)) return;
   locks.add(message.id);
   try {
     const actor = getActorFromTokenUuid(data.actorTokenUuid);
@@ -204,6 +217,65 @@ export async function advanceAttackSequence(message) {
   } finally { locks.delete(message.id); }
 }
 
+// A fight that ends finishes its combatants' attacks: a committed attack whose cards are
+// all resolved only had further parts left, and there is no fight left to take them in.
+// Without this the attacker stays held ("Resolve this part's attacks") until someone
+// finds the old card and presses Finish. An attack whose cards are still being resolved
+// (a Fate prompt can be open when the fight ends) is marked, and finishes once they settle.
+export async function finishSequencesOfCombat(combat, messages = game.messages ?? []) {
+  const since = Number(combat?._stats?.createdTime) || 0;
+  const refs = new Set([...(combat?.combatants ?? [])].flatMap(c => [c.token?.uuid, c.actor?.uuid, c.actor?.id, c.actorId].filter(Boolean)));
+  const ours = ref => !!ref && (refs.has(ref) || (String(ref).startsWith("Actor.") && refs.has(String(ref).slice(6))));
+  const finished = [];
+  for (const message of messages) {
+    if ((Number(message.timestamp) || 0) < since) continue;
+    const check = message.getFlag?.("smt-rpg", "checkData");
+    if (!attackInFlight(check) || !check.resolved || check.finalizing || !ours(check.actorTokenUuid)) continue;
+    const pending = sequenceHasPending(message.id);
+    await message.setFlag("smt-rpg", "checkData", { ...check,
+      sequence: { ...check.sequence, ...(pending ? { closeWhenSettled: true } : { done: true }) } });
+    if (!pending) finished.push(message.id);
+  }
+  return finished;
+}
+
+// Attacks whose fight ended while their cards were still being resolved finish once
+// nothing in them is left to resolve. GM only; run as chat cards change.
+export async function finishSettledSequences(messages = game.messages ?? []) {
+  const finished = [];
+  for (const message of messages) {
+    const check = message.getFlag?.("smt-rpg", "checkData");
+    if (!check?.sequence?.closeWhenSettled || !attackInFlight(check) || !check.resolved || check.finalizing) continue;
+    if (sequenceHasPending(message.id)) continue;
+    await message.setFlag("smt-rpg", "checkData", { ...check, sequence: { ...check.sequence, done: true } });
+    finished.push(message.id);
+  }
+  return finished;
+}
+
+// Whether a card carries a sequence control: Commit, Finish part / continue, or Decline.
+export function needsSequenceControl(message) {
+  const check = message?.getFlag?.("smt-rpg", "checkData");
+  const counter = message?.getFlag?.("smt-rpg", "counterData");
+  return !!((check?.deferred && !check.cancelled && (!check.resolved || check.finalizing))
+    || (attackInFlight(check) && check.resolved) || (counter && !counter.resolved));
+}
+
+// The controls are added as cards render, and the chat log renders before the hook that
+// adds them is registered, so after a reload every open card lacked its button. Re-render
+// the cards already shown that need one; a card not shown is left alone, since asking
+// the log to update it would insert it.
+export async function refreshSequenceControls(messages = game.messages ?? []) {
+  const refreshed = [];
+  for (const message of messages) {
+    if (!needsSequenceControl(message)) continue;
+    if (!document.querySelector(`.message[data-message-id="${message.id}"]`)) continue;
+    await ui.chat?.updateMessage?.(message);
+    refreshed.push(message.id);
+  }
+  return refreshed;
+}
+
 export async function declineCounter(message) {
   const data = message?.getFlag("smt-rpg", "counterData");
   if (data && !data.resolved) await message.setFlag("smt-rpg", "counterData", { ...data, resolved: true });
@@ -232,7 +304,8 @@ export async function cancelPendingAttack(message) {
   locks.add(checkId);
   try {
     if (check) {
-      await checkMessage.setFlag("smt-rpg", "checkData", { ...check, resolved: true, cancelled: true, isSuccess: false });
+      await checkMessage.setFlag("smt-rpg", "checkData", { ...check, resolved: true, cancelled: true, isSuccess: false, finalizing: null,
+        sequence: { ...(check.sequence ?? {}), done: true } });
       if (check.selfKO) await getActorFromTokenUuid(check.actorTokenUuid)?.update({ "system.hp.value": 0, "system.deathAilment": true });
     }
     for (const card of game.messages) {
@@ -253,13 +326,41 @@ export function registerCombatSequenceControls() {
     const actor = getActorFromTokenUuid(check?.actorTokenUuid ?? counter?.defenderTokenUuid);
     if (!actor || (!game.user.isGM && !actor.isOwner)) return;
     let action, label;
-    if (check?.deferred && (!check.resolved || check.finalizing)) { action = "finalizeAttackCheck"; label = "SMT.Combat.CommitCheck"; }
-    else if (check?.deferred && check.resolved && !check.sequence?.done) { action = "advanceAttackSequence"; label = "SMT.Combat.ContinueAction"; }
+    if (check?.deferred && !check.cancelled && (!check.resolved || check.finalizing)) { action = "finalizeAttackCheck"; label = "SMT.Combat.CommitCheck"; }
+    else if (attackInFlight(check) && check.resolved) { action = "advanceAttackSequence"; label = "SMT.Combat.ContinueAction"; }
     else if (counter && !counter.resolved) { action = "declineCounter"; label = "SMT.Combat.DeclineCounter"; }
     if (!action) return;
     const button = document.createElement("button"); button.type = "button"; button.dataset.action = action;
     button.textContent = game.i18n.localize(label);
+    const container = html.querySelector(".smt-roll");
+    if (action === "advanceAttackSequence" && sequenceHasPending(message.id)) {
+      button.disabled = true;
+      const note = document.createElement("p");
+      note.className = "sequence-note";
+      note.id = `smt-sequence-note-${message.id}`;
+      note.textContent = game.i18n.localize("SMT.Combat.ResolvePending");
+      button.setAttribute("aria-describedby", note.id);
+      container?.append(button, note);
+      return;
+    }
     button.addEventListener("click", async () => { const { runRelayed } = await import("./socket.mjs"); await runRelayed(action, { messageId: message.id }); });
-    html.querySelector(".smt-roll")?.append(button);
+    container?.append(button);
   });
+  Hooks.on("updateChatMessage", message => {
+    const ancestors = [];
+    let parentId = sequenceParentId(message);
+    while (parentId && !ancestors.some(m => m.id === parentId)) {
+      const parent = game.messages.get(parentId);
+      if (!parent) break;
+      ancestors.push(parent);
+      parentId = sequenceParentId(parent);
+    }
+    if (ancestors.length) refreshSequenceControls(ancestors);
+  });
+}
+
+function sequenceParentId(message) {
+  return message.getFlag("smt-rpg", "attackData")?.checkMessageId
+    ?? message.getFlag("smt-rpg", "counterData")?.parentCheckId
+    ?? message.getFlag("smt-rpg", "checkData")?.sequence?.parentCheckId ?? null;
 }

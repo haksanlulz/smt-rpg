@@ -22,8 +22,9 @@ const WORKERS = Math.max(1, Math.min(8, availableParallelism() - 1));
 
 // Only what the contract suite reads. Copying the whole tree would drag the rulebook PDF.
 // `styles` is required even though no scan reads its contents: C6b asserts every
-// file system.json declares exists, and omitting it made the control run red.
-const COPY = ["module", "templates", "lang", "styles", "test", "system.json", "smt-rpg.mjs", "GAUNTLET.md", ".gitignore"];
+// file system.json declares exists, and omitting it made the control run red. `.github` holds
+// the release workflow C6g/C6h read.
+const COPY = ["module", "templates", "lang", "styles", "test", "system.json", "smt-rpg.mjs", "GAUNTLET.md", ".gitignore", ".github"];
 
 function copyInto(dest) {
   rmSync(dest, { recursive: true, force: true });

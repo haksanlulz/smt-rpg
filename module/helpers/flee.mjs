@@ -1,3 +1,4 @@
+import { formatText, htmlText } from "./text.mjs";
 // Fleeing (p.70). Pure: reads CONFIG.SMT, touches no document.
 //
 // Rule, in brief (see p.70 for the printed text): fleeing is available in any
@@ -5,8 +6,8 @@
 // it simply succeeds; no roll. If every member of a side flees, combat ends.
 //
 // Blocked, the escapee rolls a dodge check, with +20% when their side outnumbers
-// the enemy. A critical takes one extra ally out with them. A fumble gives every
-// enemy a basic strike against them, and those strikes cannot trigger Counter.
+// the enemy. A critical takes one extra ally out with them. A fumble offers every
+// enemy a chance at a basic strike against them, which cannot trigger Counter.
 //
 // ─── The default is SUCCESS, not a roll ──────────────────────────────────────
 // Unblocked fleeing is automatic. A check only exists because somebody chose to stop it,
@@ -97,7 +98,7 @@ export async function attemptFlee(actor) {
 
   const blocked = await foundry.applications.api.DialogV2.confirm({
     window: { title: game.i18n.localize("SMT.Flee.Attempt") },
-    content: `<p>${game.i18n.format("SMT.Flee.BlockPrompt", { name: actor.name })}</p>`,
+    content: `<p>${formatText("SMT.Flee.BlockPrompt", { name: actor.name })}</p>`,
     yes: { label: game.i18n.localize("SMT.Flee.Blocked") },
     no: { label: game.i18n.localize("SMT.Flee.Unblocked") },
     rejectClose: false
@@ -131,7 +132,7 @@ export async function attemptFlee(actor) {
     if (result.extraAllyMayFlee && allies.length) {
       const id = await foundry.applications.api.DialogV2.prompt({
         window: { title: game.i18n.localize("SMT.Flee.ExtraAlly") },
-        content: '<select name="ally">' + allies.map(c => '<option value="' + c.id + '">' + foundry.utils.escapeHTML(c.name) + "</option>").join("") + "</select>",
+        content: '<select name="ally" aria-label="' + foundry.utils.escapeHTML(game.i18n.localize("SMT.Flee.ExtraAlly")) + '">' + allies.map(c => '<option value="' + c.id + '">' + foundry.utils.escapeHTML(c.name) + "</option>").join("") + "</select>",
         ok: { label: game.i18n.localize("SMT.Talk.Choose"), callback: (_e, b) => b.form.elements.ally.value }
       }).catch(() => null);
       const extra = allies.find(c => c.id === id)?.actor;
@@ -140,21 +141,76 @@ export async function attemptFlee(actor) {
     await departActors(escapees);
   }
 
-  // The fumble's free strikes go through the ordinary strike path so damage, affinity
-  // and riders all behave — with noCounter set, which is p.70's own sentence.
-  if (result.freeStrikes) {
-    const { performBasicStrike } = await import("./combat.mjs");
-    const selfToken = actor.getActiveTokens()[0];
-    for (const foe of foes) {
-      if (!foe.actor || !selfToken) continue;
-      await performBasicStrike(foe.actor, {
-        targets: [selfToken],
-        isReaction: true,
-        label: game.i18n.localize("SMT.Flee.FreeStrike")
-      });
-    }
-  }
+  // p.70: every enemy "gets a chance" at a basic strike. A chance is offered, not
+  // taken: the GM gets one button per enemy on a chat card.
+  if (result.freeStrikes) await postFleeStrikeOffer(actor, foes);
   return result;
+}
+
+// The card's flag data: who fumbled, and one untaken strike per enemy combatant.
+export function fleeStrikeOffer(fumblerTokenUuid, foes = []) {
+  const strikers = [];
+  for (const foe of foes) {
+    const tokenUuid = foe?.tokenUuid;
+    if (typeof tokenUuid !== "string" || !tokenUuid) continue;
+    strikers.push({ tokenUuid, name: String(foe.name ?? ""), taken: false });
+  }
+  return { fumblerTokenUuid, strikers };
+}
+
+async function renderFleeStrikeCard(fumblerName, data) {
+  return foundry.applications.handlebars.renderTemplate("systems/smt-rpg/templates/chat/flee-strikes.hbs", {
+    offer: game.i18n.format("SMT.Flee.FreeStrikeOffer", { name: fumblerName }),
+    strikers: data.strikers.map(s => ({ ...s, label: game.i18n.format("SMT.Flee.FreeStrikeTake", { name: s.name }) }))
+  });
+}
+
+export async function postFleeStrikeOffer(actor, foes) {
+  const { getTokenUuid } = await import("./combat.mjs");
+  const data = fleeStrikeOffer(getTokenUuid(actor) ?? actor.id,
+    foes.filter(c => c.actor).map(c => ({ tokenUuid: getTokenUuid(c.actor) ?? c.actor.id, name: c.name ?? c.actor.name })));
+  if (!data.strikers.length) return null;
+  return ChatMessage.create({
+    speaker: ChatMessage.getSpeaker({ actor }),
+    content: await renderFleeStrikeCard(actor.name, data),
+    flags: { "smt-rpg": { fleeStrikes: data } }
+  });
+}
+
+// One enemy takes its offered strike. It goes through the ordinary strike path so
+// damage, affinity and riders all behave, as a reaction — which carries noCounter,
+// p.70's "These attacks cannot trigger the Counter skill". One claim runs per card at
+// a time, against the card as it stands, and only a strike that was actually made is
+// marked taken: a refused strike leaves the offer open.
+const strikeLocks = new Set();
+export async function takeFleeStrike(message, index, { strike: strikeWith = null } = {}) {
+  if (!game.user.isGM || !message || !Number.isInteger(index) || strikeLocks.has(message.id)) return null;
+  strikeLocks.add(message.id);
+  try {
+    const offer = message.getFlag("smt-rpg", "fleeStrikes");
+    const striker = offer?.strikers?.[index];
+    if (!striker || striker.taken) return null;
+    const { getActorFromTokenUuid, performBasicStrike } = await import("./combat.mjs");
+    const foe = getActorFromTokenUuid(striker.tokenUuid);
+    const fumbler = getActorFromTokenUuid(offer.fumblerTokenUuid);
+    // The token that fumbled, not just any token of its actor.
+    const fumblerToken = globalThis.fromUuidSync?.(offer.fumblerTokenUuid);
+    const target = fumblerToken?.documentName === "Token" ? fumblerToken.object : fumbler?.getActiveTokens?.()[0];
+    if (!foe || !target) return null;
+    const strike = await (strikeWith ?? performBasicStrike)(foe, {
+      targets: [target],
+      isReaction: true,
+      label: game.i18n.localize("SMT.Flee.FreeStrike")
+    });
+    if (!strike) return null;
+    const data = structuredClone(message.getFlag("smt-rpg", "fleeStrikes"));
+    data.strikers[index] = { ...data.strikers[index], taken: true, checkMessageId: strike.id ?? null };
+    await message.setFlag("smt-rpg", "fleeStrikes", data);
+    await message.update({ content: await renderFleeStrikeCard(fumbler.name, data) });
+    return strike;
+  } finally {
+    strikeLocks.delete(message.id);
+  }
 }
 
 // Smoke items resolve a guaranteed nonboss escape after their own action/payment.
@@ -177,7 +233,7 @@ export async function escapeSkillEscape(actor, item) {
   const escaped = await escapeParty(actor);
   if (escaped) await ChatMessage.create({
     speaker: ChatMessage.getSpeaker({ actor }),
-    content: `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Flee.EscapeSkillUsed", { name: foundry.utils.escapeHTML(actor.name) })}</p></div>`
+    content: `<div class="smt-roll effect-notice"><p>${formatText("SMT.Flee.EscapeSkillUsed", { name: actor.name })}</p></div>`
   });
   return escaped;
 }
@@ -189,6 +245,6 @@ async function postFleeOutcome(actor, result) {
         : result.escaped ? "SMT.Flee.Escaped" : "SMT.Flee.Failed";
   await ChatMessage.create({
     speaker: ChatMessage.getSpeaker({ actor }),
-    content: `<div class="smt-roll effect-notice"><p>${game.i18n.format(key, { name: actor.name })}</p></div>`
+    content: `<div class="smt-roll effect-notice"><p>${formatText(key, { name: actor.name })}</p></div>`
   });
 }

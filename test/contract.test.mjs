@@ -33,9 +33,14 @@ function ok(cond, label) { eq(!!cond, true, label); }
 
 function walk(dir, out = []) {
   for (const entry of readdirSync(dir)) {
-    if (entry === ".git" || entry === "node_modules" || entry === "packs") continue;
+    if (entry === "node_modules" || entry === "packs") continue;
     const p = join(dir, entry);
-    if (statSync(p).isDirectory()) walk(p, out);
+    // Hidden directories hold git data and local tooling (worktrees included), never
+    // shipped code; .github is the one the release checks read.
+    if (statSync(p).isDirectory()) {
+      if (entry.startsWith(".") && entry !== ".github") continue;
+      walk(p, out);
+    }
     else out.push(p);
   }
   return out;
@@ -197,6 +202,16 @@ const HBS_SRC = new Map(HBS.map(f => [f, readFileSync(f, "utf8")]));
   eq(declared.filter(p => !existsSync(join(ROOT, p))), [], "C6b every file system.json declares exists");
   ok(/^\d+\.\d+\.\d+$/.test(sys.version), `C6c version is semver (${sys.version})`);
   ok(sys.id === "smt-rpg", "C6d manifest id matches the install directory name");
+  // Installs track published releases, never the moving tip of main: the manifest is the
+  // latest release's system.json and the download is this version's release asset.
+  eq(sys.manifest, "https://github.com/haksanlulz/smt-rpg/releases/latest/download/system.json",
+    "C6e manifest points at the latest release's system.json");
+  eq(sys.download, `https://github.com/haksanlulz/smt-rpg/releases/download/v${sys.version}/smt-rpg.zip`,
+    "C6f download is this version's release archive");
+  const release = existsSync(join(ROOT, ".github/workflows/release.yml"))
+    ? readFileSync(join(ROOT, ".github/workflows/release.yml"), "utf8") : "";
+  ok(/tags:\s*\[?\s*["']?v\*/.test(release), "C6g a release workflow runs on version tags");
+  ok(/system\.json/.test(release) && /smt-rpg\.zip/.test(release), "C6h the release workflow publishes system.json and smt-rpg.zip");
 }
 
 // --- C7: every data-action in a template has a handler --------------------

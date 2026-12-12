@@ -1,5 +1,6 @@
 import { SMT } from "../config.mjs";
 import { ELEMENTS, AILMENT_ELEMENTS, STATS } from "../data/fields.mjs";
+import { formatText, htmlText } from "../helpers/text.mjs";
 
 const { HandlebarsApplicationMixin } = foundry.applications.api;
 const { ActorSheetV2 } = foundry.applications.sheets;
@@ -61,6 +62,9 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
       pickupItem: SMTBaseActorSheet.#onPickupItem,
       buyItems: SMTBaseActorSheet.#onBuyItems,
       sellItems: SMTBaseActorSheet.#onSellItems,
+      openFountain: SMTBaseActorSheet.#onOpenFountain,
+      openSkillRecording: SMTBaseActorSheet.#onOpenSkillRecording,
+      openGemExchange: SMTBaseActorSheet.#onOpenGemExchange,
       editItem: SMTBaseActorSheet.#onEditItem,
       deleteItem: SMTBaseActorSheet.#onDeleteItem,
       viewItem: SMTBaseActorSheet.#onViewItem,
@@ -107,6 +111,21 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
     return openItemTrade(this.document, { mode: "sell" });
   }
 
+  static async #onOpenFountain() {
+    const { openFountain } = await import("../helpers/shop-services.mjs");
+    return openFountain(this.document);
+  }
+
+  static async #onOpenSkillRecording() {
+    const { openSkillRecording } = await import("../helpers/shop-services.mjs");
+    return openSkillRecording(this.document);
+  }
+
+  static async #onOpenGemExchange() {
+    const { openGemExchange } = await import("../helpers/shop-services.mjs");
+    return openGemExchange(this.document);
+  }
+
   static async #onDoubleMove() {
     const { beginDoubleMove } = await import("../helpers/tactical-grid.mjs");
     return beginDoubleMove(this.document);
@@ -125,6 +144,21 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
   static async #onNPCRandom() {
     const { takeNPCAction } = await import("../helpers/npc-actions.mjs");
     return takeNPCAction(this.document, { random: true });
+  }
+
+  // Core opens a tooltip on pointer hover only, so a keyboard user never saw one (the stat
+  // bonus breakdown lives in one). A control that takes keyboard focus opens its tooltip too.
+  _onRender(context, options) {
+    super._onRender?.(context, options);
+    if (this.element.dataset.smtFocusTips) return;
+    this.element.dataset.smtFocusTips = "1";
+    this.element.addEventListener("focusin", event => {
+      const target = event.target.closest?.("[data-tooltip]");
+      if (target && target.matches(":focus-visible")) game.tooltip?.activate(target);
+    });
+    this.element.addEventListener("focusout", event => {
+      if (event.target.closest?.("[data-tooltip]")) game.tooltip?.deactivate();
+    });
   }
 
   // `base` binds to the source stat so derived/magatama mutations don't round-trip on submit.
@@ -220,7 +254,7 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
     for (const e of this.document.effects) {
       const f = e.flags?.["smt-rpg"];
       if (!f) continue;
-      const mag = Number(e.changes?.[0]?.value) || 0;
+      const mag = Number((e.system?.changes ?? e.changes)?.[0]?.value) || 0;
       let kind = null;
       let detail = "";
       if (f.buff) {
@@ -304,12 +338,23 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
 
   // Action handlers
 
-  static #onRollCheck(event, target) {
+  // Shift-click asks for a one-off TN modifier first (p.57); a cancelled prompt rolls nothing.
+  static async #onRollCheck(event, target) {
     const tn = parseInt(target.dataset.tn);
     const label = target.dataset.label || game.i18n.localize("SMT.UI.Check");
-    if (!isNaN(tn)) {
-      this.document.rollPercentile(tn, label, { checkType: "other" });
+    if (isNaN(tn)) return;
+    let modifier = 0;
+    if (event?.shiftKey) {
+      const esc = foundry.utils.escapeHTML;
+      modifier = await foundry.applications.api.DialogV2.prompt({
+        window: { title: game.i18n.localize("SMT.Check.ModifierTitle") },
+        content: `<p>${esc(game.i18n.format("SMT.Check.ModifierPrompt", { label, tn }))}</p>`
+          + `<label>${esc(game.i18n.localize("SMT.Check.Modifier"))}<input type="number" name="modifier" step="1" value="0" autofocus></label>`,
+        ok: { label: game.i18n.localize("SMT.UI.Check"), callback: (_event, button) => button.form.elements.modifier.value }
+      }).catch(() => null);
+      if (modifier === null || modifier === undefined) return;
     }
+    return this.document.rollPercentile(tn, label, { checkType: "other", modifier });
   }
 
   // Basic melee strike: percentile vs Strength TN, then power roll + pending attacks.
@@ -339,7 +384,7 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
     if (!await reloadWeapon(actor, weapon)) return;
     await ChatMessage.create({
       speaker: ChatMessage.getSpeaker({ actor }),
-      content: `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Reload.Done", { name: actor.name })}</p></div>`
+      content: `<div class="smt-roll effect-notice"><p>${formatText("SMT.Reload.Done", { name: actor.name })}</p></div>`
     });
   }
 
@@ -364,7 +409,7 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
     const action = await foundry.applications.api.DialogV2.prompt({
       window: { title: game.i18n.localize("SMT.Action.Concentrate") },
       content: `<p>${game.i18n.localize("SMT.Action.ConcentratePrompt")}</p>`
-        + `<select name="action" style="width:100%;">${optionTags}</select>`,
+        + `<select name="action" style="width:100%;" aria-label="${foundry.utils.escapeHTML(game.i18n.localize("SMT.Action.Concentrate"))}">${optionTags}</select>`,
       ok: {
         label: game.i18n.localize("SMT.Action.Concentrate"),
         callback: (event, button) => button.form.elements.action.value
@@ -406,8 +451,8 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
       .join("");
     const action = await foundry.applications.api.DialogV2.prompt({
       window: { title: game.i18n.localize("SMT.Action.Aid") },
-      content: `<p>${game.i18n.format("SMT.Action.AidPrompt", { name: target.name })}</p>`
-        + `<select name="action" style="width:100%;">${optionTags}</select>`,
+      content: `<p>${formatText("SMT.Action.AidPrompt", { name: target.name })}</p>`
+        + `<select name="action" style="width:100%;" aria-label="${foundry.utils.escapeHTML(game.i18n.localize("SMT.Action.Aid"))}">${optionTags}</select>`,
       ok: {
         label: game.i18n.localize("SMT.Action.Aid"),
         callback: (event, button) => button.form.elements.action.value
@@ -487,7 +532,7 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
     const next = current + 1;
     const confirmed = await foundry.applications.api.DialogV2.confirm({
       window: { title: game.i18n.localize("SMT.LevelUp.Title") },
-      content: `<p>${game.i18n.format("SMT.LevelUp.Prompt", { name: actor.name, current, next })}</p>`
+      content: `<p>${formatText("SMT.LevelUp.Prompt", { name: actor.name, current, next })}</p>`
         + `<ul class="smt-levelup-effects">`
         + `<li>${game.i18n.localize("SMT.LevelUp.StatPoint")}</li>`
         + `<li>${game.i18n.localize("SMT.LevelUp.FullHeal")}</li>`
@@ -612,7 +657,8 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
   static #onDeleteItem(event, target) {
     const itemId = target.closest("[data-item-id]")?.dataset.itemId;
     const item = this.document.items.get(itemId);
-    if (item) item.delete();
+    // A deleted item cannot be restored from the sheet, so core's confirmation runs first.
+    if (item) item.deleteDialog();
   }
 
   static #onViewItem(event, target) {
@@ -646,7 +692,8 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
     const item = this.document.items.get(itemId);
     if (item) {
       const { equipGear } = await import("../helpers/gear.mjs");
-      await equipGear(this.document, item);
+      const changed = await equipGear(this.document, item);
+      if (!changed) target.checked = !!item.system.equipped;
     }
   }
 

@@ -8,6 +8,7 @@ import { partyState, activePartyActors, activePartyLevel, changeParty, withParty
 import { statGrowthFor, expThresholdForLevel } from "./advancement.mjs";
 import { chooseValue } from "./character-creation.mjs";
 import { snapshotLevelEvents, restoreLevelEvents } from "./level-events.mjs";
+import { resolvePassiveEffect } from "./passives.mjs";
 
 const clone = value => structuredClone(value);
 const skills = demon => [...(demon?.items ?? [])].filter(item => item.type === "skill");
@@ -33,6 +34,8 @@ export function resolveFusionIngredients({ cardIds = [], pcId = "" }, state = pa
 export function fusionRecipe(demons, { cursed = false, full = false } = {}) {
   const [a, b, sacrifice] = demons;
   if (!a || !b || demons.length > 3) fail("SMT.Warnings.FusionTwoDemons");
+  // Any third demon, the special triples included: p.84 selects it "like in
+  // sacrificial fusion", which p.80 allows only while Kagutsuchi is Full.
   if (sacrifice && !full) fail("SMT.Transform.FullRequired");
   if (sacrifice && demons.some(d => d.system.clan === "mitama")) fail("SMT.Transform.NoMitamaSacrifice");
   const mitama = b.system.clan === "mitama" ? b : a.system.clan === "mitama" ? a : null;
@@ -142,6 +145,9 @@ export async function prepareFusion(options) {
   await loadDemonStats();
   const resolved = resolveFusionIngredients(options);
   const recipe = fusionRecipe(resolved.demons, { cursed: cursedParty(), full: game.settings.get("smt-rpg", "kagutsuchiPhase") === 8 });
+  // A demon PC who fuses becomes the result, so the manifestation cap applies:
+  // no level above the party level (pp.85, 87). Cards may exceed it until manifested.
+  if (resolved.pc && recipe.level > activePartyLevel()) fail("SMT.Transform.PartyLevel");
   let payload, candidates, allowed;
   if (recipe.kind === "mitama") {
     payload = cardSnapshot(recipe.target);
@@ -210,7 +216,8 @@ export async function fusePartyDemons(options) {
     if (fresh.cards.some((card, i) => JSON.stringify(card) !== prepared.fingerprints[i])
         || (pc && JSON.stringify(pc.toObject()) !== prepared.pcFingerprint)) fail("SMT.Transform.Stale");
     const currentRecipe = fusionRecipe(fresh.demons, { cursed: cursedParty(), full: game.settings.get("smt-rpg", "kagutsuchiPhase") === 8 });
-    if (currentRecipe.name !== recipe.name || currentRecipe.level !== recipe.level) fail("SMT.Transform.Stale");
+    if (currentRecipe.name !== recipe.name || currentRecipe.level !== recipe.level
+        || (pc && currentRecipe.level > activePartyLevel())) fail("SMT.Transform.Stale");
     if (pc) {
       // Start rollback coverage only when this request owns the write.
       before = pc.toObject();
@@ -306,7 +313,7 @@ export async function manifestDemon({ actor, cardId, inheritNames, hasWings = fa
   const card = partyState().cards.find(row => row.id === cardId) ?? fail("SMT.Party.CardMissing");
   if (card.actorData.system.level > activePartyLevel()) fail("SMT.Transform.PartyLevel");
   const previewActor = JSON.stringify(actor.toObject());
-  const payload = clone(card.actorData), initial = skills(payload), candidates = skills(actor);
+  const payload = clone(card.actorData), initial = skills(payload), candidates = inheritableSkills(actor);
   const allowed = Math.floor(payload.system.level / CONFIG.SMT.fusion.manifestInheritanceDivisor) + 1;
   let selected = inheritNames;
   if (selected === undefined) {
@@ -343,9 +350,16 @@ export function evolutionAvailable(actor, { starterException = false } = {}) {
 export async function evolveDemon({ actor, inheritNames, hasWings = false, starterException = false, ...growthOptions }) {
   requireGM(); await loadDemonStats();
   if (!activePartyActors().some(pc => pc.id === actor?.id) || !evolutionAvailable(actor, { starterException })) fail("SMT.Transform.CannotEvolve");
-  const previewActor = JSON.stringify(actor.toObject());
   const stats = sourceFor(actor.system.evolvePath.demonName) ?? fail("SMT.Transform.ImportRequired");
-  const payload = printedPayload(stats), initial = skills(payload), candidates = skills(actor), allowed = CONFIG.SMT.fusion.evolutionInherited;
+  return commitEvolution(actor, printedPayload(stats), { inheritNames, hasWings, growthOptions,
+    stillAvailable: () => evolutionAvailable(actor, { starterException }) });
+}
+
+// Shared by demon evolution and the Manikin's Sakahagi evolution: choose inheritance,
+// change form, then advance a regressed level by the normal level-up rules (p.85).
+async function commitEvolution(actor, payload, { inheritNames, hasWings = false, growthOptions = {}, stillAvailable }) {
+  const previewActor = JSON.stringify(actor.toObject());
+  const initial = skills(payload), candidates = inheritableSkills(actor), allowed = CONFIG.SMT.fusion.evolutionInherited;
   let selected = inheritNames;
   if (selected === undefined) {
     const { chooseInheritance } = await import("./transformation-ui.mjs");
@@ -358,7 +372,7 @@ export async function evolveDemon({ actor, inheritNames, hasWings = false, start
   let before, eventBefore;
   return withPartyTransaction(async () => {
     if (!activePartyActors().includes(actor) || JSON.stringify(actor.toObject()) !== previewActor
-        || !evolutionAvailable(actor, { starterException })) fail("SMT.Transform.Stale");
+        || !stillAvailable()) fail("SMT.Transform.Stale");
     before = actor.toObject();
     eventBefore = snapshotLevelEvents(actor);
     const oldLevel = actor.system.level;
@@ -371,7 +385,40 @@ export async function evolveDemon({ actor, inheritNames, hasWings = false, start
       await actor.levelUp({ ...growthOptions, offerEvolution: false });
       if (actor.system.level <= levelBefore) fail("SMT.Transform.Cancelled");
     }
-    if (actor.system.level === oldLevel) await actor.update({ "system.exp": before.system.exp });
+    // A demon keeping its level keeps its EXP; a human moves to the demon curve (p.85).
+    if (actor.system.level === oldLevel && before.type === "demon") await actor.update({ "system.exp": before.system.exp });
     return actor;
   }, { onError: async error => { if (before) await restoreFormTransaction(actor, before, eventBefore, error); } });
+}
+
+// Manikins (p.47) are demons under the human rules. They keep Null Dark only while
+// they are Manikins, so a Null Dark skill never carries into a new form.
+export const isManikin = actor => actor?.type === "human" && actor.system?.subclass === "manikin";
+const grantsNullDark = item => resolvePassiveEffect(item, CONFIG.SMT.passiveEffects)?.id === "nullDark";
+function inheritableSkills(actor) {
+  return skills(actor).filter(item => !(isManikin(actor) && grantsNullDark(item)));
+}
+
+// p.47: "When the party level is 60 or higher, if their evil tendency is strong, they
+// can evolve to Sakahagi". The tendency is the GM's reading of the character, so the
+// caller states it; the party level is checked here.
+export function sakahagiAvailable(actor) {
+  return isManikin(actor) && activePartyActors().some(pc => pc.id === actor.id)
+    && activePartyLevel() >= CONFIG.SMT.manikin.sakahagiPartyLevel;
+}
+
+export async function evolveManikin({ actor, evilTendency = false, inheritNames, hasWings = false, ...growthOptions }) {
+  requireGM(); await loadDemonStats();
+  if (!sakahagiAvailable(actor)) fail("SMT.Transform.CannotEvolve");
+  if (evilTendency !== true) fail("SMT.Transform.SakahagiTendency");
+  const stats = allDemonStats().find(row => fusionKey(row.name) === fusionKey(CONFIG.SMT.manikin.evolution))
+    ?? fail("SMT.Transform.ImportRequired");
+  // Sakahagi is printed as a boss (p.221) with doubled HP and MP (p.275). A PC is not a
+  // boss: drop the trait and the printed pool overrides so the PC formula applies.
+  const payload = printedPayload(stats);
+  delete payload.system.isBoss; delete payload.system.bossProfile;
+  Object.assign(payload.system, { hpMaxOverride: 0, mpMaxOverride: 0, fateMaxOverride: 0 });
+  delete payload.system.hp; delete payload.system.mp; delete payload.system.fatePoints;
+  return commitEvolution(actor, payload, { inheritNames, hasWings, growthOptions,
+    stillAvailable: () => sakahagiAvailable(actor) });
 }

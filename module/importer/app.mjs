@@ -24,6 +24,7 @@ const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 // the other. Deleting and recreating them together keeps a re-import atomic from the
 // user's point of view: either every pack is the new import or none is.
 import { PACK_DEFS as PACKS, packsWithContent } from "../helpers/onboarding.mjs";
+import { formatText, htmlText } from "../helpers/text.mjs";
 
 const WRITE_CHUNK = 25;
 
@@ -72,12 +73,15 @@ export default class SMTImporterApp extends HandlebarsApplicationMixin(Applicati
     super._onRender?.(context, options);
     const input = this.element.querySelector("input[type=file]");
     input?.addEventListener("change", () => {
+      // The file belongs to the import in progress until it ends.
+      if (this.#state === "working") return;
       this.#file = input.files?.[0] ?? null;
       this.render();
     });
   }
 
   static #onChooseFile() {
+    if (this.#state === "working") return;
     this.element.querySelector("input[type=file]")?.click();
   }
 
@@ -85,14 +89,22 @@ export default class SMTImporterApp extends HandlebarsApplicationMixin(Applicati
   // user-select rules for a 30-line list.
   static async #onCopyReport() {
     if (!this.#report.length) return;
-    await navigator.clipboard.writeText(this.#report.join("\n"));
-    ui.notifications.info(game.i18n.localize("SMT.Importer.Copied"));
+    // The clipboard can be missing (a plain-HTTP host) or refused; say so rather than fail silently.
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("no clipboard");
+      await navigator.clipboard.writeText(this.#report.join("\n"));
+      ui.notifications.info(game.i18n.localize("SMT.Importer.Copied"));
+    } catch (_error) {
+      ui.notifications.warn(game.i18n.localize("SMT.Importer.CopyFailed"));
+    }
   }
 
   static async #onRunImport() {
     if (!this.#file || this.#state === "working") return;
     this.#state = "working";
     this.#report = [];
+    // Show the working state (disabled controls, progress, status) before the work starts.
+    await this.render();
     try {
       await this.#run();
       this.#state = "done";
@@ -110,8 +122,9 @@ export default class SMTImporterApp extends HandlebarsApplicationMixin(Applicati
     this.#status = text;
     const el = this.element.querySelector(".smt-importer-status");
     if (el) el.textContent = text;
-    // Yield a frame so the status paints between async stages.
-    await new Promise(r => requestAnimationFrame(r));
+    // Yield a frame so the status paints between async stages. A hidden tab gets no
+    // frames, so a short timer settles the wait there and the import keeps going.
+    await new Promise(r => { requestAnimationFrame(r); setTimeout(r, 50); });
   }
 
   #progress(done, total) {
@@ -171,6 +184,7 @@ export default class SMTImporterApp extends HandlebarsApplicationMixin(Applicati
       this.#report = [
         i18n.format("SMT.Importer.VerifyFailed", { count: errs.length }),
         ...errs.slice(0, 30),
+        ...(errs.length > 30 ? [i18n.format("SMT.Importer.MoreProblems", { count: errs.length - 30 })] : []),
         i18n.localize("SMT.Importer.NothingWritten")
       ];
       throw new Error(i18n.localize("SMT.Importer.Refused"));
@@ -187,7 +201,7 @@ export default class SMTImporterApp extends HandlebarsApplicationMixin(Applicati
     if (populated.length) {
       const confirmed = await foundry.applications.api.DialogV2.confirm({
         window: { title: i18n.localize("SMT.Importer.ReplaceTitle") },
-        content: `<p>${i18n.format("SMT.Importer.ReplaceBody",
+        content: `<p>${formatText("SMT.Importer.ReplaceBody",
           { packs: populated.map(p => `"${p.metadata.label}"`).join(", ") })}</p>`
       });
       if (!confirmed) throw new Error(i18n.localize("SMT.Importer.Cancelled"));

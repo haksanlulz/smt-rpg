@@ -35,6 +35,7 @@
       {{#each items}}<li>{{this}}</li>{{/each}}
     </ul>
     <span class="reward-note">{{localize "SMT.Rewards.LootTo"}} {{#each lootHolders}}{{this}}{{#unless @last}}, {{/unless}}{{/each}}</span>
+    {{#if groundItems.length}}<span class="reward-note">{{localize "SMT.Rewards.LootGround"}} {{#each groundItems}}{{this}}{{#unless @last}}, {{/unless}}{{/each}}</span>{{/if}}
   </div>
   {{/if}}
 </div>

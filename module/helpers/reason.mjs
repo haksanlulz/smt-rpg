@@ -1,4 +1,5 @@
 import { partyState, changeParty, activePartyActors, allegiance } from "./party.mjs";
+import { formatText, htmlText } from "./text.mjs";
 export function contribution(endorsements, faction, die) {
   if (!String(faction).trim() || !Number.isInteger(die) || die < 1 || die > 10) return null;
   const next = Object.fromEntries(Object.entries(endorsements ?? {}).map(([key, value]) => [key, Math.max(0, Math.floor(Number(value) || 0) - (key === faction ? 0 : 1))]));
@@ -15,7 +16,7 @@ export async function contributeReason(actor, faction) {
   if (!next) return null;
   await actor.update({ "system.endorsements": next });
   await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor }), rolls: [roll],
-    content: "<p>" + game.i18n.format("SMT.Reason.Contributed", { name: actor.name, faction: foundry.utils.escapeHTML(faction), points: roll.total }) + "</p>" });
+    content: "<p>" + formatText("SMT.Reason.Contributed", { name: actor.name, faction, points: roll.total }) + "</p>" });
   return next;
 }
 export const magatsuhiForDefeat = exp => Math.floor(Math.max(0, Number(exp) || 0) * CONFIG.SMT.himorogi.defeatFraction);
@@ -57,9 +58,27 @@ export async function summonOuterGod(actor, id, name, { holyGround = false } = {
   if (!game.user.isGM || !holyGround || !CONFIG.SMT.himorogi.gods.includes(name)) return null;
   const h = partyState().himorogi.find(item => item.id === id);
   if (!canSummonGod(actor, h)) return null;
+  // p.62: the PC "use[s] the Magatsuhi they've stored up in their himorogi to summon",
+  // and "That quantity is 50,000". The cost is reserved before the god is created and
+  // returned if creation fails.
+  const cost = CONFIG.SMT.himorogi.summoningMagatsuhi;
+  const paid = await changeParty(state => {
+    const stored = state.himorogi.find(item => item.id === id);
+    if (!stored || !(stored.magatsuhi >= cost)) return false;
+    stored.magatsuhi -= cost; return true;
+  });
+  if (!paid) return null;
   const { createDemonActor } = await import("./compendium.mjs");
-  // p.62 states a threshold, not a consumable price. Magatsuhi is not deducted.
-  return createDemonActor(name);
+  let god = null;
+  try { god = await createDemonActor(name); } finally {
+    if (!god) await changeParty(state => {
+      const stored = state.himorogi.find(item => item.id === id);
+      if (stored) stored.magatsuhi += cost;
+    });
+  }
+  if (god) await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor }),
+    content: `<div class="smt-roll effect-notice"><p>${formatText("SMT.Himorogi.Summoned", { god: name, cost })}</p></div>` });
+  return god;
 }
 export async function useHimorogi(id, effect, { target = null, message = null } = {}) {
   if (!game.user.isGM || !CONFIG.SMT.himorogi.effects.includes(effect)) return false;
@@ -123,7 +142,7 @@ export async function offerHimorogiBless(label, { actor, item } = {}) {
   const esc = value => foundry.utils.escapeHTML(String(value));
   const id = await foundry.applications.api.DialogV2.wait({
     window: { title: game.i18n.localize("SMT.Himorogi.Effect.bless") },
-    content: "<p>" + game.i18n.format("SMT.Himorogi.BlessPrompt", { skill: esc(label) }) + '</p><select name="himorogi">'
+    content: "<p>" + formatText("SMT.Himorogi.BlessPrompt", { skill: label }) + '</p><select name="himorogi" aria-label="' + esc(game.i18n.localize("SMT.Himorogi.Title")) + '">'
       + eligible.map(h => '<option value="' + h.id + '">' + esc(h.name) + " (" + h.magatsuhi + ")</option>").join("") + "</select>",
     buttons: [
       { action: "decline", label: game.i18n.localize("SMT.Himorogi.AllowSkill"), default: true },

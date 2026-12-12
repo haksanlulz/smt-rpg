@@ -2,6 +2,7 @@
 // The GM serializes inventory writes, including requests from different players.
 import { getTokenUuid } from "./combat.mjs";
 import { runRelayed } from "./socket.mjs";
+import { gearHoldRefusal } from "./gear.mjs";
 
 let pending = Promise.resolve();
 export function withInventoryTransaction(fn) {
@@ -76,6 +77,8 @@ export async function executeItemTransfer({ giver, receiver, itemId, quantity = 
         || !["give", "throw"].includes(kind) || !transferableItem(giver, item, quantity)) {
       warn("SMT.Inventory.InvalidTransfer"); return false;
     }
+    const refusal = gearHoldRefusal(receiver.type, item.type);
+    if (refusal) { warn(refusal); return false; }
     if (!giver.canAct({ reaction: true })) return false;
     if (kind === "throw" && !scene) { warn("SMT.Inventory.NoScene"); return false; }
     const label = game.i18n.localize("SMT.Inventory.Receive");
@@ -128,6 +131,8 @@ export async function executePickup({ actor, scene, groundId }) {
   return withInventoryTransaction(async () => {
     const prior = groundItems(scene), row = prior.find(row => row.id === groundId);
     if (!actor || !scene || !row || (token(actor)?.parent && token(actor).parent.id !== scene.id)) return false;
+    const refusal = gearHoldRefusal(actor.type, row.itemData?.type);
+    if (refusal) { warn(refusal); return false; }
     const label = game.i18n.localize("SMT.Inventory.Pickup");
     const receipt = await chargeAction(actor, label);
     if (!receipt) return false;
@@ -152,6 +157,7 @@ export async function showTransferDialog(giver, itemId) {
   const { activePartyActors } = await import("./party.mjs");
   const party = new Set(activePartyActors().map(actor => actor.id));
   const recipients = game.actors.filter(actor => actor.id !== giver.id && actor.type !== "npc"
+    && !gearHoldRefusal(actor.type, item.type)
     && (party.has(actor.id) || actor.hasPlayerOwner || actor.getFlag("smt-rpg", "characterInitialized")));
   if (!recipients.length) { warn("SMT.Inventory.NoRecipient"); return; }
   const esc = foundry.utils.escapeHTML;

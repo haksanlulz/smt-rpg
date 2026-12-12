@@ -2,6 +2,7 @@ import { SMT } from "../config.mjs";
 import SMTBaseActorSheet from "./base-actor-sheet.mjs";
 import { hasPendingLevelEvent } from "../helpers/level-events.mjs";
 import { humanClassSchedule } from "../helpers/character-creation.mjs";
+import { applyPendingFocus, focusAfterRender } from "./row-focus.mjs";
 
 export default class SMTActorSheet extends SMTBaseActorSheet {
 
@@ -41,8 +42,14 @@ export default class SMTActorSheet extends SMTBaseActorSheet {
     const config = super._getTabsConfig(group);
     if (group !== "primary" || !config) return config;
     return { ...config, tabs: config.tabs.filter(tab =>
-      (tab.id !== "magatama" || this.document.type === "fiend")
+      (tab.id !== "magatama" || this._showMagatama())
       && (tab.id !== "gear" || this.document.type === "human" || this.document.items.some(item => item.type === "gear"))) };
+  }
+
+  // Fiends hold Magatama; a human holding one can ingest it and become a fiend (p.46).
+  _showMagatama() {
+    return this.document.type === "fiend"
+      || (this.document.type === "human" && this.document.items.some(item => item.type === "magatama"));
   }
 
   async _prepareContext(options) {
@@ -60,6 +67,7 @@ export default class SMTActorSheet extends SMTBaseActorSheet {
       isFiend: this.document.type === "fiend",
       isDemon: this.document.type === "demon",
       isHuman: this.document.type === "human",
+      showMagatama: this._showMagatama(),
       showManualSubclassSkills: humanSchedule && !humanSchedule.imported,
       subclassSkillRows: humanSchedule?.rows ?? [],
       hasGear: this.document.items.some(item => item.type === "gear"),
@@ -120,17 +128,73 @@ export default class SMTActorSheet extends SMTBaseActorSheet {
     if (tab) this.changeTab(tab, target.dataset.group, { event, navElement: target });
   }
 
+  // The section tabs are a tablist (docs: WAI-ARIA tabs). Core's changeTab moves the
+  // active class and sets aria-pressed; the tab state here is aria-selected plus a roving
+  // tabindex, so only the active tab sits in the Tab order.
+  changeTab(tab, group, options = {}) {
+    super.changeTab(tab, group, options);
+    this.#syncTabs();
+  }
+
+  #syncTabs() {
+    for (const button of this.element?.querySelectorAll('[role="tab"][data-group]') ?? []) {
+      const selected = this.tabGroups[button.dataset.group] === button.dataset.tab;
+      button.setAttribute("aria-selected", String(selected));
+      button.tabIndex = selected ? 0 : -1;
+      button.removeAttribute("aria-pressed");
+    }
+  }
+
+  // Arrow keys, Home and End move between tabs and open the one reached.
+  static TAB_KEYS = Object.freeze({ ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 });
+  #onTabKey(event) {
+    const current = event.target.closest?.('[role="tab"]');
+    if (!current) return;
+    const tabs = [...current.closest('[role="tablist"]').querySelectorAll('[role="tab"]')];
+    const at = tabs.indexOf(current);
+    let next = null;
+    if (event.key === "Home") next = tabs[0];
+    else if (event.key === "End") next = tabs.at(-1);
+    else if (SMTActorSheet.TAB_KEYS[event.key]) next = tabs[(at + SMTActorSheet.TAB_KEYS[event.key] + tabs.length) % tabs.length];
+    if (!next) return;
+    event.preventDefault();
+    this.changeTab(next.dataset.tab, next.dataset.group, { event, navElement: next });
+    next.focus();
+  }
+
+  _onRender(context, options) {
+    super._onRender?.(context, options);
+    this.#syncTabs();
+    applyPendingFocus(this);
+    const list = this.element.querySelector('[role="tablist"]');
+    if (list && !list.dataset.smtKeys) {
+      list.dataset.smtKeys = "1";
+      list.addEventListener("keydown", event => this.#onTabKey(event));
+    }
+  }
+
+  // A sheet the user cannot edit disables every form control; the section tabs only
+  // navigate, so observers keep them.
+  _toggleDisabled(disabled) {
+    super._toggleDisabled(disabled);
+    for (const button of this.element?.querySelectorAll('[role="tab"][data-action="switchTab"]') ?? []) button.disabled = false;
+  }
+
   static async #changeSubclassSkillRows(event, target) {
     const actor = this.document;
     if (actor.type !== "human" || target.dataset.subclass !== actor.system.subclass) return;
     const schedule = humanClassSchedule(actor);
     if (!this.isEditable || schedule.imported) return;
     const rows = schedule.rows.map(row => ({...row}));
-    if (target.dataset.action === "addSubclassSkill") rows.push({name: "", level: 1});
-    else {
+    const field = i => `[name="system.subclassSkills.${actor.system.subclass}.${i}.name"]`;
+    if (target.dataset.action === "addSubclassSkill") {
+      rows.push({name: "", level: 1});
+      focusAfterRender(this, field(rows.length - 1));
+    } else {
       const index = Number(target.dataset.index);
       if (!Number.isInteger(index) || index < 0 || index >= rows.length) return;
       rows.splice(index, 1);
+      focusAfterRender(this, field(index), field(index - 1), `[id="${this.id}-add-subclass-skill"]`);
     }
     await actor.update({[`system.subclassSkills.${actor.system.subclass}`]: rows});
   }

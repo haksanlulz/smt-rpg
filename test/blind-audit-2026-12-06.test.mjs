@@ -500,7 +500,8 @@ await check("p.113-114 gear counts as one tradeable item and a second copy is a 
   const negotiation = await import("../module/helpers/negotiation.mjs");
   assert.equal(negotiation.inventoryCount({ type: "gear", system: {} }), 1);
   assert.equal(negotiation.inventoryCount({ type: "consumable", system: { quantity: 0 } }), 0);
-  const owner = actor("collector");
+  // A human: a fiend cannot hold Gear (p.34), so Gear given to one is set down instead.
+  const owner = actor("collector"); owner.type = "human";
   const hood = { name: "Frost Hood", type: "gear", system: { gearType: "armor" }, toObject() { return { name: this.name, type: "gear", system: { ...this.system } }; },
     async update() { throw new Error("gear has no quantity"); } };
   owner.items = [hood]; owner.items.find = Array.prototype.find;
@@ -625,12 +626,12 @@ await check("p.96 an area buff or Provoke rolls once and every target gets the s
   const a = actor("buffA"), b = actor("buffB"), caster = actor("buffCaster");
   rolls.push(3, 8);
   await socket.runRelayed("buffCast", { casterTokenUuid: "buffCaster", targetTokenUuids: ["buffA", "buffB"], key: "tarukaja", itemId: "i" });
-  const value = x => Number(x.effects.find(e => e.getFlag("smt-rpg", "buff")?.effect === "tarukaja")?.changes?.[0]?.value);
+  const value = x => Number(x.effects.find(e => e.getFlag("smt-rpg", "buff")?.effect === "tarukaja")?.system?.changes?.[0]?.value);
   assert.equal(value(a), 3); assert.equal(value(b), 3);
   const p = actor("provA"), q = actor("provB");
   rolls.length = 0; rolls.push(5, 9);
   await socket.runRelayed("provoke", { casterTokenUuid: "buffCaster", targetTokenUuids: ["provA", "provB"], itemId: "i" });
-  const amount = x => Number(x.effects.find(e => e.getFlag("smt-rpg", "buff")?.effect === "provoke")?.changes?.[1]?.value);
+  const amount = x => Number(x.effects.find(e => e.getFlag("smt-rpg", "buff")?.effect === "provoke")?.system?.changes?.[1]?.value);
   assert.equal(amount(p), 5); assert.equal(amount(q), 5);
   void caster;
 });

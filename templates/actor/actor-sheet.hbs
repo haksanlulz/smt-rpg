@@ -72,34 +72,34 @@
     </div>
   </header>
 
-  {{!-- Navigation Tabs. Buttons, so keyboard users reach them; core's changeTab sets
-        aria-pressed on button tabs. --}}
-  <nav class="sheet-tabs tabs" data-group="primary" aria-label="{{localize 'SMT.UI.SheetSections'}}">
-    <button type="button" class="item {{#if (eq activeTab 'combat')}}active{{/if}}" data-tab="combat" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-combat" aria-pressed="{{#if (eq activeTab 'combat')}}true{{else}}false{{/if}}">{{localize "SMT.Tab.Combat"}}</button>
-    <button type="button" class="item {{#if (eq activeTab 'skills')}}active{{/if}}" data-tab="skills" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-skills" aria-pressed="{{#if (eq activeTab 'skills')}}true{{else}}false{{/if}}">{{localize "SMT.Tab.Skills"}}</button>
-    {{#if isFiend}}
-      <button type="button" class="item {{#if (eq activeTab 'magatama')}}active{{/if}}" data-tab="magatama" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-magatama" aria-pressed="{{#if (eq activeTab 'magatama')}}true{{else}}false{{/if}}">{{localize "SMT.Tab.Magatama"}}</button>
+  {{!-- Navigation tabs: a tablist of tab buttons. Only the active tab is in the Tab
+        order; arrow keys, Home and End move between tabs (the sheet class binds them). --}}
+  <nav class="sheet-tabs tabs" data-group="primary" role="tablist" aria-label="{{localize 'SMT.UI.SheetSections'}}">
+    <button type="button" class="item {{#if (eq activeTab 'combat')}}active{{/if}}" id="{{rootId}}-tabbtn-combat" role="tab" data-tab="combat" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-combat" aria-selected="{{#if (eq activeTab 'combat')}}true{{else}}false{{/if}}" tabindex="{{#if (eq activeTab 'combat')}}0{{else}}-1{{/if}}">{{localize "SMT.Tab.Combat"}}</button>
+    <button type="button" class="item {{#if (eq activeTab 'skills')}}active{{/if}}" id="{{rootId}}-tabbtn-skills" role="tab" data-tab="skills" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-skills" aria-selected="{{#if (eq activeTab 'skills')}}true{{else}}false{{/if}}" tabindex="{{#if (eq activeTab 'skills')}}0{{else}}-1{{/if}}">{{localize "SMT.Tab.Skills"}}</button>
+    {{#if showMagatama}}
+      <button type="button" class="item {{#if (eq activeTab 'magatama')}}active{{/if}}" id="{{rootId}}-tabbtn-magatama" role="tab" data-tab="magatama" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-magatama" aria-selected="{{#if (eq activeTab 'magatama')}}true{{else}}false{{/if}}" tabindex="{{#if (eq activeTab 'magatama')}}0{{else}}-1{{/if}}">{{localize "SMT.Tab.Magatama"}}</button>
     {{/if}}
     {{#if showGear}}
-      <button type="button" class="item {{#if (eq activeTab 'gear')}}active{{/if}}" data-tab="gear" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-gear" aria-pressed="{{#if (eq activeTab 'gear')}}true{{else}}false{{/if}}">{{localize "SMT.Tab.Gear"}}</button>
+      <button type="button" class="item {{#if (eq activeTab 'gear')}}active{{/if}}" id="{{rootId}}-tabbtn-gear" role="tab" data-tab="gear" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-gear" aria-selected="{{#if (eq activeTab 'gear')}}true{{else}}false{{/if}}" tabindex="{{#if (eq activeTab 'gear')}}0{{else}}-1{{/if}}">{{localize "SMT.Tab.Gear"}}</button>
     {{/if}}
-    <button type="button" class="item {{#if (eq activeTab 'inventory')}}active{{/if}}" data-tab="inventory" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-inventory" aria-pressed="{{#if (eq activeTab 'inventory')}}true{{else}}false{{/if}}">{{localize "SMT.Tab.Inventory"}}</button>
-    <button type="button" class="item {{#if (eq activeTab 'effects')}}active{{/if}}" data-tab="effects" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-effects" aria-pressed="{{#if (eq activeTab 'effects')}}true{{else}}false{{/if}}">{{localize "SMT.Tab.Effects"}}</button>
-    <button type="button" class="item {{#if (eq activeTab 'bio')}}active{{/if}}" data-tab="bio" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-bio" aria-pressed="{{#if (eq activeTab 'bio')}}true{{else}}false{{/if}}">{{localize "SMT.Tab.Bio"}}</button>
+    <button type="button" class="item {{#if (eq activeTab 'inventory')}}active{{/if}}" id="{{rootId}}-tabbtn-inventory" role="tab" data-tab="inventory" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-inventory" aria-selected="{{#if (eq activeTab 'inventory')}}true{{else}}false{{/if}}" tabindex="{{#if (eq activeTab 'inventory')}}0{{else}}-1{{/if}}">{{localize "SMT.Tab.Inventory"}}</button>
+    <button type="button" class="item {{#if (eq activeTab 'effects')}}active{{/if}}" id="{{rootId}}-tabbtn-effects" role="tab" data-tab="effects" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-effects" aria-selected="{{#if (eq activeTab 'effects')}}true{{else}}false{{/if}}" tabindex="{{#if (eq activeTab 'effects')}}0{{else}}-1{{/if}}">{{localize "SMT.Tab.Effects"}}</button>
+    <button type="button" class="item {{#if (eq activeTab 'bio')}}active{{/if}}" id="{{rootId}}-tabbtn-bio" role="tab" data-tab="bio" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-bio" aria-selected="{{#if (eq activeTab 'bio')}}true{{else}}false{{/if}}" tabindex="{{#if (eq activeTab 'bio')}}0{{else}}-1{{/if}}">{{localize "SMT.Tab.Bio"}}</button>
   </nav>
 
   {{!-- Tab Content --}}
   <section class="sheet-body">
 
     {{!-- COMBAT TAB --}}
-    <div class="tab combat {{#if (eq activeTab 'combat')}}active{{/if}}" id="{{rootId}}-tab-combat" data-tab="combat" data-group="primary">
+    <div class="tab combat {{#if (eq activeTab 'combat')}}active{{/if}}" id="{{rootId}}-tab-combat" role="tabpanel" aria-labelledby="{{rootId}}-tabbtn-combat" data-tab="combat" data-group="primary">
       {{> "systems/smt-rpg/templates/actor/partials/combat.hbs"}}
       {{> "systems/smt-rpg/templates/actor/partials/stats.hbs"}}
       {{> "systems/smt-rpg/templates/actor/partials/affinities.hbs"}}
     </div>
 
     {{!-- SKILLS TAB --}}
-    <div class="tab skills {{#if (eq activeTab 'skills')}}active{{/if}}" id="{{rootId}}-tab-skills" data-tab="skills" data-group="primary">
+    <div class="tab skills {{#if (eq activeTab 'skills')}}active{{/if}}" id="{{rootId}}-tab-skills" role="tabpanel" aria-labelledby="{{rootId}}-tabbtn-skills" data-tab="skills" data-group="primary">
       {{> "systems/smt-rpg/templates/actor/partials/skills.hbs"}}
       {{#if showManualSubclassSkills}}
       <fieldset class="subclass-schedule">
@@ -111,14 +111,14 @@
           <button type="button" class="item-control" data-action="removeSubclassSkill" data-index="{{idx}}" data-subclass="{{@root.system.subclass}}" aria-label="{{localize 'SMT.RemoveSkillRow'}}" data-tooltip="{{localize 'SMT.RemoveSkillRow'}}"><i class="fas fa-trash" inert></i></button>
         </div>
         {{/each}}
-        <button type="button" class="add-item-btn" data-action="addSubclassSkill" data-subclass="{{system.subclass}}"><i class="fas fa-plus" inert></i> {{localize "SMT.AddSkillRow"}}</button>
+        <button type="button" class="add-item-btn" id="{{@root.rootId}}-add-subclass-skill" data-action="addSubclassSkill" data-subclass="{{system.subclass}}"><i class="fas fa-plus" inert></i> {{localize "SMT.AddSkillRow"}}</button>
       </fieldset>
       {{/if}}
     </div>
 
     {{!-- MAGATAMA TAB (Fiend only) --}}
-    {{#if isFiend}}
-    <div class="tab magatama {{#if (eq activeTab 'magatama')}}active{{/if}}" id="{{rootId}}-tab-magatama" data-tab="magatama" data-group="primary">
+    {{#if showMagatama}}
+    <div class="tab magatama {{#if (eq activeTab 'magatama')}}active{{/if}}" id="{{rootId}}-tab-magatama" role="tabpanel" aria-labelledby="{{rootId}}-tabbtn-magatama" data-tab="magatama" data-group="primary">
       <div class="list-actions">
         <button type="button" class="add-item-btn" data-action="createItem" data-type="magatama"><i class="fas fa-plus" inert></i> {{localize "SMT.AddMagatama"}}</button>
       </div>
@@ -140,9 +140,10 @@
             {{!-- The whole cell is the hit target, not just the ~15px control. The group name
                   is per-sheet and outside the form's fields, so it groups the radios without
                   being submitted. --}}
-            <label class="smt-active-toggle">
-              <input type="radio" name="{{@root.rootId}}-active-magatama" form="{{@root.rootId}}-no-form" data-action="activateMagatama" value="{{mag._id}}" {{#unless mag.isIngested}}disabled{{/unless}}
+            <label class="smt-active-toggle" {{#unless mag.isIngested}}data-tooltip="{{localize 'SMT.Magatama.MustIngest'}}"{{/unless}}>
+              <input type="radio" name="{{@root.rootId}}-active-magatama" form="{{@root.rootId}}-no-form" data-action="activateMagatama" value="{{mag._id}}" {{#unless mag.isIngested}}disabled aria-describedby="{{@root.rootId}}-must-ingest-{{mag._id}}"{{/unless}}
                 {{#if (eq mag._id ../system.activeMagatama)}}checked{{/if}} aria-label="{{localize 'SMT.UI.ActiveOf' name=mag.name}}" />
+              {{#unless mag.isIngested}}<span class="smt-visually-hidden" id="{{@root.rootId}}-must-ingest-{{mag._id}}">{{localize "SMT.Magatama.MustIngest"}}</span>{{/unless}}
             </label>
           </td>
           <td class="item-controls">
@@ -161,10 +162,14 @@
 
     {{!-- Gear may be carried by all classes; only humans can equip it. --}}
     {{#if showGear}}
-    <div class="tab gear {{#if (eq activeTab 'gear')}}active{{/if}}" id="{{rootId}}-tab-gear" data-tab="gear" data-group="primary">
+    <div class="tab gear {{#if (eq activeTab 'gear')}}active{{/if}}" id="{{rootId}}-tab-gear" role="tabpanel" aria-labelledby="{{rootId}}-tabbtn-gear" data-tab="gear" data-group="primary">
+      {{#if isFiend}}
+      <p class="hint">{{localize "SMT.Gear.FiendHeldNotice"}}</p>
+      {{else}}
       <div class="list-actions">
         <button type="button" class="add-item-btn" data-action="createItem" data-type="gear"><i class="fas fa-plus" inert></i> {{localize "SMT.AddGear"}}</button>
       </div>
+      {{/if}}
       <table class="items-table">
         <thead>
           <tr>
@@ -199,13 +204,16 @@
     {{/if}}
 
     {{!-- INVENTORY TAB --}}
-    <div class="tab inventory {{#if (eq activeTab 'inventory')}}active{{/if}}" id="{{rootId}}-tab-inventory" data-tab="inventory" data-group="primary">
+    <div class="tab inventory {{#if (eq activeTab 'inventory')}}active{{/if}}" id="{{rootId}}-tab-inventory" role="tabpanel" aria-labelledby="{{rootId}}-tabbtn-inventory" data-tab="inventory" data-group="primary">
       {{#if isDemon}}{{#if isGM}}<label class="smt-check-label"><input type="checkbox" data-action="toggleItemPermission" {{checked itemUseAllowed}} /> {{localize "SMT.ItemUsePermission"}}</label>{{/if}}{{/if}}
       <div class="list-actions">
         <button type="button" class="add-item-btn" data-action="pickupItem"><i class="fas fa-hand" inert></i> {{localize "SMT.Inventory.Pickup"}}</button>
         {{#if isGM}}
         <button type="button" class="add-item-btn" data-action="buyItems"><i class="fas fa-coins" inert></i> {{localize "SMT.Inventory.Buy"}}</button>
         <button type="button" class="add-item-btn" data-action="sellItems"><i class="fas fa-coins" inert></i> {{localize "SMT.Inventory.Sell"}}</button>
+        <button type="button" class="add-item-btn" data-action="openFountain"><i class="fas fa-droplet" inert></i> {{localize "SMT.Services.Fountain"}}</button>
+        <button type="button" class="add-item-btn" data-action="openSkillRecording"><i class="fas fa-book" inert></i> {{localize "SMT.Services.SkillRecording"}}</button>
+        <button type="button" class="add-item-btn" data-action="openGemExchange"><i class="fas fa-gem" inert></i> {{localize "SMT.Services.Rag"}}</button>
         {{/if}}
         <button type="button" class="add-item-btn" data-action="createItem" data-type="consumable"><i class="fas fa-plus" inert></i> {{localize "SMT.AddItem"}}</button>
       </div>
@@ -224,7 +232,7 @@
           <th scope="row" class="item-name"><button type="button" class="smt-link" data-action="viewItem">{{item.name}}</button></th>
           <td>{{localize (lookup @root.consumableTypeLabels item.system.consumableType)}}</td>
           <td>
-            <input type="number" value="{{item.system.quantity}}" data-quantity-input min="0" aria-label="{{localize 'SMT.UI.QuantityOf' name=item.name}}" />
+            <input type="number" id="{{@root.rootId}}-qty-{{item._id}}" value="{{item.system.quantity}}" data-quantity-input min="0" aria-label="{{localize 'SMT.UI.QuantityOf' name=item.name}}" />
           </td>
           <td class="item-controls">
             <button type="button" class="item-control" data-action="useItem" aria-label="{{localize 'SMT.ItemControl.Use'}}" data-tooltip="{{localize 'SMT.ItemControl.Use'}}"><i class="fas fa-flask" inert></i></button>
@@ -242,12 +250,12 @@
     </div>
 
     {{!-- EFFECTS TAB --}}
-    <div class="tab effects {{#if (eq activeTab 'effects')}}active{{/if}}" id="{{rootId}}-tab-effects" data-tab="effects" data-group="primary">
+    <div class="tab effects {{#if (eq activeTab 'effects')}}active{{/if}}" id="{{rootId}}-tab-effects" role="tabpanel" aria-labelledby="{{rootId}}-tabbtn-effects" data-tab="effects" data-group="primary">
       {{> "systems/smt-rpg/templates/actor/partials/effects.hbs"}}
     </div>
 
     {{!-- BIO TAB --}}
-    <div class="tab bio {{#if (eq activeTab 'bio')}}active{{/if}}" id="{{rootId}}-tab-bio" data-tab="bio" data-group="primary">
+    <div class="tab bio {{#if (eq activeTab 'bio')}}active{{/if}}" id="{{rootId}}-tab-bio" role="tabpanel" aria-labelledby="{{rootId}}-tabbtn-bio" data-tab="bio" data-group="primary">
       {{#if isDemon}}
       <div class="npc-behavior">
         <h3>{{localize "SMT.Behavior"}}</h3>
@@ -290,38 +298,38 @@
       </div>
       {{/if}}
       <div class="bio-fields">
-        <div class="form-group full-width">
-          <span class="field-label">{{localize "SMT.Background"}} 1</span>
+        <div class="form-group full-width" role="group" aria-labelledby="{{rootId}}-bio-background1">
+          <span class="field-label" id="{{rootId}}-bio-background1">{{localize "SMT.Background"}} 1</span>
           <div class="smt-editor-frame">
             <prose-mirror name="system.background1" value="{{system.background1}}" button="true" toggled="false">{{{enriched.background1}}}</prose-mirror>
           </div>
         </div>
-        <div class="form-group full-width">
-          <span class="field-label">{{localize "SMT.Background"}} 2</span>
+        <div class="form-group full-width" role="group" aria-labelledby="{{rootId}}-bio-background2">
+          <span class="field-label" id="{{rootId}}-bio-background2">{{localize "SMT.Background"}} 2</span>
           <div class="smt-editor-frame">
             <prose-mirror name="system.background2" value="{{system.background2}}" button="true" toggled="false">{{{enriched.background2}}}</prose-mirror>
           </div>
         </div>
-        <div class="form-group full-width">
-          <span class="field-label">{{localize "SMT.Goal"}}</span>
+        <div class="form-group full-width" role="group" aria-labelledby="{{rootId}}-bio-goal">
+          <span class="field-label" id="{{rootId}}-bio-goal">{{localize "SMT.Goal"}}</span>
           <div class="smt-editor-frame">
             <prose-mirror name="system.goal" value="{{system.goal}}" button="true" toggled="false">{{{enriched.goal}}}</prose-mirror>
           </div>
         </div>
-        <div class="form-group full-width">
-          <span class="field-label">{{localize "SMT.Contacts"}}</span>
+        <div class="form-group full-width" role="group" aria-labelledby="{{rootId}}-bio-contacts">
+          <span class="field-label" id="{{rootId}}-bio-contacts">{{localize "SMT.Contacts"}}</span>
           <div class="smt-editor-frame">
             <prose-mirror name="system.contacts" value="{{system.contacts}}" button="true" toggled="false">{{{enriched.contacts}}}</prose-mirror>
           </div>
         </div>
-        <div class="form-group full-width">
-          <span class="field-label">{{localize "SMT.Bonds"}}</span>
+        <div class="form-group full-width" role="group" aria-labelledby="{{rootId}}-bio-bonds">
+          <span class="field-label" id="{{rootId}}-bio-bonds">{{localize "SMT.Bonds"}}</span>
           <div class="smt-editor-frame">
             <prose-mirror name="system.bonds" value="{{system.bonds}}" button="true" toggled="false">{{{enriched.bonds}}}</prose-mirror>
           </div>
         </div>
-        <div class="form-group full-width">
-          <span class="field-label">{{localize "SMT.Notes"}}</span>
+        <div class="form-group full-width" role="group" aria-labelledby="{{rootId}}-bio-notes">
+          <span class="field-label" id="{{rootId}}-bio-notes">{{localize "SMT.Notes"}}</span>
           <div class="smt-editor-frame large">
             <prose-mirror name="system.notes" value="{{system.notes}}" button="true" toggled="false">{{{enriched.notes}}}</prose-mirror>
           </div>

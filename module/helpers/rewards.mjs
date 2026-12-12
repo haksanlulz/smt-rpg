@@ -1,6 +1,7 @@
 // rewards.mjs — combat-end EXP / macca / loot payout (p.46, p.48)
 
 import { SMT } from "../config.mjs";
+import { heldItemsAllowed } from "./gear.mjs";
 
 const FLAG_SCOPE = "smt-rpg";
 const PAID_KEY = "rewardsPaid";
@@ -140,8 +141,9 @@ export function harvestFoes(combat) {
   for (const combatant of combat?.combatants ?? []) {
     const actor = combatant.actor;
     if (!actor || seen.has(combatant.id) || _isParticipatingPC(combatant)) continue;
-    // Downed = 0 HP OR the combat tracker's Defeated flag (skull). Either qualifies for rewards.
-    const downed = (Number(actor.system?.hp?.value) || 0) <= 0 || combatant.isDefeated === true;
+    // Downed = 0 HP, the Death ailment, or the combat tracker's Defeated flag (skull); the
+    // same test that ends a combat (p.63), so a foe that ends the fight is also paid for.
+    const downed = (Number(actor.system?.hp?.value) || 0) <= 0 || combatant.isDefeated === true || actor.system?.deathAilment === true;
     if (!downed) continue;
     const disposition = combatant.token?.disposition
       ?? actor.prototypeToken?.disposition
@@ -150,7 +152,8 @@ export function harvestFoes(combat) {
     seen.add(combatant.id);
     // Synthetic token actors may share a base Actor id. The combatant, not the
     // base document, identifies this particular defeated enemy and its payout.
-    foes.push({ id: combatant.id, uuid: combatant.uuid, actorId: actor.id, name: actor.name, system: actor.system });
+    foes.push({ id: combatant.id, uuid: combatant.uuid, actorId: actor.id, name: actor.name, system: actor.system,
+      raised: raisedDemonSteps(actor), printedBoss: isPrintedBoss(actor) });
   }
   return foes;
 }
@@ -187,10 +190,58 @@ export async function recordRewardParticipants(combat) {
 // A Boss trait the GM gives (p.123) adds about ten times the boss's level to both EXP
 // and macca. An imported printed boss already prints its rewards, so it adds nothing.
 export function assignedBossBonus(foe) {
-  if (!foe?.system?.isBoss || isPrintedBoss(foe)) return 0;
+  if (!foe?.system?.isBoss || (foe.printedBoss ?? isPrintedBoss(foe))) return 0;
   return CONFIG.SMT.bossRewardPerLevel * Math.max(0, Number(foe.system.level) || 0);
 }
 const isPrintedBoss = actor => !!(actor?.getFlag?.("smt-rpg", "sourceStatblock") ?? actor?.flags?.["smt-rpg"]?.sourceStatblock)?.boss;
+
+// Who holds the shared loot, and what they receive. p.34: a fiend cannot hold Gear, so
+// the stash is the first sorted recipient who can hold all of it. With only fiends, the
+// Gear they cannot hold is `ground`: set down where the fight was, for anyone to pick up
+// (p.115), not lost.
+export function lootStash(sortedRecipients, loot) {
+  const holdsAll = actor => heldItemsAllowed(actor.type, loot).length === loot.length;
+  const holder = sortedRecipients.find(holdsAll) ?? sortedRecipients[0];
+  if (!holder) return { holders: [], loot, ground: [] };
+  const held = heldItemsAllowed(holder.type, loot);
+  return { holders: [holder], loot: held, ground: loot.filter(item => !held.includes(item)) };
+}
+
+// Set the Gear nobody could hold down on the combat's scene, once per payment.
+async function setDownRewardLoot(combat, plan) {
+  if (!plan.ground?.length) return;
+  const scene = combat.scene ?? globalThis.canvas?.scene;
+  if (!scene) return;
+  const { withInventoryTransaction, groundItems } = await import("./inventory-transfer.mjs");
+  await withInventoryTransaction(async () => {
+    const ground = groundItems(scene);
+    if (ground.some(row => row.rewardPayment === plan.id)) return;
+    const rows = plan.ground.map(itemData => ({ id: foundry.utils.randomID(), itemData: structuredClone(itemData),
+      x: null, y: null, rewardPayment: plan.id }));
+    await scene.setFlag(FLAG_SCOPE, "droppedItems", [...ground, ...rows]);
+  });
+}
+
+// Demons raised like a PC grant 10% more EXP and macca "per special effect added or
+// per level increased" (p.275): 10 levels and 3 skills is +130%. Counted against the
+// imported stat block: levels above its printed level, skills it does not list, and
+// Mitama fusions (each leaves one Fate penalty, p.84). A hand-built foe has no
+// printed baseline and stays as entered.
+export function raisedDemonSteps(actor) {
+  const printed = actor?.getFlag?.(FLAG_SCOPE, "sourceStatblock") ?? actor?.flags?.[FLAG_SCOPE]?.sourceStatblock;
+  if (!printed) return 0;
+  const key = name => String(name ?? "").normalize("NFKD").replace(/[^a-z0-9]/gi, "").toLowerCase();
+  const listed = new Set((printed.skills ?? []).map(skill => key(skill.name)));
+  const levels = Math.max(0, (Number(actor.system?.level) || 0) - (Number(printed.level) || 0));
+  const skills = [...(actor.items ?? [])].filter(item => item.type === "skill" && !listed.has(key(item.name))).length;
+  const perMitama = CONFIG.SMT.fusion?.mitamaFatePenalty || 1;
+  const mitama = Math.floor(Math.max(0, Number(actor.system?.fateMaxPenalty) || 0) / perMitama);
+  return levels + skills + mitama;
+}
+export function raisedReward(value, steps) {
+  const base = sanitizeRewardValue(value);
+  return checkedTotal(Math.floor(base * (100 + CONFIG.SMT.rewards.raisedPercentPerStep * sanitizeRewardValue(steps)) / 100));
+}
 
 // Total EXP/macca/loot of the foes (p.46, p.48); EXP summed in full, not divided.
 export function tallyFoeRewards(foes, partyLevel) {
@@ -202,8 +253,9 @@ export function tallyFoeRewards(foes, partyLevel) {
   for (const foe of foes ?? []) {
     const drops = foe.system?.drops ?? {};
     const bonus = assignedBossBonus(foe);
-    const foeExp = expForDefeat(sanitizeRewardValue(drops.exp) + bonus, foe.system?.level, partyLevel);
-    const foeMacca = sanitizeRewardValue(drops.macca) + bonus;
+    const raised = sanitizeRewardValue(foe.raised ?? 0);
+    const foeExp = expForDefeat(raisedReward(drops.exp, raised) + bonus, foe.system?.level, partyLevel);
+    const foeMacca = raisedReward(drops.macca, raised) + bonus;
     exp += foeExp;
     macca += foeMacca;
 
@@ -344,6 +396,7 @@ async function _finishRewardPayout(combat, plan) {
   for (const actor of actors.filter(actor => plan.holders.includes(actor.id))) {
     await deliverRewardLoot(actor, plan.id, plan.loot);
   }
+  await setDownRewardLoot(combat, plan);
   const { gatherMagatsuhi } = await import("./reason.mjs");
   await gatherMagatsuhi(combat, plan.foes);
   await combat.setFlag(FLAG_SCOPE, PAID_KEY, [...new Set([...paid, ...plan.foes.map(foe => foe.id)])]);
@@ -423,8 +476,7 @@ export async function grantCombatRewards(combat, { notifyEmpty = false, resumeOn
     // Lowest-id recipient is the party stash for shared-mode loot.
     const sortedRecipients = [...recipients].sort((a, b) => a.id.localeCompare(b.id));
     // The foes drop one set of loot whatever the macca mode; it goes to the stash.
-    const lootHolders = sortedRecipients.slice(0, 1);
-    const lootPayloads = await resolveLootPayloads(tally.items);
+    const { holders: lootHolders, loot: lootPayloads, ground: groundPayloads } = lootStash(sortedRecipients, await resolveLootPayloads(tally.items));
     const card = {
       foes: tally.breakdown,
       recipients: recipients.map(r => r.name),
@@ -433,14 +485,16 @@ export async function grantCombatRewards(combat, { notifyEmpty = false, resumeOn
       maccaPerRecipient: perRecipientMacca,
       mode,
       items: tally.items,
-      lootHolders: lootHolders.map(h => h.name)
+      lootHolders: lootHolders.map(h => h.name),
+      groundItems: groundPayloads.map(item => item.name)
     };
     if (hasRewards) {
       // Snapshot only the source fields Magatsuhi needs, not a live DataModel.
       const plan = { id: foundry.utils.randomID(),
         foes: foes.map(foe => ({ id: foe.id, uuid: foe.uuid, system: { drops: { exp: foe.system.drops?.exp ?? 0 } } })),
         recipients: sortedRecipients.map(actor => ({ id: actor.id, uuid: actor.uuid ?? `Actor.${actor.id}` })),
-        holders: lootHolders.map(actor => actor.id), exp: tally.exp, macca: perRecipientMacca, loot: lootPayloads, card };
+        holders: lootHolders.map(actor => actor.id), exp: tally.exp, macca: perRecipientMacca, loot: lootPayloads,
+        ground: groundPayloads, card };
       for (const actor of sortedRecipients) _actorRewardUpdate(actor, tally.exp, perRecipientMacca);
       await combat.setFlag(FLAG_SCOPE, PENDING_KEY, plan);
       await _finishRewardPayout(combat, plan);
@@ -475,7 +529,7 @@ export async function finishCombatRewardsBeforeDelete(combat, { autoGrant = fals
 }
 
 // Post the reward summary card (p.46, p.48).
-export async function postRewardCard({ foes, recipients, exp, maccaTotal, maccaPerRecipient, mode, items, lootHolders }) {
+export async function postRewardCard({ foes, recipients, exp, maccaTotal, maccaPerRecipient, mode, items, lootHolders, groundItems = [] }) {
   const modeLabel = game.i18n.localize(
     CONFIG.SMT.rewards.maccaDistributionModes[mode] ?? CONFIG.SMT.rewards.maccaDistributionModes.shared
   );
@@ -492,6 +546,7 @@ export async function postRewardCard({ foes, recipients, exp, maccaTotal, maccaP
       modeLabel,
       items,
       lootHolders,
+      groundItems,
       hasItems: items.length > 0
     }
   );
@@ -499,4 +554,36 @@ export async function postRewardCard({ foes, recipients, exp, maccaTotal, maccaP
     speaker: ChatMessage.getSpeaker({ alias: game.i18n.localize("SMT.Rewards.Title") }),
     content
   });
+}
+
+// Scenario EXP (pp.48, 54, 88): Party Level x 10 for each PC who was with the story
+// to the end, handed out at the Cooldown. Banked like combat EXP; a PC with enough
+// may then level up as usual.
+export function scenarioExp(partyLevel) {
+  const level = sanitizeRewardValue(Number(partyLevel));
+  return checkedTotal(level * CONFIG.SMT.rewards.scenarioExpPerLevel);
+}
+
+const SCENARIO_KEY = "scenarioExpSession";
+export const scenarioExpPaidFor = (actor, session) => actor?.getFlag?.(FLAG_SCOPE, SCENARIO_KEY) === session;
+
+// The GM names who stayed to the end. A repeat is never refused; the session mark
+// only lets the dialog leave already-paid PCs unticked.
+export async function grantScenarioExp(actors, { partyLevel, session }) {
+  if (!canGrantRewards()) {
+    ui.notifications.warn(game.i18n.localize("SMT.Warnings.RewardsGM"));
+    return 0;
+  }
+  const exp = scenarioExp(partyLevel);
+  if (!actors?.length || exp <= 0) return 0;
+  // Stage every balance before the first write, as the combat payout does.
+  const updates = actors.map(actor => [actor, { ..._actorRewardUpdate(actor, exp, 0),
+    [`flags.${FLAG_SCOPE}.${SCENARIO_KEY}`]: session }]);
+  for (const [actor, update] of updates) await actor.update(update);
+  await ChatMessage.create({
+    speaker: ChatMessage.getSpeaker({ alias: game.i18n.localize("SMT.Cooldown.Title") }),
+    content: `<p>${foundry.utils.escapeHTML(game.i18n.format("SMT.Cooldown.Awarded",
+      { exp, level: partyLevel, names: actors.map(actor => actor.name).join(", ") }))}</p>`
+  });
+  return exp;
 }

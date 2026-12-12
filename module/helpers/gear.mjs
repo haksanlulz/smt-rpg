@@ -1,4 +1,11 @@
 // Equipment slots, requirements and reserve ammunition (p.114,118).
+// p.34: "Fiends cannot hold onto Gear." Lang key when an actor of this type may not hold
+// an item of this type, else null. Demons carry gear without equipping it (p.114).
+export const gearHoldRefusal = (actorType, itemType) =>
+  actorType === "fiend" && itemType === "gear" ? "SMT.Gear.FiendCannotHold" : null;
+// Embedded item rows a new fiend may not hold, for document creation paths.
+export const heldItemsAllowed = (actorType, items = []) =>
+  items.filter(item => !gearHoldRefusal(actorType, item?.type));
 const isWeapon = item => item.system.gearType?.startsWith("weapon-");
 export function armorSlots(item) {
   return String(item.system.slot ?? "").toLowerCase().split(/[\/,+]/).map(s => s.trim()).filter(Boolean);
@@ -141,9 +148,15 @@ export async function promptItemEligibilityTN(item) {
 }
 
 export async function setMagatamaIngested(actor, item, ingested) {
-  if (actor.type !== "fiend" || item.type !== "magatama") return false;
+  if (!["fiend", "human"].includes(actor.type) || item.type !== "magatama") return false;
+  if (actor.type === "human" && !ingested) return false;
   if (game.combat?.started && game.combat.combatants.some(c => c.actor?.id === actor.id)) {
     ui.notifications.warn(game.i18n.localize("SMT.Warnings.MagatamaInCombat")); return false;
+  }
+  // A human who ingests a Magatama becomes a fiend (p.46).
+  if (actor.type === "human") {
+    const { becomeFiend } = await import("./class-change.mjs");
+    return becomeFiend(actor, item);
   }
   const current = actor.items.filter(other => other.type === "magatama"
     && (other.system.ingested || other.id === actor.system.activeMagatama));

@@ -367,6 +367,14 @@ SMT.encounter = {
   backAttackAilment: "shock"
 };
 
+// Damage zones and dark zones (p.240). Marked by Scene Region behaviors.
+SMT.zones = {
+  damageHpPercent: 10,
+  damagePoisonChance: 20,
+  darkAmbushChance: 50,
+  darkInitiativeBonus: "1d10"
+};
+
 // God's Curse (p.103): "Roll 1d10: 1-2: Charm; 3-4: Panic; 5-6: Sleep; 7-8: Restrain;
 // 9-10: Stun." The d10 picks WHICH ailment; the printed 60% is the ordinary effect rate
 // and still runs the affinity/crit/dodge-fumble modifiers, so the two rolls stay apart.
@@ -700,6 +708,15 @@ SMT.rewards = {
   // foundry.CONST.TOKEN_DISPOSITIONS values, read via rewards.harvestFoes.
   excludedFoeDispositions: ["FRIENDLY"]
 };
+// Scenario EXP at the Cooldown = Party Level x 10 (pp.48, 54, 88).
+SMT.rewards.scenarioExpPerLevel = 10;
+// A raised demon grants +10% EXP and macca per level or special effect added (p.275).
+SMT.rewards.raisedPercentPerStep = 10;
+
+// Manikin restrictions (p.47): evolution to Sakahagi from party level 60.
+SMT.manikin = { sakahagiPartyLevel: 60, evolution: "Sakahagi" };
+// The Manikin schedule prints "Dark Null" (p.48) for the Null Dark passive (p.109).
+SMT.passiveEffects.nullDark.legacyNames.push("Dark Null");
 
 // Demon fusion (p.79-82) — read by helpers/fusion.mjs.
 SMT.fusion = {
@@ -1521,3 +1538,14 @@ SMT.fusion.mitamaFatePenalty = 1;
 SMT.fusion.evolutionInherited = 2;
 SMT.fusion.manifestInheritanceDivisor = 10;
 SMT.fusion.sacrificeGrowth = { levels: 10, all: 1, favored: 3, chosen: 2 };
+
+// Shop services (pp.119-120), read by helpers/shop-services.mjs. Fountain prices are the
+// printed defaults; a heal spot may offer fewer services or change the price (p.119).
+// The book gives no HP for a Fountain revival: the character returns at 1 HP, as with
+// the Revival Bead (p.116), and buys any further HP at the HP rate.
+SMT.shopServices = {
+  fountain: { hp: 1, mp: 2, revive: 400, curse: 400, ailment: 100 },
+  reviveHp: 1,
+  skillRecord: 200,
+  skillRelearnPerLevel: 200
+};

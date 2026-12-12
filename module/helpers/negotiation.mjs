@@ -1,10 +1,10 @@
 // Stateful negotiation, pp.72-77: demand -> payment/check -> support/Fate -> commit.
 import { SMT } from "../config.mjs";
-import { evaluatePercentile } from "./checks.mjs";
-import { talkKey, startNode, demandForNode, transitionNegotiation, classifyApproach, approachMode, supportPlan, ledgerChangeIsAction } from "./negotiation-rules.mjs";
+import { displayTn, evaluatePercentile } from "./checks.mjs";
+import { talkKey, startNode, demandForNode, transitionNegotiation, demandApproachOutcome, classifyApproach, approachMode, supportPlan, ledgerChangeIsAction } from "./negotiation-rules.mjs";
 import { partyState, partyHasSpecies, addDemonCard, departActors } from "./party.mjs";
-import { canUseFate } from "./fate.mjs";
-import { negotiationGearBonus } from "./gear.mjs";
+import { canUseFate, fateShiftedTn } from "./fate.mjs";
+import { negotiationGearBonus, gearHoldRefusal } from "./gear.mjs";
 import { hitReceipt, withHitReceipt } from "./hit-receipts.mjs";
 const SCOPE = "smt-rpg", FLAG = "negotiationData", TALK_RECEIPTS = "talkReceipts", locks = new Set();
 const loc = key => game.i18n.localize(key);
@@ -45,11 +45,12 @@ async function saveCard(message, data) {
     demandDetail: data.demand?.itemName || data.demand?.reason || data.demand?.amount || "",
     waitingDemand: data.phase === "demand", waitingCheck, delivering: data.phase === "delivering",
     adjustableDemand: data.phase === "demand" && ["macca", "hp", "item"].includes(data.demand?.kind),
-    outcomeLabel: check ? loc(check.outcomeKey) : "",
+    outcomeLabel: check ? loc(check.outcomeKey) : "", checkTn: displayTn(check?.tn),
     pendingLabel: data.supportPending ? loc("SMT.Talk.ResolveSupport") : data.mode === "information" ? informationLabel(data.check)
       : data.pending?.terminal ? loc("SMT.Talk.OutcomeLabel." + data.pending.terminal) : nodeLabel(data.pending?.node),
     canReroll: waitingCheck && canFate,
-    canBoost: waitingCheck && canFate
+    canBoost: waitingCheck && canFate,
+    canLower: waitingCheck && canFate
   });
   await message.setFlag("smt-rpg", "negotiationData", data);
   await message.update({ content });
@@ -72,7 +73,7 @@ async function chooseInventory(actor, title, name = "") {
   if (!list.length) return null;
   if (list.length === 1) return list[0];
   const id = await foundry.applications.api.DialogV2.prompt({ window: { title: loc(title) },
-    content: '<select name="item">' + list.map(i => '<option value="' + esc(i.id) + '">' + esc(i.name) + "</option>").join("") + "</select>",
+    content: '<select name="item" aria-label="' + esc(loc(title)) + '">' + list.map(i => '<option value="' + esc(i.id) + '">' + esc(i.name) + "</option>").join("") + "</select>",
     ok: { label: loc("SMT.Talk.Choose"), callback: (_e, b) => b.form.elements.namedItem("item").value }
   }).catch(() => null);
   return actor.items.get(id) ?? null;
@@ -90,6 +91,13 @@ export async function grantTalkItem(actor, name, quantity = 1, source = null) {
   }
   data ??= { name, type: "consumable", system: { consumableType: "gem" } };
   delete data._id;
+  // A fiend cannot hold Gear (p.34): it is set down where the fiend stands, for anyone
+  // to pick up (p.115). Returns "setDown" so the card can say so.
+  if (data.type === "gear" && gearHoldRefusal(actor.type, "gear")) {
+    data.system.equipped = false;
+    await setDownFor(actor, data, Math.max(1, quantity));
+    return "setDown";
+  }
   // A second piece of gear is a second document, received unequipped.
   if (data.type === "gear") {
     data.system.equipped = false;
@@ -97,6 +105,14 @@ export async function grantTalkItem(actor, name, quantity = 1, source = null) {
   }
   data.system.quantity = quantity;
   return actor.createEmbeddedDocuments("Item", [data]);
+}
+async function setDownFor(actor, data, quantity) {
+  const token = actor.token ?? actor.getActiveTokens?.()[0]?.document;
+  const scene = token?.parent ?? globalThis.canvas?.scene;
+  if (!scene) throw new Error(game.i18n.format("SMT.Talk.NoSceneForGear", { name: actor.name, item: data.name }));
+  const { withInventoryTransaction, groundItems } = await import("./inventory-transfer.mjs");
+  await withInventoryTransaction(() => scene.setFlag(SCOPE, "droppedItems", [...groundItems(scene),
+    ...Array.from({ length: quantity }, () => ({ id: foundry.utils.randomID(), itemData: structuredClone(data), x: token?.x ?? null, y: token?.y ?? null }))]));
 }
 async function removeItem(item) {
   if (item?.type === "gear") { await item.delete(); return true; }
@@ -137,7 +153,7 @@ export async function startNegotiation({ talker, target, skill, skillName = "", 
   if (!configured && !relation) {
     const same = talker.system.reason && talker.system.reason === target.system.reason;
     relation = await foundry.applications.api.DialogV2.prompt({ window: { title: loc("SMT.Talk.ReasonRelation") },
-      content: '<select name="relation">' + ["same", "neutral", "opposed"].map(r => '<option value="' + r + '" ' + (r === (same ? "same" : "neutral") ? "selected" : "") + ">" + loc("SMT.Talk.Relation." + r) + "</option>").join("") + "</select>",
+      content: '<select name="relation" aria-label="' + esc(loc("SMT.Talk.ReasonRelation")) + '">' + ["same", "neutral", "opposed"].map(r => '<option value="' + r + '" ' + (r === (same ? "same" : "neutral") ? "selected" : "") + ">" + loc("SMT.Talk.Relation." + r) + "</option>").join("") + "</select>",
       ok: { label: loc("SMT.Talk.Begin"), callback: (_e, b) => b.form.elements.relation.value }
     }).catch(() => null);
     if (!relation) return null;
@@ -150,7 +166,7 @@ export async function startNegotiation({ talker, target, skill, skillName = "", 
   let tradeItem, tradeRewardName = "";
   if (["pester", "begging", "threaten"].includes(key) && !["macca", "item"].includes(rewardChoice)) {
     rewardChoice = await foundry.applications.api.DialogV2.prompt({ window: { title: loc("SMT.Talk.RequestReward") },
-      content: '<select name="reward"><option value="macca">' + loc("SMT.Talk.Demand.Macca") + '</option><option value="item">' + loc("SMT.Talk.Demand.Item") + "</option></select>",
+      content: '<select name="reward" aria-label="' + esc(loc("SMT.Talk.RequestReward")) + '"><option value="macca">' + loc("SMT.Talk.Demand.Macca") + '</option><option value="item">' + loc("SMT.Talk.Demand.Item") + "</option></select>",
       ok: { label: loc("SMT.Talk.Choose"), callback: (_e,b) => b.form.elements.reward.value }
     }).catch(() => null);
     if (!rewardChoice) return null;
@@ -164,7 +180,7 @@ export async function startNegotiation({ talker, target, skill, skillName = "", 
     if (!names.length) { warn("SMT.Talk.ItemMissing"); return null; }
     tradeRewardName = names.length === 1 ? names[0] : await foundry.applications.api.DialogV2.prompt({
       window: { title: loc("SMT.Talk.TradeReceive") },
-      content: '<select name="item">' + names.map((name,i) => '<option value="' + i + '">' + esc(name) + "</option>").join("") + "</select>",
+      content: '<select name="item" aria-label="' + esc(loc("SMT.Talk.TradeReceive")) + '">' + names.map((name,i) => '<option value="' + i + '">' + esc(name) + "</option>").join("") + "</select>",
       ok: { label: loc("SMT.Talk.Choose"), callback: (_e,b) => names[Number(b.form.elements.namedItem("item").value)] }
     }).catch(() => null);
     if (!tradeRewardName) return null;
@@ -187,7 +203,8 @@ export async function startNegotiation({ talker, target, skill, skillName = "", 
   }
   await prepareDemand(data, target);
   const message = await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor: talker }), content: "", flags: { [SCOPE]: { [FLAG]: data } } });
-  if (["duplicate", "demand"].includes(data.mode)) await checkNegotiation(data, talker, false, target);
+  // A demand approach still faces the space's demand before its one check (p.74-76).
+  if (data.mode === "duplicate") await checkNegotiation(data, talker, false, target);
   await saveCard(message, data); return message;
 }
 async function checkNegotiation(data, talker, met, target = null) {
@@ -200,12 +217,12 @@ async function checkNegotiation(data, talker, met, target = null) {
 function updatePending(data) {
   if (data.mode === "information") { data.pending = { node: data.node, terminal: "information" }; return; }
   if (data.mode === "duplicate") data.pending = { node: data.node, terminal: "leave" };
-  else if (data.mode === "demand") data.pending = { node: data.node, terminal: data.check.isSuccess ? "deal" : "angry" };
+  else if (data.mode === "demand") data.pending = demandApproachOutcome(data.node, data.met, data.check.outcome);
   else data.pending = transitionNegotiation(data.node, data.met, data.check.outcome);
 }
 export async function payNegotiationDemand(message, met) {
   return guarded(message, async (data, { talker, target }) => {
-    if (data.phase !== "demand" || !["ordinary", "stone"].includes(data.mode)) return null;
+    if (data.phase !== "demand" || !["ordinary", "stone", "demand"].includes(data.mode)) return null;
     const d = data.demand;
     // A met demand is paid once. The talker's payment carries a receipt in the same
     // update, and an item handed over is staged on the card, so a retry after a later
@@ -243,7 +260,7 @@ export async function payNegotiationDemand(message, met) {
     if (met && !paid && d.kind === "question") {
       if (!d.reason) {
         d.reason = await foundry.applications.api.DialogV2.prompt({ window: { title: loc("SMT.Talk.SpecifyReason") },
-          content: '<input type="text" name="reason">', ok: { label: loc("SMT.Talk.Choose"), callback: (_e, b) => b.form.elements.reason.value.trim() }
+          content: '<input type="text" name="reason" aria-label="' + esc(loc("SMT.Talk.SpecifyReason")) + '">', ok: { label: loc("SMT.Talk.Choose"), callback: (_e, b) => b.form.elements.reason.value.trim() }
         }).catch(() => "");
         if (!d.reason) return null;
       }
@@ -293,7 +310,7 @@ export async function confirmNegotiation(message) {
     if (data.mode === "information") {
       data.resolved = true; data.phase = "resolved";
       await saveCard(message, data);
-      await notice(talker, esc(data.topic) + ": " + informationLabel(data.check));
+      await notice(talker, data.topic + ": " + informationLabel(data.check));
       return data;
     }
     const terminal = data.pending.terminal;
@@ -340,9 +357,14 @@ async function deliverOutcome(message, data, talker, target) {
         await step("tradeGiven", () => grantTalkItem(target, name, 1, source && { toObject: () => structuredClone(source) }));
       }
       const choice = talkKey(data.skillName) === "loan" ? "macca" : talkKey(data.skillName) === "trade" ? "item" : data.rewardChoice;
-      await step("reward", () => data.tradeRewardName
-        ? grantTalkItem(talker, data.tradeRewardName, data.check.isCritical ? 2 : 1)
-        : defeatGifts(talker, target, choice, data.check.isCritical ? 2 : 1));
+      // What the demon handed over is kept with the step, so a retried card still names it.
+      await step("reward", async () => {
+        const quantity = data.check.isCritical ? 2 : 1;
+        if (data.tradeRewardName) {
+          const given = await grantTalkItem(talker, data.tradeRewardName, quantity);
+          data.received = [receivedItem(data.tradeRewardName, quantity, given)];
+        } else data.received = await defeatGifts(talker, target, choice, quantity);
+      });
     } else if (data.mode === "stone") await step("stone", () => stoneGift(talker));
     else await step("card", () => addDemonCard(target, { allowOverflow: data.sudden || data.override, ownerId: talker.id }));
     await step("depart", () => departActors([target]));
@@ -354,7 +376,8 @@ async function deliverOutcome(message, data, talker, target) {
   data.resolved = true; data.phase = "resolved"; data.outcome = terminal;
   await saveCard(message, data);
   const noticeKey = terminal === "deal" && data.mode !== "ordinary" ? "RewardDeal" : terminal[0].toUpperCase() + terminal.slice(1);
-  await notice(talker, game.i18n.format("SMT.Talk.Outcome." + noticeKey, { name: target.name }));
+  const received = noticeKey === "RewardDeal" ? receivedList(data.received) : "";
+  await notice(talker, game.i18n.format("SMT.Talk.Outcome." + noticeKey + (received ? "Received" : ""), { name: target.name, items: received }));
   return data;
 }
 export async function adjustNegotiationFate(message, action) {
@@ -363,13 +386,14 @@ export async function adjustNegotiationFate(message, action) {
     const pending = data.supportPending;
     const owner = pending ? getActorFromTokenUuid(pending.supporterTokenUuid) : talker;
     const check = pending?.check ?? data.check, fate = pending?.fateUsed ?? data.fateUsed;
-    if (!["check", "support"].includes(data.phase) || !["reroll", "boost"].includes(action)) return null;
+    // "boost" raises and "lower" lowers the TN by 20 (p.59, p.298).
+    if (!["check", "support"].includes(data.phase) || !["reroll", "boost", "lower"].includes(action)) return null;
     const cost = SMT.fate.cost;
     if (!canUseFate(owner) || owner.system.fatePoints.value < cost) return null;
     await owner.update({ "system.fatePoints.value": owner.system.fatePoints.value - cost });
     fate[action] = (Number(fate[action]) || 0) + 1;
     if (action === "reroll") check.result = await rollDie("1d100");
-    else check.tn += SMT.fate.boostTN;
+    else check.tn = fateShiftedTn(check.tn, action === "lower" ? "lower" : "raise");
     const e = evaluatePercentile(check.result, check.tn, { cursed: check.cursed, hasMight: !pending && data.mode === "demand" && data.approach === "impress" });
     Object.assign(check, e, { outcome: outcomeOf(e) });
     if (!pending) updatePending(data);
@@ -426,21 +450,48 @@ async function finishSupport(data, target) {
     }
   } else if (plan.penalty) { data.check.outcome = "fumble"; data.pending = { node: data.node, terminal: "angry" }; }
 }
+// Returns a line per thing handed over, for the card that reports it.
 async function defeatGifts(talker, target, kind, quantity = 1) {
-  if (["macca", "both"].includes(kind)) await talker.update({ "system.macca": talker.system.macca + Number(target.system.drops?.macca ?? 0) * quantity });
+  const received = [];
+  if (["macca", "both"].includes(kind)) {
+    const amount = Number(target.system.drops?.macca ?? 0) * quantity;
+    await talker.update({ "system.macca": talker.system.macca + amount });
+    if (amount) received.push(game.i18n.format("SMT.Talk.ReceivedMacca", { amount }));
+  }
   if (["item", "both"].includes(kind)) {
     const { parseDropItems } = await import("./rewards.mjs");
-    for (const name of parseDropItems(target.system.drops?.normalItems)) await grantTalkItem(talker, name, quantity);
+    for (const name of parseDropItems(target.system.drops?.normalItems)) {
+      const given = await grantTalkItem(talker, name, quantity);
+      received.push(receivedItem(name, quantity, given));
+    }
   }
+  return received;
+}
+function receivedItem(name, quantity, given = null) {
+  const line = quantity > 1 ? game.i18n.format("SMT.Talk.ReceivedItems", { name, quantity }) : name;
+  return given === "setDown" ? game.i18n.format("SMT.Talk.ReceivedSetDown", { item: line }) : line;
+}
+function receivedList(received) {
+  return (received ?? []).map(s => String(s)).join(", ");
 }
 export async function resolveGift(_message, talker, target) {
   const entry = lookupBand(SMT.talk.giftTable, await rollDie("1d10"));
+  let received = [], healed = null;
   if (entry.kind === "hp") {
     const heal = await rollDie("1d10x10") + Number(target.system.baseMagicalPower ?? 0);
-    await talker.update({ "system.hp.value": Math.min(talker.system.hp.max, talker.system.hp.value + heal) });
-  } else if (["macca", "item"].includes(entry.kind)) await defeatGifts(talker, target, entry.kind);
-  else if (entry.kind === "gem") await grantTalkItem(talker, loc(lookupBand(SMT.talk.gemTable, await rollDie("1d10")).label));
-  await notice(talker, game.i18n.format("SMT.Talk.GiftPrefix", { name: target.name, gift: loc(entry.label) }));
+    const before = talker.system.hp.value;
+    await talker.update({ "system.hp.value": Math.min(talker.system.hp.max, before + heal) });
+    healed = talker.system.hp.value - before;
+  } else if (["macca", "item"].includes(entry.kind)) received = await defeatGifts(talker, target, entry.kind);
+  else if (entry.kind === "gem") {
+    const gem = loc(lookupBand(SMT.talk.gemTable, await rollDie("1d10")).label);
+    await grantTalkItem(talker, gem);
+    received = [gem];
+  }
+  const items = receivedList(received);
+  let text = game.i18n.format(items ? "SMT.Talk.GiftPrefixReceived" : "SMT.Talk.GiftPrefix", { name: target.name, gift: loc(entry.label), items });
+  if (healed !== null) text += " " + game.i18n.format("SMT.Talk.Gift.HPLine", { name: talker.name, amount: healed });
+  await notice(talker, text);
   return entry.kind;
 }
 async function stoneGift(talker) {
@@ -454,8 +505,8 @@ async function stoneGift(talker) {
 export async function gatherInformation(actor, skill = null) {
   const skills = actor.items.filter(i => i.system.skillType === SMT.talk.approachType);
   const choice = await foundry.applications.api.DialogV2.prompt({ window: { title: loc("SMT.Talk.GatherInfo") },
-    content: "<label>" + loc("SMT.Talk.Topic") + '<input name="topic" type="text"></label><select name="skill"><option value="">' + loc("SMT.Talk.Basic") + "</option>"
-      + skills.map(i => '<option value="' + esc(i.id) + '">' + esc(i.name) + "</option>").join("") + "</select>",
+    content: "<label>" + loc("SMT.Talk.Topic") + '<input name="topic" type="text"></label><label>' + loc("SMT.Talk.ApproachSkill") + '<select name="skill"><option value="">' + loc("SMT.Talk.Basic") + "</option>"
+      + skills.map(i => '<option value="' + esc(i.id) + '">' + esc(i.name) + "</option>").join("") + "</select></label>",
     ok: { label: loc("SMT.Talk.Begin"), callback: (_e, b) => ({ topic: b.form.elements.topic.value, skillId: b.form.elements.skill.value }) }
   }).catch(() => null);
   if (!choice) return null;
@@ -484,7 +535,7 @@ export async function resolvePanicNegotiation(actor) {
   return check;
 }
 async function notice(actor, text) {
-  return ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor }), content: '<div class="smt-roll effect-notice"><p>' + text + "</p></div>" });
+  return ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor }), content: '<div class="smt-roll effect-notice"><p>' + esc(text) + "</p></div>" });
 }
 
 export function registerNegotiationHooks() {

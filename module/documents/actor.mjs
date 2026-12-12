@@ -1,5 +1,5 @@
 import { calculateDamage, applyDamageToHp, fractionalEnd, drainAmounts } from "../helpers/damage.mjs";
-import { evaluatePercentile } from "../helpers/checks.mjs";
+import { displayTn, evaluatePercentile, situationalTn } from "../helpers/checks.mjs";
 import { expThresholdForLevel, statGrowthFor } from "../helpers/advancement.mjs";
 import { incomingDamageMultiplier } from "../helpers/ailments.mjs";
 import { blocksMagatamaSwitch, magatamaLearnPlan } from "../helpers/magatama.mjs";
@@ -10,6 +10,10 @@ import { actionState, spendActions, turnKey, sameActor } from "../helpers/action
 import { usesFixedPower, explodingPowerDice } from "../helpers/power.mjs";
 import { canUseFate } from "../helpers/fate.mjs";
 import { withHitReceipt } from "../helpers/hit-receipts.mjs";
+import { heldItemsAllowed } from "../helpers/gear.mjs";
+import { pcTokenDefaults } from "../helpers/pc-token.mjs";
+import { attackInFlight } from "../helpers/attack-state.mjs";
+import { formatText, htmlText } from "../helpers/text.mjs";
 
 // Cap on any single HP delta, guarding against NaN/Infinity or corrupted flag values.
 const MAX_HP_DELTA = 1_000_000;
@@ -26,6 +30,19 @@ function queueDamage(actor, fn) {
 }
 
 export default class SMTActor extends Actor {
+
+  // p.34: a fiend cannot hold Gear. Strip gear rows from a fiend built with embedded
+  // items (importer, duplication, compendium import) rather than refuse the actor.
+  async _preCreate(data, options, user) {
+    if (await super._preCreate(data, options, user) === false) return false;
+    const token = pcTokenDefaults(this.type, data);
+    if (Object.keys(token).length) this.updateSource(token);
+    const items = this._source.items ?? [];
+    const allowed = heldItemsAllowed(this.type, items);
+    if (allowed.length === items.length) return;
+    this.updateSource({ items: allowed });
+    ui.notifications?.warn(game.i18n.localize("SMT.Gear.FiendCannotHold"));
+  }
 
   // Non-finite -> 0; else floor at 0, cap at MAX_HP_DELTA.
   static #clampHpDelta(value) {
@@ -241,7 +258,7 @@ export default class SMTActor extends Actor {
     const held = this.system.actionLedger ?? {};
     if (!reaction && !support && [...(game.messages ?? [])].some(m => {
       const check = m.getFlag?.("smt-rpg", "checkData");
-      return check?.deferred && !check.sequence?.done && (check.actorTokenUuid === this.id || this.getActiveTokens().some(t => t.document.uuid === check.actorTokenUuid));
+      return attackInFlight(check) && (check.actorTokenUuid === this.id || this.getActiveTokens().some(t => t.document.uuid === check.actorTokenUuid));
     })) {
       ui.notifications.warn(game.i18n.localize("SMT.Combat.ResolvePending")); return false;
     }
@@ -456,7 +473,7 @@ export default class SMTActor extends Actor {
         : "";
       await ChatMessage.create({
         speaker: ChatMessage.getSpeaker({ actor: this }),
-        content: `<div class="smt-chat"><strong>${this.name}</strong>`
+        content: `<div class="smt-chat"><strong>${htmlText(this.name)}</strong>`
           + (learned ? ` — ${learned}` : "")
           + caveats.map(c => `<div class="smt-caveat">${c}</div>`).join("")
           + "</div>"
@@ -514,7 +531,7 @@ export default class SMTActor extends Actor {
 
     await ChatMessage.create({
       speaker: ChatMessage.getSpeaker({ actor: this }),
-      content: `<div class="smt-chat"><strong>${this.name}</strong> — ${content}</div>`,
+      content: `<div class="smt-chat"><strong>${htmlText(this.name)}</strong> — ${content}</div>`,
       rolls: roll ? [roll] : []
     });
 
@@ -527,7 +544,10 @@ export default class SMTActor extends Actor {
 
 
   // Roll 1d100 vs tn, post the card, return the outcome.
-  async rollPercentile(tn, label, { hasMight = false, deferEffects = false, resultFlags, checkType } = {}) {
+  // `modifier` is a one-off TN modifier (p.57), added before Fate and shown on the card.
+  async rollPercentile(tn, label, { hasMight = false, deferEffects = false, resultFlags, checkType, modifier = 0 } = {}) {
+    const adjusted = situationalTn(tn, modifier);
+    tn = adjusted.modifier ? adjusted.tn : tn;
     let roll = new Roll("1d100");
     await roll.evaluate();
     if (!deferEffects) {
@@ -549,7 +569,7 @@ export default class SMTActor extends Actor {
 
     const content = await foundry.applications.handlebars.renderTemplate(
       "systems/smt-rpg/templates/chat/percentile-roll.hbs",
-      { label, result, tn, outcome, cssClass, fumbleNote }
+      { label, result, tn: displayTn(tn), outcome, cssClass, fumbleNote, modifierLabel: adjusted.label }
     );
 
     const msg = await ChatMessage.create({
@@ -566,7 +586,7 @@ export default class SMTActor extends Actor {
       await this.update({ "system.curseAilment": true });
       await ChatMessage.create({
         speaker: ChatMessage.getSpeaker({ actor: this }),
-        content: `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Curse.Inflicted", { name: this.name })}</p></div>`
+        content: `<div class="smt-roll effect-notice"><p>${formatText("SMT.Curse.Inflicted", { name: this.name })}</p></div>`
       });
     }
 

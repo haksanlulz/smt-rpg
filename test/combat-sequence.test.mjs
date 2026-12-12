@@ -138,4 +138,69 @@ for(const ailment of ['stone','sleep'])await check(`affected PC can reroll ${ail
   await finalizeAttackCheck(m);assert.equal(attacks(),1);
 });
 
+await check('a fight that ends finishes its resolved attacks, so they stop holding the attacker',async()=>{
+  // Seen live: the fight ended on a committed, resolved strike, and the attacker's next
+  // action was refused ("Resolve this part's attacks") until the old card's Finish was pressed.
+  messages.clear();
+  const { finishSequencesOfCombat } = await import("../module/helpers/combat-sequence.mjs");
+  const mk = async (flags, timestamp = 50) => { const m = await ChatMessage.create({ timestamp }); Object.assign(m.flags, flags); return m; };
+  const seq = { done: false, part: 0, parts: 2, shot: 0, shots: 1 };
+  const done = await mk({ checkData: { deferred: true, resolved: true, actorTokenUuid: 'hero', sequence: { ...seq } } });
+  await mk({ attackData: { checkMessageId: done.id, resolved: true, targets: [{ resolved: true }] } });
+  const open = await mk({ checkData: { deferred: true, resolved: true, actorTokenUuid: 'hero', sequence: { ...seq } } });
+  await mk({ attackData: { checkMessageId: open.id, resolved: false, targets: [{ resolved: false }] } });
+  const uncommitted = await mk({ checkData: { deferred: true, resolved: false, actorTokenUuid: 'hero', sequence: { ...seq } } });
+  const stranger = await mk({ checkData: { deferred: true, resolved: true, actorTokenUuid: 'someone-else', sequence: { ...seq } } });
+  const older = await mk({ checkData: { deferred: true, resolved: true, actorTokenUuid: 'hero', sequence: { ...seq } } }, 1);
+  const combat = { _stats: { createdTime: 10 }, combatants: [{ token: { uuid: 'hero' }, actor: { id: 'hero', uuid: 'Actor.hero' } }] };
+  const finished = await finishSequencesOfCombat(combat);
+  assert.deepEqual(finished, [done.id]);
+  assert.equal(done.getFlag('smt-rpg','checkData').sequence.done, true);
+  for (const m of [open, uncommitted, stranger, older]) assert.equal(m.getFlag('smt-rpg','checkData').sequence.done, false);
+  assert.match(readFileSync(new URL('../smt-rpg.mjs', import.meta.url), 'utf8'), /Hooks\.on\("deleteCombat"[\s\S]{0,400}finishSequencesOfCombat\(combat\)/);
+});
+
+await check('after a reload the open cards shown in chat get their controls back',async()=>{
+  // Seen live: after a reload the Commit and Finish buttons were gone from every open card.
+  messages.clear();
+  const { refreshSequenceControls } = await import("../module/helpers/combat-sequence.mjs");
+  const mk = async flags => { const m = await ChatMessage.create({}); Object.assign(m.flags, flags); return m; };
+  const uncommitted = await mk({ checkData: { deferred: true, resolved: false, sequence: { done: false } } });
+  const finishing = await mk({ checkData: { deferred: true, resolved: true, sequence: { done: false } } });
+  const counter = await mk({ counterData: { resolved: false } });
+  const done = await mk({ checkData: { deferred: true, resolved: true, sequence: { done: true } } });
+  const notShown = await mk({ checkData: { deferred: true, resolved: false, sequence: { done: false } } });
+  const shown = new Set([uncommitted, finishing, counter, done].map(m => m.id));
+  const updated = [];
+  globalThis.document = { querySelector: sel => shown.has(sel.match(/data-message-id="([^"]+)"/)?.[1]) ? {} : null };
+  globalThis.ui.chat = { updateMessage: async m => { updated.push(m.id); } };
+  try { await refreshSequenceControls(); } finally { delete globalThis.document; delete globalThis.ui.chat; }
+  assert.deepEqual(updated, [uncommitted.id, finishing.id, counter.id]);
+  assert.ok(!updated.includes(notShown.id));
+  assert.match(readFileSync(new URL('../smt-rpg.mjs', import.meta.url), 'utf8'), /registerCombatSequenceControls\(\);\s*await refreshSequenceControls\(\);/);
+});
+
+await check('an attack still resolving when its fight ends finishes once its cards settle',async()=>{
+  // Seen live: the fight was deleted while a boss's Halve Damage prompt was open on the
+  // attack card; the card resolved afterwards and the attacker stayed held.
+  messages.clear();
+  const { finishSequencesOfCombat, finishSettledSequences } = await import("../module/helpers/combat-sequence.mjs");
+  const mk = async (flags, timestamp = 50) => { const m = await ChatMessage.create({ timestamp }); Object.assign(m.flags, flags); return m; };
+  const seq = { done: false, part: 0, parts: 1, shot: 0, shots: 1 };
+  const check = await mk({ checkData: { deferred: true, resolved: true, actorTokenUuid: 'hero', sequence: { ...seq } } });
+  const card = await mk({ attackData: { checkMessageId: check.id, resolved: false, targets: [{ resolved: false }] } });
+  const unrelated = await mk({ checkData: { deferred: true, resolved: true, actorTokenUuid: 'hero', sequence: { ...seq } } }, 5);
+  await mk({ attackData: { checkMessageId: unrelated.id, resolved: true, targets: [{ resolved: true }] } }, 5);
+  const combat = { _stats: { createdTime: 10 }, combatants: [{ token: { uuid: 'hero' }, actor: { id: 'hero', uuid: 'Actor.hero' } }] };
+  assert.deepEqual(await finishSequencesOfCombat(combat), []);
+  assert.equal(check.getFlag('smt-rpg','checkData').sequence.done, false);
+  assert.equal(check.getFlag('smt-rpg','checkData').sequence.closeWhenSettled, true);
+  assert.deepEqual(await finishSettledSequences(), [], 'still resolving: stays open');
+  card.flags.attackData = { ...card.flags.attackData, resolved: true, targets: [{ resolved: true }] };
+  assert.deepEqual(await finishSettledSequences(), [check.id]);
+  assert.equal(check.getFlag('smt-rpg','checkData').sequence.done, true);
+  assert.equal(unrelated.getFlag('smt-rpg','checkData').sequence.done, false, 'an attack never marked is left alone');
+  assert.match(readFileSync(new URL('../smt-rpg.mjs', import.meta.url), 'utf8'), /async function _endSettledCombats\(\) \{[\s\S]{0,300}finishSettledSequences\(\)/);
+});
+
 console.log(`${passed} passed, ${failed} failed`);process.exitCode=failed?1:0;

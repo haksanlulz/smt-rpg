@@ -3,11 +3,12 @@
 // defend.amount accumulators that the actor folds into derived stats each prepare.
 
 import { SMT } from "../config.mjs";
-import { evaluatePercentile } from "./checks.mjs";
+import { displayTn, evaluatePercentile } from "./checks.mjs";
 import { turnStartPlan, fumbledSaveResources } from "./ailments.mjs";
 import { barrierExpiry, barrierActive, barrierConsumed } from "./barriers.mjs";
 import { settleFateRoll } from "./fate.mjs";
 import { sameActor } from "./actions.mjs";
+import { formatText, htmlText } from "./text.mjs";
 
 const FLAG_SCOPE = "smt-rpg";
 const BUFF_KEY = "buff";
@@ -23,6 +24,19 @@ const _saveLocks = new Set();
 
 // The live save-lock keys, for inspection.
 export const saveLockKeys = () => [..._saveLocks];
+
+// Active Effect change rows in the running core's shape: v14 moved them to `system.changes`
+// with a string `type`; v13 keeps top-level `changes` with the numeric ADD mode (2).
+const modernEffects = () => (globalThis.game?.release?.generation ?? 14) >= 14;
+export function addChange(key, value) {
+  return modernEffects() ? { key, type: "add", value: String(value) } : { key, mode: 2, value: String(value) };
+}
+export function effectChanges(rows) {
+  return modernEffects() ? { system: { changes: rows } } : { changes: rows };
+}
+export function changeRows(effect) {
+  return effect?.system?.changes ?? effect?.changes ?? [];
+}
 
 export function canModifyEffects(actor) {
   return game.user.isGM || actor.canUserModify(game.user, "update");
@@ -54,7 +68,7 @@ function stacksOnSharedAxes(actor, def) {
 
 // Signed magnitude off the effect's first change. Coerced — values are forgeable.
 function magnitudeOf(effect) {
-  return Number(effect?.changes?.[0]?.value) || 0;
+  return Number(changeRows(effect)[0]?.value) || 0;
 }
 
 // One non-exploding buffDie per stack, summed (p.96).
@@ -106,11 +120,7 @@ export async function applyBuff(actor, key, { stacks = 1, source = null, shared 
     actor: actor.name, key, addedStacks: added, rolled, rolls,
     totalStacks: newStacks, magnitude, axes: def.axes, formula: `${added}${SMT.buffDie}`
   });
-  const changes = def.axes.map(axis => ({
-    key: `system.buffs.${axis}`,
-    mode: CONST.ACTIVE_EFFECT_MODES.ADD,
-    value: String(magnitude)
-  }));
+  const changes = def.axes.map(axis => addChange(`system.buffs.${axis}`, magnitude));
 
   const flagData = { effect: key, group: def.group, stacks: newStacks };
   const name = `${game.i18n.localize(def.label)} ×${newStacks}`;
@@ -118,14 +128,14 @@ export async function applyBuff(actor, key, { stacks = 1, source = null, shared 
   if (existing) {
     await existing.update({
       name,
-      changes,
+      ...effectChanges(changes),
       [`flags.${FLAG_SCOPE}.${BUFF_KEY}`]: flagData
     });
   } else {
     await actor.createEmbeddedDocuments("ActiveEffect", [{
       name,
       img: def.icon,
-      changes,
+      ...effectChanges(changes),
       statuses: [def.statusId],
       disabled: false,
       flags: { [FLAG_SCOPE]: { [BUFF_KEY]: flagData } }
@@ -164,11 +174,11 @@ export async function applyProvoke(actor, { source = null, shared = null } = {})
   await actor.createEmbeddedDocuments("ActiveEffect", [{
     name: `${label} (−${amount} resist / +${amount} power)`,
     img: "icons/svg/downgrade.svg",
-    changes: [
-      { key: "system.buffs.resist", mode: CONST.ACTIVE_EFFECT_MODES.ADD, value: String(-amount) },
-      { key: "system.buffs.physicalPower", mode: CONST.ACTIVE_EFFECT_MODES.ADD, value: String(amount) },
-      { key: "system.buffs.magicalPower", mode: CONST.ACTIVE_EFFECT_MODES.ADD, value: String(amount) }
-    ],
+    ...effectChanges([
+      addChange("system.buffs.resist", -amount),
+      addChange("system.buffs.physicalPower", amount),
+      addChange("system.buffs.magicalPower", amount)
+    ]),
     disabled: false,
     flags: { [FLAG_SCOPE]: { [BUFF_KEY]: { effect: "provoke", group: "provoke", stacks: 1 } } }
   }]);
@@ -213,11 +223,7 @@ export async function applyConcentrate(actor, action) {
   const amount = priorAmount + bonus;
   const stacks = amount / bonus;
 
-  const changes = [{
-    key: "system.concentrate.amount",
-    mode: CONST.ACTIVE_EFFECT_MODES.ADD,
-    value: String(amount)
-  }];
+  const changes = [addChange("system.concentrate.amount", amount)];
   // Held from the next round on ("on any round following", p.64), so the cast's round
   // is kept with it; a further cast restarts the wait.
   const flagData = { action, combatId: game.combat?.id ?? null, round: game.combat?.started ? game.combat.round : null };
@@ -225,12 +231,12 @@ export async function applyConcentrate(actor, action) {
 
   if (existing) {
     await existing.update({
-      name, changes,
+      name, ...effectChanges(changes),
       [`flags.${FLAG_SCOPE}.${CONCENTRATE_KEY}`]: flagData
     });
   } else {
     await actor.createEmbeddedDocuments("ActiveEffect", [{
-      name, img: def.icon, changes, statuses: [def.statusId], disabled: false,
+      name, img: def.icon, ...effectChanges(changes), statuses: [def.statusId], disabled: false,
       flags: { [FLAG_SCOPE]: { [CONCENTRATE_KEY]: flagData } }
     }]);
   }
@@ -359,7 +365,7 @@ export async function applyAid(aider, target, action) {
   await target.createEmbeddedDocuments("ActiveEffect", [{
     name: `${game.i18n.localize(def.label)} (${action}) +${bonus}%`,
     img: def.icon,
-    changes: [{ key: "system.aid.amount", mode: CONST.ACTIVE_EFFECT_MODES.ADD, value: String(bonus) }],
+    ...effectChanges([addChange("system.aid.amount", bonus)]),
     statuses: [def.statusId],
     disabled: false,
     flags: { [FLAG_SCOPE]: { [AID_KEY]: { action, aiderId: aider.id } } }
@@ -452,7 +458,7 @@ export async function rollCurseMishap(actor) {
 
   await ChatMessage.create({
     speaker: ChatMessage.getSpeaker({ actor }),
-    content: `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Curse.Mishap", { name: actor.name })}</p></div>`,
+    content: `<div class="smt-roll effect-notice"><p>${formatText("SMT.Curse.Mishap", { name: actor.name })}</p></div>`,
     rolls: [roll]
   });
   return true;
@@ -474,7 +480,7 @@ export async function applyPoisonDrain(actor) {
     actor: actor.name, damage, newHp
   });
 
-  const content = `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Poison.Drain", { name: actor.name, damage })}</p></div>`;
+  const content = `<div class="smt-roll effect-notice"><p>${formatText("SMT.Poison.Drain", { name: actor.name, damage })}</p></div>`;
   await ChatMessage.create({
     speaker: ChatMessage.getSpeaker({ actor }),
     content,
@@ -540,7 +546,7 @@ export async function resolvePanicAction(actor) {
     ?? SMT.panic.table[SMT.panic.table.length - 1];
   const effectText = game.i18n.localize(entry.label);
 
-  const content = `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Panic.Acts", { name: actor.name, effect: effectText })}</p></div>`;
+  const content = `<div class="smt-roll effect-notice"><p>${formatText("SMT.Panic.Acts", { name: actor.name, effect: effectText })}</p></div>`;
   await ChatMessage.create({
     speaker: ChatMessage.getSpeaker({ actor }),
     content,
@@ -642,7 +648,7 @@ export async function attemptAilmentSave(actor) {
       name: actor.name,
       ailmentLabel: label,
       statLabel: game.i18n.localize(SMT.stats[SMT.ailmentSave.stat] ?? SMT.ailmentSave.stat),
-      tn,
+      tn: displayTn(tn),
       roll: result,
       outcomeText: game.i18n.localize(evaluated.outcomeKey),
       cssClass: evaluated.cssClass,
@@ -673,15 +679,11 @@ export async function applyDefend(actor) {
   if (!(await actor.spendAction({ label: game.i18n.localize(def.label) }))) return null;
   const bonus = SMT.defend.dodgeBonus;
   const existing = defendEffect(actor);
-  const changes = [{
-    key: "system.defend.amount",
-    mode: CONST.ACTIVE_EFFECT_MODES.ADD,
-    value: String(bonus)
-  }];
+  const changes = [addChange("system.defend.amount", bonus)];
   const name = `${game.i18n.localize(def.label)} +${bonus}%`;
   if (!existing) {
     await actor.createEmbeddedDocuments("ActiveEffect", [{
-      name, img: def.icon, changes, statuses: [def.statusId], disabled: false,
+      name, img: def.icon, ...effectChanges(changes), statuses: [def.statusId], disabled: false,
       flags: { [FLAG_SCOPE]: { [DEFEND_KEY]: true } }
     }]);
   }
@@ -717,7 +719,7 @@ export async function applyDefenseless(actor) {
 
   const def = SMT.defenseless;
   await actor.createEmbeddedDocuments("ActiveEffect", [{
-    name: game.i18n.localize(def.label), img: def.icon, changes: [], disabled: false,
+    name: game.i18n.localize(def.label), img: def.icon, disabled: false,
     statuses: [def.statusId],
     flags: { [FLAG_SCOPE]: { [DEFENSELESS_KEY]: true } }
   }]);
@@ -767,7 +769,7 @@ export async function applyBarrier(actor, kind, { round = null } = {}) {
   if (existing) await existing.update({ [`flags.${FLAG_SCOPE}.${BARRIER_KEY}`]: data });
   else {
     await actor.createEmbeddedDocuments("ActiveEffect", [{
-      name, img: def.icon, changes: [], disabled: false,
+      name, img: def.icon, disabled: false,
       flags: { [FLAG_SCOPE]: { [BARRIER_KEY]: data } }
     }]);
   }

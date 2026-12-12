@@ -168,7 +168,7 @@ ok(/fumbleNoteKey\(/.test(actorSrc), "rollPercentile asks the chart for the fumb
 const cardSrc = readFileSync(join(ROOT, "templates/chat/percentile-roll.hbs"), "utf8");
 ok(/\{\{#if fumbleNote\}\}/.test(cardSrc), "the percentile card renders the fumble note");
 const sheetSrc = readFileSync(join(ROOT, "module/sheets/base-actor-sheet.mjs"), "utf8");
-ok(/rollPercentile\(tn, label, \{ checkType: "other" \}\)/.test(sheetSrc), "a check rolled from the sheet is an other check");
+ok(/rollPercentile\(tn, label, \{ checkType: "other"[ ,]/.test(sheetSrc), "a check rolled from the sheet is an other check");
 for (const [file, needle] of [["module/helpers/effects.mjs", "aider.rollPercentile"], ["module/helpers/encounter.mjs", "SMT.Encounter.Notice"], ["module/helpers/inventory-transfer.mjs", "SMT.Inventory.Catch"]]) {
   const src = readFileSync(join(ROOT, file), "utf8");
   const at = src.indexOf(needle);

@@ -154,9 +154,70 @@ export async function departActors(actors, { combat = game.combat } = {}) {
     await combat.setFlag("smt-rpg", "departedActors", [...new Set([...prior, ...actors.map(a => a.uuid)])]);
   }
   if (departing.length) await combat.deleteEmbeddedDocuments("Combatant", departing.map(c => c.id));
-  const remaining = [...(combat?.combatants ?? [])].filter(c => !departing.some(d => d.id === c.id) && c.actor && !c.isDefeated);
-  // Foundry endCombat() opens an additional confirmation. The resolved departure
-  // already determines that combat ends, so delete through the document API directly.
-  if (combat?.started && new Set(remaining.map(c => allegiance(c.actor, c))).size < 2) await combat.delete();
+  await endCombatIfDecided(combat, { excluding: departing });
   return departing.length;
+}
+
+// A combatant who has died: tracker Defeated, the Death ailment, or 0 HP (pp.63, 67).
+export function combatantFallen(combatant) {
+  const actor = combatant?.actor;
+  if (!actor || combatant.isDefeated || actor.system?.deathAilment) return true;
+  const hp = actor.system?.hp?.value;
+  return typeof hp === "number" && hp <= 0;
+}
+
+// "Combat ends once all opponents on one side have died, fled, or retreated due to
+// negotiation" (p.63). Flight and negotiation remove the combatant; death leaves it
+// in the tracker, so the fallen are skipped here. Foundry endCombat() opens an extra
+// confirmation; the outcome is already decided, so delete through the document API.
+// Several deaths from one "all" attack each ask; the first deletion answers for the rest.
+//
+// The ending waits for the action that decided it: while an attack card from this fight
+// still has a row to resolve, or an attack's check is still in flight, the combat is
+// marked to end once they settle (a Last Resort that drops its user can still kill the
+// last foe). With automatic rewards off the GM pays from the tracker, so the combat is
+// left for them to end and the chat says the fight is decided.
+const endingCombats = new Set();
+export async function endCombatIfDecided(combat, { excluding = [] } = {}) {
+  if (!combat?.started || endingCombats.has(combat.id)) return false;
+  const standing = [...(combat.combatants ?? [])]
+    .filter(c => !excluding.some(d => d.id === c.id) && !combatantFallen(c));
+  if (new Set(standing.map(c => allegiance(c.actor, c))).size >= 2) return false;
+  endingCombats.add(combat.id);
+  try {
+    if (await actionsInFlight(combat)) {
+      if (!combat.getFlag?.("smt-rpg", "endWhenSettled")) await combat.setFlag("smt-rpg", "endWhenSettled", true);
+      return false;
+    }
+    if (game.settings?.get?.("smt-rpg", "autoGrantRewards") === false) {
+      if (!combat.getFlag?.("smt-rpg", "decidedNotice")) {
+        await combat.setFlag("smt-rpg", "decidedNotice", true);
+        await ChatMessage.create({ content: `<div class="smt-roll effect-notice"><p>${game.i18n.localize("SMT.Combat.DecidedManual")}</p></div>` });
+      }
+      return false;
+    }
+    await combat.delete();
+    return true;
+  } finally { endingCombats.delete(combat.id); }
+}
+
+// Whether an attack from this fight can still change who is standing: a pending attack
+// card with an unresolved row, or an attack check not yet committed. A committed check
+// whose cards are all resolved only waits for "Finish part / continue action", and a
+// further part has nobody left to fight once a side has fallen, so it does not hold the
+// ending. Only cards made since the combat began, by or against one of its combatants,
+// count.
+export async function actionsInFlight(combat, messages = game.messages ?? []) {
+  const since = Number(combat?._stats?.createdTime) || 0;
+  const refs = new Set([...(combat?.combatants ?? [])].flatMap(c => [c.token?.uuid, c.actor?.uuid, c.actor?.id].filter(Boolean)));
+  const ours = ref => !!ref && (refs.has(ref) || (String(ref).startsWith("Actor.") && refs.has(String(ref).slice(6))));
+  for (const message of messages) {
+    if ((Number(message.timestamp) || 0) < since) continue;
+    const attack = message.getFlag?.("smt-rpg", "attackData");
+    if (attack && !attack.resolved && (attack.targets ?? []).some(t => !t.resolved)
+      && (ours(attack.attackerTokenUuid) || attack.targets.some(t => ours(t.targetTokenUuid)))) return true;
+    const check = message.getFlag?.("smt-rpg", "checkData");
+    if (check?.deferred && !check.cancelled && (!check.resolved || check.finalizing) && ours(check.actorTokenUuid)) return true;
+  }
+  return false;
 }

@@ -16,6 +16,7 @@ import SMTActorSheet from "./module/sheets/actor-sheet.mjs";
 import SMTNPCSheet from "./module/sheets/npc-sheet.mjs";
 import SMTItemSheet from "./module/sheets/item-sheet.mjs";
 import SMTImporterApp from "./module/importer/app.mjs";
+import { registerZoneBehaviors } from "./module/helpers/zones.mjs";
 import { registerRelay, runRelayed, isResponsibleClient } from "./module/helpers/socket.mjs";
 import { relayFromControls, relayReachable } from "./module/helpers/chat-controls.mjs";
 import {
@@ -43,6 +44,8 @@ Hooks.once("init", () => {
   console.log("smt-rpg | Initializing Shin Megami Tensei: Tokyo Conception");
 
   CONFIG.SMT = SMT;
+  // A player answers their own Fate prompt when the GM's client runs the roll (p.59).
+  CONFIG.queries["smt-rpg.fateChoice"] = async data => (await import("./module/helpers/fate.mjs")).answerFateChoice(data);
   for (const key of ["partyState", "characterOptions", "levelEventLedger"]) {
     game.settings.register("smt-rpg", key, { scope: "world", config: false, type: Object, default: {} });
   }
@@ -237,6 +240,8 @@ Hooks.once("init", () => {
   CONFIG.Item.dataModels.magatama = MagatamaData;
   CONFIG.Item.dataModels.gear = GearData;
   CONFIG.Item.dataModels.consumable = ConsumableData;
+  // Damage zones and dark zones (p.240) as Scene Region behaviors.
+  registerZoneBehaviors();
 
   CONFIG.Actor.documentClass = SMTActor;
   CONFIG.Item.documentClass = SMTItem;
@@ -332,8 +337,9 @@ function _registerStatusEffects() {
 // absent by design on a fresh clone (the data comes from the user's own rulebook PDF
 // via tools/import-rulebook.py), so each logs and moves on rather than failing.
 Hooks.once("ready", async () => {
-  const { registerCombatSequenceControls } = await import("./module/helpers/combat-sequence.mjs");
+  const { registerCombatSequenceControls, refreshSequenceControls } = await import("./module/helpers/combat-sequence.mjs");
   registerCombatSequenceControls();
+  await refreshSequenceControls();
   const { registerNegotiationHooks } = await import("./module/helpers/negotiation.mjs");
   registerNegotiationHooks();
   const { loadCharacterOptions } = await import("./module/helpers/character-options.mjs");
@@ -364,11 +370,30 @@ Hooks.on("renderCompendium", (app) => noticeEmptyPack(app.collection));
 // Chat message button handlers
 Hooks.on("renderChatMessageHTML", (message, html) => {
   _bindAttackButtons(message, html);
+  _showFateChange(message, html);
   _bindFateCheckButtons(message, html);
   _bindFateDamageButtons(message, html);
   _bindNegotiationButtons(message, html);
   _bindCounterButton(message, html);
+  _bindFleeStrikeButtons(message, html);
 });
+
+// p.70: a fumbled escape offers each enemy one basic strike. Only the GM takes them.
+async function _bindFleeStrikeButtons(message, html) {
+  const data = message.getFlag("smt-rpg", "fleeStrikes");
+  if (!data) return;
+  for (const btn of html.querySelectorAll('[data-action="flee-strike"]')) {
+    const index = Number(btn.dataset.index);
+    if (!game.user.isGM || data.strikers?.[index]?.taken) { btn.disabled = true; continue; }
+    btn.addEventListener("click", async (event) => {
+      event.preventDefault();
+      btn.disabled = true;
+      const { takeFleeStrike } = await import("./module/helpers/flee.mjs");
+      const strike = await takeFleeStrike(message, index);
+      if (!strike) btn.disabled = !!message.getFlag("smt-rpg", "fleeStrikes")?.strikers?.[index]?.taken;
+    });
+  }
+}
 
 // Elect one responsible client so a hook that fires everywhere writes once: active GM if
 // any is connected, else the lowest-id connected owner.
@@ -395,7 +420,8 @@ Hooks.on("createActiveEffect", async (effect, options, userId) => {
   // A real cast already carries our flag + changes — leave it untouched.
   const flags = effect.flags?.["smt-rpg"];
   if (flags?.buff || flags?.concentrate || flags?.defend !== undefined) return;
-  if (effect.changes?.length) return;
+  const { addChange, effectChanges, changeRows } = await import("./module/helpers/effects.mjs");
+  if (changeRows(effect).length) return;
 
   const statusId = [...effect.statuses][0];
   if (!statusId) return;
@@ -413,21 +439,17 @@ Hooks.on("createActiveEffect", async (effect, options, userId) => {
     // One signed buffDie as an ADD change per axis; mirrors applyBuff's first-stack branch (p.96).
     const roll = await new Roll(SMT.buffDie).evaluate();
     const magnitude = (Number(roll.total) || 0) * def.sign;
-    const changes = def.axes.map(axis => ({
-      key: `system.buffs.${axis}`,
-      mode: CONST.ACTIVE_EFFECT_MODES.ADD,
-      value: String(magnitude)
-    }));
+    const changes = def.axes.map(axis => addChange(`system.buffs.${axis}`, magnitude));
     await effect.update({
       name: `${game.i18n.localize(def.label)} ×1`,
-      changes,
+      ...effectChanges(changes),
       "flags.smt-rpg.buff": { effect: buffKey, group: def.group, stacks: 1 }
     });
   } else if (isConcentrate) {
     const bonus = SMT.concentrate.bonusPct;
     await effect.update({
       name: `${game.i18n.localize(SMT.actionEffects.concentrate.label)} +${bonus}%`,
-      changes: [{ key: "system.concentrate.amount", mode: CONST.ACTIVE_EFFECT_MODES.ADD, value: String(bonus) }],
+      ...effectChanges([addChange("system.concentrate.amount", bonus)]),
       // Empty action: consumeConcentrate treats a falsy held action as "any" (p.64).
       "flags.smt-rpg.concentrate": { action: "" }
     });
@@ -435,7 +457,7 @@ Hooks.on("createActiveEffect", async (effect, options, userId) => {
     const bonus = SMT.defend.dodgeBonus;
     await effect.update({
       name: `${game.i18n.localize(SMT.actionEffects.defend.label)} +${bonus}%`,
-      changes: [{ key: "system.defend.amount", mode: CONST.ACTIVE_EFFECT_MODES.ADD, value: String(bonus) }],
+      ...effectChanges([addChange("system.defend.amount", bonus)]),
       "flags.smt-rpg.defend": true
     });
   }
@@ -457,6 +479,35 @@ Hooks.on("updateActor", async (actor, changed) => {
 
   await _syncAilmentStatus(actor);
 });
+
+// Combat ends once one side has all died (p.63), through the same ending as flight and
+// negotiation. One elected GM decides, so several clients do not each delete it.
+Hooks.on("updateActor", async (actor, changed) => {
+  if (changed.system?.deathAilment !== true && changed.system?.hp?.value === undefined) return;
+  if (!_isResponsibleGM()) return;
+  const { endCombatIfDecided } = await import("./module/helpers/party.mjs");
+  const fought = (game.combats?.contents ?? []).filter(combat => combat.started
+    && combat.combatants.some(c => c.actor?.uuid === actor.uuid));
+  for (const combat of fought) await endCombatIfDecided(combat);
+});
+Hooks.on("updateCombatant", async (combatant, changed) => {
+  if (changed.defeated !== true || !_isResponsibleGM()) return;
+  const { endCombatIfDecided } = await import("./module/helpers/party.mjs");
+  await endCombatIfDecided(combatant.parent);
+});
+// A decided fight that waited for its last attack ends once that attack settles.
+async function _endSettledCombats() {
+  if (!_isResponsibleGM()) return;
+  // An attack whose fight ended mid-resolution finishes once its cards settle.
+  const { finishSettledSequences } = await import("./module/helpers/combat-sequence.mjs");
+  await finishSettledSequences();
+  const waiting = (game.combats?.contents ?? []).filter(c => c.started && c.getFlag("smt-rpg", "endWhenSettled"));
+  if (!waiting.length) return;
+  const { endCombatIfDecided } = await import("./module/helpers/party.mjs");
+  for (const combat of waiting) await endCombatIfDecided(combat);
+}
+Hooks.on("updateChatMessage", () => _endSettledCombats());
+Hooks.on("deleteChatMessage", () => _endSettledCombats());
 
 // Mirror system.ailment + death/curse flags onto the HUD icons (p.67-68). One common-slot
 // icon at a time; Death/Curse stack alongside. Removes stale ailment effects first.
@@ -562,6 +613,10 @@ Hooks.on("updateCombat", async (combat, changed) => {
 // its ledger could still be persisted. Clear temporary combat state afterward.
 Hooks.on("deleteCombat", async (combat) => {
   if (!_isResponsibleGM()) return;
+
+  // Attacks with nothing left to resolve stop holding their attackers.
+  const { finishSequencesOfCombat } = await import("./module/helpers/combat-sequence.mjs");
+  await finishSequencesOfCombat(combat);
 
   // A combat deleted before it started was never fought: it completes nothing and
   // earns no combat-end recovery. Its leftover pre-fight effects are still cleared.
@@ -787,15 +842,24 @@ async function _bindAttackButtons(message, html) {
   }
 }
 
+async function _showFateChange(message, html) {
+  const checkData = message.getFlag("smt-rpg", "checkData");
+  if (!checkData?.fateShown) return;
+  const { applyFateChangeToCard } = await import("./module/helpers/fate.mjs");
+  applyFateChangeToCard(html, checkData);
+}
+
 async function _bindFateCheckButtons(message, html) {
-  const { canUseFate } = await import("./module/helpers/fate.mjs");
+  const { fatePayer } = await import("./module/helpers/fate.mjs");
   const checkData = message.getFlag("smt-rpg", "checkData");
   if (!checkData || checkData.resolved) return;
   const { getActorFromTokenUuid } = await import("./module/helpers/combat.mjs");
   const actor = getActorFromTokenUuid(checkData.actorTokenUuid);
-  if (!canUseFate(actor) || actor.system.fatePoints.value <= 0) return;
-  // Only the GM or an owner of the acting actor may spend its Fate Points.
-  if (!(game.user.isGM || actor.canUserModify(game.user, "update"))) return;
+  // A minion spends its boss's Fate (p.123).
+  const payer = fatePayer(actor);
+  if (!payer || payer.system.fatePoints.value <= 0) return;
+  // Only the GM or an owner of the acting and paying actors may spend Fate Points.
+  if (!(game.user.isGM || (actor.canUserModify(game.user, "update") && payer.canUserModify(game.user, "update")))) return;
   const container = html.querySelector(".fate-buttons");
   if (!container || container.hasChildNodes()) return;
 
@@ -814,10 +878,20 @@ async function _bindFateCheckButtons(message, html) {
   boostBtn.textContent = game.i18n.localize("SMT.FateBoostTN");
   boostBtn.addEventListener("click", async (event) => {
     event.preventDefault();
-    await runRelayed("boostCheck", { messageId: message.id });
+    await runRelayed("boostCheck", { messageId: message.id, direction: "raise" });
   });
 
-  container.append(rerollBtn, boostBtn);
+  // p.298: the same Fate Point may lower the TN instead.
+  const lowerBtn = document.createElement("button");
+  lowerBtn.type = "button";
+  lowerBtn.dataset.action = "fate-lower";
+  lowerBtn.textContent = game.i18n.localize("SMT.FateLowerTN");
+  lowerBtn.addEventListener("click", async (event) => {
+    event.preventDefault();
+    await runRelayed("boostCheck", { messageId: message.id, direction: "lower" });
+  });
+
+  container.append(rerollBtn, boostBtn, lowerBtn);
 }
 
 async function _bindFateDamageButtons(message, html) {
@@ -856,7 +930,11 @@ async function _bindFateDamageButtons(message, html) {
 // a GM may take it up, and the offer is declined simply by never clicking.
 async function _bindCounterButton(message, html) {
   const counterData = message.getFlag("smt-rpg", "counterData");
-  if (!counterData || counterData.resolved) return;
+  if (!counterData) return;
+  if (counterData.resolved) {
+    html.querySelectorAll(".counter-offer .card-buttons, .counter-offer .counter-note").forEach(el => el.remove());
+    return;
+  }
   const { getActorFromTokenUuid } = await import("./module/helpers/combat.mjs");
   const btn = html.querySelector('[data-action="counterAttack"]');
   if (!btn) return;

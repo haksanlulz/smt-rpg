@@ -1,21 +1,22 @@
 import { partyState, activePartyActors } from "./party.mjs";
-import { fusePartyDemons, inheritanceOptions, manifestDemon, evolveDemon } from "./transformations.mjs";
+import { fusePartyDemons, inheritanceOptions, manifestDemon, evolveDemon, evolveManikin, sakahagiAvailable, isManikin } from "./transformations.mjs";
+import { formatText, htmlText } from "./text.mjs";
 const loc = key => game.i18n.localize(key);
 const esc = value => foundry.utils.escapeHTML(String(value ?? ""));
-const select = (name, options) => `<select name="${name}">${options.map(([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`).join("")}</select>`;
+const select = (name, options, label = null) => `<select name="${name}"${label ? ` aria-label="${esc(label)}"` : ""}>${options.map(([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`).join("")}</select>`;
 
 export async function chooseInheritance({ payload, initial, candidates, allowed, recipe }) {
   const options = inheritanceOptions(candidates, payload.system, initial, { count: allowed, hasWings: true, mitama: recipe?.kind === "mitama" });
   const cap = Math.max(0, Math.min(allowed, CONFIG.SMT.fusion.skillCap - initial.length));
   const content = `<p>${esc(payload.name)} — ${loc("SMT.Level")} ${recipe?.level ?? payload.system.level}</p>`
     + `<p>${Object.keys(CONFIG.SMT.stats).map(stat => `${loc(CONFIG.SMT.stats[stat])}: ${payload.system[stat]}`).join(" · ")}</p>`
-    + (payload.system.fateMaxPenalty ? `<p>${game.i18n.format("SMT.Transform.FatePenalty", { penalty: payload.system.fateMaxPenalty })}</p>` : "")
+    + (payload.system.fateMaxPenalty ? `<p>${formatText("SMT.Transform.FatePenalty", { penalty: payload.system.fateMaxPenalty })}</p>` : "")
     + `<p>${loc("SMT.Transform.InitialSkills")}: ${initial.map(i => esc(i.name)).join(", ")}</p>`
-    + `<p>${game.i18n.format("SMT.Transform.ChooseSkills", { count: cap })}</p>`
+    + `<p>${formatText("SMT.Transform.ChooseSkills", { count: cap })}</p>`
     + options.map(item => `<label><input type="checkbox" name="skill" value="${esc(item.name)}">${esc(item.name)}</label>`).join("<br>")
     + (options.some(item => /^wing buffet$/i.test(item.name)) ? `<p><label><input type="checkbox" name="hasWings">${loc("SMT.Transform.HasWings")}</label></p>` : "");
   return foundry.applications.api.DialogV2.prompt({
-    window: { title: loc("SMT.Transform.Inheritance") }, content,
+    window: { title: loc("SMT.Transform.Inheritance") }, classes: ["smt-scroll-dialog"], content,
     ok: { label: loc("SMT.Transform.Confirm"), callback: (_e, button) => ({
       names: [...button.form.querySelectorAll('[name="skill"]:checked')].map(input => input.value),
       hasWings: !!button.form.elements.hasWings?.checked
@@ -55,7 +56,7 @@ export async function showManifestationDialog() {
   if (!cards.length || !pcs.length) { ui.notifications.warn(loc("SMT.Transform.NeedCards")); return null; }
   const choice = await foundry.applications.api.DialogV2.prompt({
     window: { title: loc("SMT.Transform.Manifest") },
-    content: `<p>${loc("SMT.Transform.ManifestHint")}</p>${select("actor", pcs)}${select("card", cards)}`,
+    content: `<p>${loc("SMT.Transform.ManifestHint")}</p>${select("actor", pcs, loc("SMT.Transform.CharacterLabel"))}${select("card", cards, loc("SMT.Party.Cards"))}`,
     ok: { label: loc("SMT.Transform.Preview"), callback: (_e, b) => ({ actor: game.actors.get(b.form.elements.actor.value), cardId: b.form.elements.card.value }) }, rejectClose: false
   }).catch(() => null);
   if (!choice) return null;
@@ -64,15 +65,22 @@ export async function showManifestationDialog() {
 
 export async function showEvolutionDialog(actor = null) {
   if (!game.user.isGM) return null;
-  const pcs = activePartyActors().filter(pc => pc.type === "demon" && pc.system.evolvePath?.demonName);
+  // Demons follow their evolve path; a Manikin evolves to Sakahagi (p.47).
+  const pcs = activePartyActors().filter(pc => (pc.type === "demon" && pc.system.evolvePath?.demonName) || sakahagiAvailable(pc));
   if (actor) pcs.splice(0, pcs.length, actor);
   if (!pcs.length) { ui.notifications.warn(loc("SMT.Transform.CannotEvolve")); return null; }
+  const target = pc => isManikin(pc) ? CONFIG.SMT.manikin.evolution : pc.system.evolvePath?.demonName;
   const choice = await foundry.applications.api.DialogV2.prompt({
     window: { title: loc("SMT.Transform.Evolve") },
-    content: select("actor", pcs.map(pc => [pc.id, `${pc.name} → ${pc.system.evolvePath.demonName}`]))
-      + `<label><input type="checkbox" name="starterException">${loc("SMT.Transform.StarterException")}</label>`,
-    ok: { label: loc("SMT.Transform.Preview"), callback: (_e, b) => ({ actor: game.actors.get(b.form.elements.actor.value), starterException: b.form.elements.starterException.checked }) }, rejectClose: false
+    content: select("actor", pcs.map(pc => [pc.id, `${pc.name} → ${target(pc)}`]), loc("SMT.Transform.CharacterLabel"))
+      + `<label><input type="checkbox" name="starterException">${loc("SMT.Transform.StarterException")}</label>`
+      + (pcs.some(isManikin) ? `<label><input type="checkbox" name="evilTendency">${loc("SMT.Transform.SakahagiTendencyConfirm")}</label>` : ""),
+    ok: { label: loc("SMT.Transform.Preview"), callback: (_e, b) => ({ actor: game.actors.get(b.form.elements.actor.value),
+      starterException: b.form.elements.starterException.checked, evilTendency: !!b.form.elements.evilTendency?.checked }) }, rejectClose: false
   }).catch(() => null);
   if (!choice) return null;
-  try { return await evolveDemon(choice); } catch (error) { ui.notifications.warn(loc(error.message)); return null; }
+  try {
+    if (isManikin(choice.actor)) return await evolveManikin({ actor: choice.actor, evilTendency: choice.evilTendency });
+    return await evolveDemon({ actor: choice.actor, starterException: choice.starterException });
+  } catch (error) { ui.notifications.warn(loc(error.message)); return null; }
 }

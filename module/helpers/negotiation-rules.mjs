@@ -21,6 +21,20 @@ export function transitionNegotiation(node, met, outcome) {
   }
   return { node, terminal: null };
 }
+// An approach skill that demands macca or items (Pester, Begging, Threaten, Trade,
+// Loan) makes only one Negotiation check after the space's demand (p.76). Success or
+// a critical is the Deal: the defeat rewards, and the demon leaves. Any other result
+// Breaks on the space the check was made from, so its Break field applies (p.75);
+// a fumble's Break is Angry. With a single check there is no second space to reach,
+// so a met demand changes nothing on a failure. [inferred: p.75's black arrow assumes
+// a further check, which p.76 rules out]
+export function demandApproachOutcome(node, met, outcome) {
+  const chart = CONFIG.SMT.talk.chart;
+  if (!chart[node]) return null;
+  if (outcome === "fumble") return { node, terminal: "angry" };
+  if (outcome === "success" || outcome === "critical") return { node, terminal: "deal" };
+  return { node, terminal: chart[node][1] };
+}
 export function approachMode(name) {
   const key = talkKey(name);
   if (CONFIG.SMT.talk.demandApproaches.includes(key)) return "demand";

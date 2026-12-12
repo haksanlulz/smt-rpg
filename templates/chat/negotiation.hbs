@@ -10,12 +10,13 @@
   </div>
   {{/if}}
   {{#if waitingCheck}}
-  <p class="roll-result">{{check.result}} / {{check.tn}}% &middot; {{outcomeLabel}}</p>
+  <p class="roll-result">{{check.result}} / {{checkTn}}% &middot; {{outcomeLabel}}</p>
   <p>{{localize "SMT.Talk.Pending"}} {{pendingLabel}}</p>
   <p>{{localize "SMT.Talk.SupportWindow"}}</p>
   <div class="negotiation-buttons">
     {{#if canReroll}}<button type="button" data-action="negotiation-fate" data-choice="reroll">{{localize "SMT.Talk.FateReroll"}}</button>{{/if}}
     {{#if canBoost}}<button type="button" data-action="negotiation-fate" data-choice="boost">{{localize "SMT.Talk.FateBoost"}}</button>{{/if}}
+    {{#if canLower}}<button type="button" data-action="negotiation-fate" data-choice="lower">{{localize "SMT.Talk.FateLower"}}</button>{{/if}}
     <button type="button" data-action="negotiation-confirm">{{localize "SMT.Talk.Continue"}}</button>
   </div>
   {{/if}}

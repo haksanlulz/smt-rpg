@@ -1,4 +1,6 @@
 import { isMuteSealed } from "../helpers/ailments.mjs";
+import { gearHoldRefusal } from "../helpers/gear.mjs";
+import { formatText, htmlText } from "../helpers/text.mjs";
 
 // What Analyze reveals (p.102, "all info in their statblock"): level, HP, MP, stats,
 // affinities and skills, as one chat line.
@@ -15,6 +17,16 @@ function analyzeReport(target) {
 }
 
 export default class SMTItem extends Item {
+
+  // p.34: a fiend cannot hold Gear. Covers every entry that creates an owned item:
+  // the sheet's create and drop, giving, pickup, the shops and macros.
+  async _preCreate(data, options, user) {
+    if (await super._preCreate(data, options, user) === false) return false;
+    const refusal = gearHoldRefusal(this.parent?.type, this.type);
+    if (!refusal) return;
+    ui.notifications?.warn(game.i18n.localize(refusal));
+    return false;
+  }
 
   // A dropped reward can be consumed, sold or transferred before a failed
   // payout is retried. Preserve its receipt before its last copy leaves the
@@ -157,7 +169,7 @@ export default class SMTItem extends Item {
       if (!(await actor.spendSkillUse(this))) return;
       await ChatMessage.create({
         speaker: ChatMessage.getSpeaker({ actor }),
-        content: `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Passive.OnceASnake", { name: foundry.utils.escapeHTML(actor.name) })}</p></div>`
+        content: `<div class="smt-roll effect-notice"><p>${formatText("SMT.Passive.OnceASnake", { name: actor.name })}</p></div>`
       });
       return;
     }
@@ -267,8 +279,10 @@ export default class SMTItem extends Item {
 
     const exploration = ["estoma", "riberama", "liftoma", "lightoma"].find(n => n === this.name.toLowerCase());
     if (exploration) {
-      const { applyExplorationEffect } = await import("../helpers/exploration-effects.mjs");
-      return applyExplorationEffect(actor, exploration);
+      const { applyExplorationEffect, announceExplorationEffect } = await import("../helpers/exploration-effects.mjs");
+      const applied = await applyExplorationEffect(actor, exploration);
+      if (applied) await announceExplorationEffect(actor, this.name, exploration);
+      return applied;
     }
     if (this.name.trim().toLowerCase() === "makatora") {
       const { resolveTargets } = await import("../helpers/combat.mjs");
@@ -589,7 +603,7 @@ export default class SMTItem extends Item {
     if (target.system.isBoss) {
       await ChatMessage.create({
         speaker: ChatMessage.getSpeaker({ actor }),
-        content: `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Analyze.Boss", { name: target.name })}</p></div>`
+        content: `<div class="smt-roll effect-notice"><p>${formatText("SMT.Analyze.Boss", { name: target.name })}</p></div>`
       });
       return;
     }
@@ -674,7 +688,7 @@ export default class SMTItem extends Item {
 
     await ChatMessage.create({
       speaker: ChatMessage.getSpeaker({ actor }),
-      content: `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Fumble.HitOwnSide", {
+      content: `<div class="smt-roll effect-notice"><p>${formatText("SMT.Fumble.HitOwnSide", {
         name: actor.name,
         victims: victims.map(v => v.target === "self" ? actor.name : allies[v.index]?.actor?.name)
           .filter(Boolean).join(", ")

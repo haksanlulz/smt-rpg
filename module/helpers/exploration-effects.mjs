@@ -8,9 +8,19 @@ export async function applyExplorationEffect(actor, kind) {
   await actor.createEmbeddedDocuments("ActiveEffect", [{
     name: game.i18n.localize(CONFIG.SMT.itemSpecialEffects[kind]),
     img: "icons/magic/perception/eye-ringed-glow-angry-large-teal.webp",
-    changes: [], flags: { "smt-rpg": { exploration: { kind, level: actor.system.level } } }
+    flags: { "smt-rpg": { exploration: { kind, level: actor.system.level } } }
   }]);
   return true;
+}
+
+// Tell the table what a cast exploration skill does until the next New phase.
+export async function announceExplorationEffect(actor, source, kind) {
+  if (!EXPLORATION_EFFECTS.includes(kind) || !actor) return null;
+  const esc = foundry.utils.escapeHTML;
+  const text = game.i18n.format("SMT.Exploration.Cast", { name: actor.name, source,
+    effect: game.i18n.localize(CONFIG.SMT.itemSpecialEffects[kind]) });
+  return ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor }),
+    content: `<div class="smt-roll effect-notice"><p>${esc(text)}</p></div>` });
 }
 
 export function explorationEffects(actors) {

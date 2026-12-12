@@ -36,12 +36,18 @@ export default class SMTCombat extends Combat {
   async rollInitiative(ids, options = {}) {
     const idList = typeof ids === "string" ? [ids] : ids;
     const updates = [], messages = [];
+    // p.240: in a dark zone the enemies add 1d10 to their initiative rolls.
+    const { darkZoneActive, darkZoneInitiativeFormula } = await import("../helpers/zones.mjs");
+    const dark = await darkZoneActive(this);
+    const { allegiance } = dark ? await import("../helpers/party.mjs") : {};
     // Core commits initiative immediately after evaluation. Settle p.59 Fate
     // first, then preserve its updateTurn and hidden-message behavior.
     for (const id of idList) {
       const combatant = this.combatants.get(id);
       if (!combatant?.isOwner) continue;
-      const roll = await evaluateInitiativeRoll(combatant.actor, combatant.getInitiativeRoll(options.formula ?? null));
+      const formula = dark ? darkZoneInitiativeFormula(options.formula || combatant._getInitiativeFormula(),
+        { side: allegiance(combatant.actor, combatant) }) : (options.formula ?? null);
+      const roll = await evaluateInitiativeRoll(combatant.actor, combatant.getInitiativeRoll(formula));
       updates.push({ _id: id, initiative: roll.total });
       const message = await roll.toMessage(foundry.utils.mergeObject({
         speaker: ChatMessage.getSpeaker({ actor: combatant.actor, token: combatant.token, alias: combatant.name }),
