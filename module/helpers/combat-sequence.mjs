@@ -5,7 +5,7 @@ import { applyStunHitCap, buildCheckData, combatLocks, getActorFromTokenUuid, ge
 import { fumbleVictims, fumbleVictimPool } from "./fumble.mjs";
 import { godsCurseAilment } from "./named-skills.mjs";
 import { multiActionPlan, multiActionTn } from "./checks.mjs";
-import { canUseFate, settleFateRoll } from "./fate.mjs";
+import { fatePayer, fateShiftedTn, settleFateRoll } from "./fate.mjs";
 
 const locks = combatLocks;
 const tokenFor = uuid => fromUuidSync(uuid)?.object ?? (() => {
@@ -15,7 +15,9 @@ const tokenFor = uuid => fromUuidSync(uuid)?.object ?? (() => {
 
 export async function prepareAttackPlan(actor, tn, { label, autoSuccess = false, noMultiAction = false } = {}) {
   if (autoSuccess) return { tn, parts: 1 };
-  const available = canUseFate(actor) ? Math.floor((actor.system.fatePoints?.value ?? 0) / CONFIG.SMT.fate.cost) : 0;
+  // A minion's pre-roll Fate comes from its boss (p.123).
+  const payer = fatePayer(actor);
+  const available = payer ? Math.floor((payer.system.fatePoints?.value ?? 0) / CONFIG.SMT.fate.cost) : 0;
   const natural = multiActionPlan(tn);
   if ((!available && (!natural.eligible || noMultiAction)) || !foundry.applications.api?.DialogV2) return { tn, parts: 1 };
   const esc = foundry.utils.escapeHTML ?? (s => s);
@@ -23,15 +25,21 @@ export async function prepareAttackPlan(actor, tn, { label, autoSuccess = false,
     window: { title: game.i18n.localize("SMT.MultiAction.Title") },
     content: `<p>${esc(game.i18n.format("SMT.Combat.PlanAttack", { name: label, tn }))}</p>`
       + `<label>${esc(game.i18n.localize("SMT.Combat.FateCount"))}<input type="number" name="points" min="0" max="${available}" value="0" step="1"></label>`
+      + `<label>${esc(game.i18n.localize("SMT.FateTn.Direction"))}<select name="direction"><option value="raise">${esc(game.i18n.localize("SMT.FateTn.Raise"))}</option><option value="lower">${esc(game.i18n.localize("SMT.FateTn.Lower"))}</option></select></label>`
+      + (payer && payer !== actor ? `<p>${esc(game.i18n.format("SMT.FateMinion.BossPays", { boss: payer.name, points: payer.system.fatePoints?.value ?? 0 }))}</p>` : "")
       + `<label>${esc(game.i18n.localize("SMT.Combat.Parts"))}<select name="parts"><option value="1">1</option>${noMultiAction ? "" : '<option value="2">2</option><option value="3">3</option>'}</select></label>`,
-    ok: { label: game.i18n.localize("SMT.MultiAction.Confirm"), callback: (event,button) => ({ points: Number(button.form.elements.points.value), parts: Number(button.form.elements.parts.value) }) }
+    ok: { label: game.i18n.localize("SMT.MultiAction.Confirm"), callback: (event,button) => ({ points: Number(button.form.elements.points.value),
+      direction: button.form.elements.direction?.value ?? "raise", parts: Number(button.form.elements.parts.value) }) }
   }).catch(() => null);
   if (!selected) return null;
   const points = Math.min(Math.max(0, Math.floor(Number(selected?.points) || 0)), available);
-  const boosted = applyStunHitCap(actor, tn + points * CONFIG.SMT.fate.boostTN);
+  // Each point raises or lowers the TN by 20 before division (p.59, p.60, p.298).
+  const direction = selected?.direction ?? "raise";
+  if (fateShiftedTn(0, direction) === null) return null;
+  const boosted = applyStunHitCap(actor, tn + points * fateShiftedTn(0, direction));
   const plan = multiActionPlan(boosted);
   const parts = noMultiAction ? 1 : Math.min(Math.max(1, Math.floor(Number(selected?.parts) || 1)), plan.actions);
-  if (points) await actor.update({ "system.fatePoints.value": actor.system.fatePoints.value - points * CONFIG.SMT.fate.cost });
+  if (points) await payer.update({ "system.fatePoints.value": payer.system.fatePoints.value - points * CONFIG.SMT.fate.cost });
   return { tn: multiActionTn(boosted, parts), parts };
 }
 

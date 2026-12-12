@@ -4,7 +4,7 @@ import { canDodge, shatterPctFor } from "./ailments.mjs";
 import { nullifyAttackEffect, attackAllApplies, drainOnStrike, drainStrikeFraction } from "./passives.mjs";
 import { pinholeResistance, pinholeDodgeTn } from "./named-skills.mjs";
 import { spendUse, ledgerKey } from "./uses.mjs";
-import { canUseFate, settleFateRoll } from "./fate.mjs";
+import { fatePayer, fateShiftedTn, settleFateRoll } from "./fate.mjs";
 import { tacticalGridEnabled } from "./tactical-grid.mjs";
 import { hitReceipt, withHitReceipt } from "./hit-receipts.mjs";
 
@@ -43,6 +43,12 @@ const MAX_FLAG_VALUE = 1_000_000;
 function _sanitizeAmount(value) {
   if (!Number.isFinite(value)) return 0;
   return Math.clamp(Math.floor(value), 0, MAX_FLAG_VALUE);
+}
+
+// A TN may sit below zero after a Fate Point lowers it (p.298); keep the sign.
+function _sanitizeTn(value) {
+  if (!Number.isFinite(value)) return 0;
+  return Math.clamp(Math.floor(value), -MAX_FLAG_VALUE, MAX_FLAG_VALUE);
 }
 
 function _sanitizeElement(element) {
@@ -872,12 +878,14 @@ export async function resolveCheckReroll(message, checkData) {
   _inFlight.add(message.id);
   try {
     const actor = getActorFromTokenUuid(checkData.actorTokenUuid);
-    if (!canUseFate(actor) || actor.system.fatePoints.value < CONFIG.SMT.fate.cost) return;
+    // A minion's roll is paid from its boss's Fate (p.123).
+    const payer = fatePayer(actor);
+    if (!payer || payer.system.fatePoints.value < CONFIG.SMT.fate.cost) return;
 
-    await actor.update({ "system.fatePoints.value": actor.system.fatePoints.value - CONFIG.SMT.fate.cost });
+    await payer.update({ "system.fatePoints.value": payer.system.fatePoints.value - CONFIG.SMT.fate.cost });
 
     // Re-cap: attacker may have become stunned since use time (p.66).
-    const currentTN = applyStunHitCap(actor, _sanitizeAmount(checkData.currentTN));
+    const currentTN = applyStunHitCap(actor, _sanitizeTn(checkData.currentTN));
     const roll = new Roll("1d100");
     await roll.evaluate();
     const newResult = roll.total;
@@ -901,7 +909,7 @@ export async function resolveCheckReroll(message, checkData) {
       actor: actor.name, skill: checkData.skillName,
       oldRoll: checkData.rollResult, newRoll: newResult,
       tn: currentTN, oldSuccess, newSuccess: evaluated.isSuccess,
-      fpRemaining: actor.system.fatePoints.value
+      payer: payer.name, fpRemaining: payer.system.fatePoints.value
     });
 
     await _cascadeCheckChange(message, checkData, newCheckData, oldSuccess, evaluated.isSuccess, actor);
@@ -910,29 +918,31 @@ export async function resolveCheckReroll(message, checkData) {
   }
 }
 
-// FP boost: spend cost, add boostTN to the TN, re-evaluate the same roll.
-export async function resolveCheckBoost(message, checkData) {
-  const live = message.getFlag("smt-rpg", "checkData");
-  if (!live || live.resolved) return;
-  checkData = live;
+// FP TN change: spend cost, raise or lower the TN by boostTN (p.59, p.298), re-evaluate the same roll.
+export async function resolveCheckBoost(message, direction = "raise") {
+  if (fateShiftedTn(0, direction) === null) return;
+  const checkData = message.getFlag("smt-rpg", "checkData");
+  if (!checkData || checkData.resolved) return;
 
   if (_inFlight.has(message.id)) return;
   _inFlight.add(message.id);
   try {
     const actor = getActorFromTokenUuid(checkData.actorTokenUuid);
-    if (!canUseFate(actor) || actor.system.fatePoints.value < CONFIG.SMT.fate.cost) return;
+    // A minion's TN is changed with its boss's Fate (p.123).
+    const payer = fatePayer(actor);
+    if (!payer || payer.system.fatePoints.value < CONFIG.SMT.fate.cost) return;
 
-    await actor.update({ "system.fatePoints.value": actor.system.fatePoints.value - CONFIG.SMT.fate.cost });
+    await payer.update({ "system.fatePoints.value": payer.system.fatePoints.value - CONFIG.SMT.fate.cost });
 
     const rollResult = _sanitizeAmount(checkData.rollResult);
-    // Stun cap clamps the boosted TN (p.66).
-    const newTN = applyStunHitCap(actor, _sanitizeAmount(checkData.currentTN) + CONFIG.SMT.fate.boostTN);
+    // Stun cap clamps the changed TN (p.66).
+    const newTN = applyStunHitCap(actor, fateShiftedTn(_sanitizeTn(checkData.currentTN), direction));
     const evaluated = evaluatePercentile(rollResult, newTN, { hasMight: !!checkData.hasMight, cursed: !!actor.system.curseAilment });
     const outcome = game.i18n.localize(evaluated.outcomeKey);
 
     const content = await foundry.applications.handlebars.renderTemplate(
       "systems/smt-rpg/templates/chat/percentile-roll.hbs",
-      { label: `${checkData.skillName} — ${game.i18n.localize("SMT.FateBoostTN")}`, result: rollResult, tn: newTN, outcome, cssClass: evaluated.cssClass }
+      { label: `${checkData.skillName} — ${game.i18n.localize(direction === "lower" ? "SMT.FateLowerTN" : "SMT.FateBoostTN")}`, result: rollResult, tn: newTN, outcome, cssClass: evaluated.cssClass }
     );
     await ChatMessage.create({
       speaker: ChatMessage.getSpeaker({ actor }),
@@ -944,9 +954,9 @@ export async function resolveCheckBoost(message, checkData) {
 
     if (CONFIG.SMT.debug) console.log("smt-rpg | Fate Boost TN", {
       actor: actor.name, skill: checkData.skillName,
-      roll: rollResult, oldTN: checkData.currentTN, newTN,
+      roll: rollResult, oldTN: checkData.currentTN, newTN, direction,
       oldSuccess, newSuccess: evaluated.isSuccess,
-      fpRemaining: actor.system.fatePoints.value
+      payer: payer.name, fpRemaining: payer.system.fatePoints.value
     });
 
     await _cascadeCheckChange(message, checkData, newCheckData, oldSuccess, evaluated.isSuccess, actor);

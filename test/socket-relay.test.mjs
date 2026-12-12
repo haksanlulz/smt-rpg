@@ -56,7 +56,7 @@ for (const [action, spec] of Object.entries(RELAY_ACTIONS)) {
   for (const key of Object.keys(spec)) {
     ok(!FORBIDDEN_PAYLOAD_KEYS.some(bad => key.toLowerCase().includes(bad.toLowerCase())),
       `${action}.${key} carries no computed number across the wire`);
-    ok(/^(messageId|index|skipDodge|kind|outcome|key|casterTokenUuid|targetTokenUuids|actorTokenUuid|itemId|talkerTokenUuid|targetTokenUuid|skillId|relation|sudden|met|action|supporterTokenUuid|parts|eligibilityStat|predivisionFate|quantity|sceneId|groundId|combatId|notify|resumeOnly)$/.test(key),
+    ok(/^(messageId|index|skipDodge|kind|outcome|key|casterTokenUuid|targetTokenUuids|actorTokenUuid|itemId|talkerTokenUuid|targetTokenUuid|skillId|relation|sudden|met|action|supporterTokenUuid|parts|eligibilityStat|predivisionFate|direction|quantity|sceneId|groundId|combatId|notify|resumeOnly)$/.test(key),
       `${action}.${key} is an id, an index, or an enum key`);
   }
 }

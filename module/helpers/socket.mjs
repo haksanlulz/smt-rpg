@@ -63,7 +63,8 @@ export const RELAY_ACTIONS = {
   advanceAttackSequence: { messageId: "string" },
   declineCounter: { messageId: "string" },
   rerollCheck: { messageId: "string" },
-  boostCheck: { messageId: "string" },
+  // direction: "raise" or "lower" (p.298); the GM applies the printed 20 itself.
+  boostCheck: { messageId: "string", direction: "string" },
   resolveAttack: { messageId: "string", index: "number", skipDodge: "boolean" },
   halveDamage: { messageId: "string" },
   luckSmiles: { messageId: "string", index: "number" },
@@ -289,7 +290,7 @@ async function dispatchRelay(action, data) {
     case "rerollCheck":
     case "boostCheck": {
       const handlers = await combat();
-      return action === "rerollCheck" ? handlers.resolveCheckReroll(message) : handlers.resolveCheckBoost(message);
+      return action === "rerollCheck" ? handlers.resolveCheckReroll(message) : handlers.resolveCheckBoost(message, data.direction);
     }
     case "negotiationStart": {
       const { startNegotiation } = await import("./negotiation.mjs");
