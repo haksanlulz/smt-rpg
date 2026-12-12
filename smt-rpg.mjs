@@ -16,6 +16,7 @@ import SMTActorSheet from "./module/sheets/actor-sheet.mjs";
 import SMTNPCSheet from "./module/sheets/npc-sheet.mjs";
 import SMTItemSheet from "./module/sheets/item-sheet.mjs";
 import SMTImporterApp from "./module/importer/app.mjs";
+import { registerZoneBehaviors } from "./module/helpers/zones.mjs";
 import { registerRelay, runRelayed, isResponsibleClient } from "./module/helpers/socket.mjs";
 import { relayFromControls, relayReachable } from "./module/helpers/chat-controls.mjs";
 import {
@@ -237,6 +238,8 @@ Hooks.once("init", () => {
   CONFIG.Item.dataModels.magatama = MagatamaData;
   CONFIG.Item.dataModels.gear = GearData;
   CONFIG.Item.dataModels.consumable = ConsumableData;
+  // Damage zones and dark zones (p.240) as Scene Region behaviors.
+  registerZoneBehaviors();
 
   CONFIG.Actor.documentClass = SMTActor;
   CONFIG.Item.documentClass = SMTItem;

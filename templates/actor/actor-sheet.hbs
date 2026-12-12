@@ -77,7 +77,7 @@
   <nav class="sheet-tabs tabs" data-group="primary" aria-label="{{localize 'SMT.UI.SheetSections'}}">
     <button type="button" class="item {{#if (eq activeTab 'combat')}}active{{/if}}" data-tab="combat" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-combat" aria-pressed="{{#if (eq activeTab 'combat')}}true{{else}}false{{/if}}">{{localize "SMT.Tab.Combat"}}</button>
     <button type="button" class="item {{#if (eq activeTab 'skills')}}active{{/if}}" data-tab="skills" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-skills" aria-pressed="{{#if (eq activeTab 'skills')}}true{{else}}false{{/if}}">{{localize "SMT.Tab.Skills"}}</button>
-    {{#if isFiend}}
+    {{#if showMagatama}}
       <button type="button" class="item {{#if (eq activeTab 'magatama')}}active{{/if}}" data-tab="magatama" data-group="primary" data-action="switchTab" aria-controls="{{rootId}}-tab-magatama" aria-pressed="{{#if (eq activeTab 'magatama')}}true{{else}}false{{/if}}">{{localize "SMT.Tab.Magatama"}}</button>
     {{/if}}
     {{#if showGear}}
@@ -117,7 +117,7 @@
     </div>
 
     {{!-- MAGATAMA TAB (Fiend only) --}}
-    {{#if isFiend}}
+    {{#if showMagatama}}
     <div class="tab magatama {{#if (eq activeTab 'magatama')}}active{{/if}}" id="{{rootId}}-tab-magatama" data-tab="magatama" data-group="primary">
       <div class="list-actions">
         <button type="button" class="add-item-btn" data-action="createItem" data-type="magatama"><i class="fas fa-plus" inert></i> {{localize "SMT.AddMagatama"}}</button>

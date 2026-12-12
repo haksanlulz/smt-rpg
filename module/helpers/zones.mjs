@@ -1,0 +1,204 @@
+// Damage zones and dark zones (p.240), and the exploration effects that cancel them:
+// Liftoma / Float Ball (p.101, p.117) and Lightoma / Light Ball.
+//
+// A zone is a Scene Region carrying one of the system's Region Behaviors
+// ("damageZone", "darkZone"). The GM draws the region and adds the behavior through
+// Foundry's own region config; nothing else marks a zone.
+//
+// p.240 DAMAGE ZONES: "For each Kagutsuchi phase spent in a damage zone, a character
+// loses 10% of their HP, with a 20% chance to inflict Poison on them as well."
+// The clock is the Kagutsuchi phase, not movement or combat turns.
+//
+// p.240 DARK ZONES: "When entering such an area, unless someone in the party passes a
+// Luck check, you'll waste time wandering around, lost. Even worse, should combat
+// happen in a dark zone, the chance of being ambushed goes up to 50%, and enemies gain
+// a +1d10 bonus to their initiative rolls."
+//
+// The pure half of this file reads CONFIG.SMT only; the Foundry half follows below.
+
+export const ZONE_TYPES = Object.freeze({ damage: "damageZone", dark: "darkZone" });
+
+// Whether any enabled behavior of the given zone type sits on one of these regions.
+// `regions` is any iterable of RegionDocuments (TokenDocument#regions is a Set).
+export function regionsHaveZone(regions, type) {
+  for (const region of regions ?? []) {
+    for (const behavior of region?.behaviors ?? []) {
+      if (behavior?.type === type && !behavior.disabled) return true;
+    }
+  }
+  return false;
+}
+
+// "Loses 10% of their HP". Read against maximum HP so a phase costs the same at any
+// HP [inferred: the text does not say current or maximum]; fractions round down
+// (p.297 golden rules).
+export function damageZoneLoss(maxHp) {
+  const max = Number.isFinite(maxHp) && maxHp > 0 ? Math.floor(maxHp) : 0;
+  return Math.floor(max * CONFIG.SMT.zones.damageHpPercent / 100);
+}
+
+// "Unless someone in the party passes a Luck check": a success or a critical from any
+// one member is enough. An empty party is nobody wandering, so not lost.
+export function darkZoneLost(outcomes) {
+  const list = Array.isArray(outcomes) ? outcomes : [];
+  if (!list.length) return false;
+  return !list.some(outcome => outcome === "success" || outcome === "critical");
+}
+
+// p.240 raises the chance of being ambushed to 50% in a dark zone. Applied on top of
+// the p.70 encounter check: a result that already has the demons as aggressor stands;
+// anything else becomes "the PCs get ambushed" when the d100 lands within 50, so the
+// overall chance is never below the printed 50% [inferred: the book gives the chance,
+// not how it combines with the encounter-check total].
+export function darkZoneEncounterEffect(effect, d100) {
+  if (effect?.side === "demons") return effect;
+  const roll = Number(d100);
+  if (!Number.isFinite(roll) || roll > CONFIG.SMT.zones.darkAmbushChance) return effect;
+  const band = CONFIG.SMT.encounter.bands.find(b => b.id === "pcsAmbushed");
+  return { id: band.id, side: band.side, severity: band.severity };
+}
+
+// "Enemies gain a +1d10 bonus to their initiative rolls." Only the demon side, and not
+// twice: a side that is already the aggressor carries the p.71 +1d10, which is the same
+// bonus [inferred: no stacking]. A back-attacked side's "Agility alone" (p.71) is not
+// a roll, so it gains no die either.
+export function darkZoneInitiativeFormula(formula, { side, aggressor = false, flat = false } = {}) {
+  if (side !== "demons" || aggressor || flat) return formula;
+  return `${formula} + ${CONFIG.SMT.zones.darkInitiativeBonus}`;
+}
+
+// Riberama / Attract Pipe "doubles the random encounter rate" (p.101, p.117). The only
+// random encounter the book rolls is the Luck check on passing New (p.56, p.301), so
+// the doubled rate is that check made twice per passing [inferred: no base rate is
+// printed to double].
+export function newPassingCheckCount(effects) {
+  const multiplier = Number(effects?.encounterRateMultiplier);
+  return Number.isFinite(multiplier) && multiplier >= 1 ? Math.floor(multiplier) : 1;
+}
+
+// ---------------------------------------------------------------- Foundry side
+
+export const tokenInZone = (tokenDoc, type) => regionsHaveZone(tokenDoc?.regions, type);
+
+// The scenes the party can be standing on: the active scene and the one being viewed.
+function candidateScenes() {
+  const scenes = [game.scenes?.active, globalThis.canvas?.scene].filter(Boolean);
+  return [...new Set(scenes)];
+}
+
+export function actorInZone(actor, type, scenes = candidateScenes()) {
+  if (!actor) return false;
+  return scenes.some(scene => scene.tokens.some(token => token.actor?.id === actor.id && tokenInZone(token, type)));
+}
+
+async function partyEffects() {
+  const { activePartyActors } = await import("./party.mjs");
+  const { explorationEffects } = await import("./exploration-effects.mjs");
+  const party = activePartyActors();
+  return { party, effects: explorationEffects(party) };
+}
+
+// Whether the p.240 dark-zone combat rules apply: a combatant stands in a dark zone and
+// no Lightoma / Light Ball is running for the party.
+export async function darkZoneActive(combat) {
+  if (!combat) return false;
+  const combatants = Array.from(combat.combatants?.values?.() ?? []);
+  const inDark = combatants.some(c => tokenInZone(c?.token, ZONE_TYPES.dark));
+  if (!inDark) return false;
+  const { effects } = await partyEffects();
+  return !effects.ignoreDarkZones;
+}
+
+// One Kagutsuchi phase spent in a damage zone (p.240). `effects` is the exploration
+// state that held DURING the phase, so a Liftoma that ends on reaching New still covers
+// the phase it ran through. GM only.
+export async function applyDamageZonePhase(effects) {
+  if (!game.user.isGM) return [];
+  const { activePartyActors } = await import("./party.mjs");
+  const victims = activePartyActors().filter(actor => actorInZone(actor, ZONE_TYPES.damage));
+  if (!victims.length) return [];
+  if (effects?.ignoreDamageZones) {
+    await ChatMessage.create({ content: `<div class="smt-roll effect-notice"><p>${game.i18n.localize("SMT.Zone.DamageLifted")}</p></div>` });
+    return [];
+  }
+  const { settleFateRoll } = await import("./fate.mjs");
+  const { inflictAilment } = await import("./combat.mjs");
+  const { affinityOutcome } = await import("./damage.mjs");
+  const results = [];
+  for (const actor of victims) {
+    if ((actor.system.hp?.value ?? 0) <= 0) continue;
+    const loss = damageZoneLoss(actor.system.hp.max);
+    const newHp = Math.max(0, actor.system.hp.value - loss);
+    await actor.update({ "system.hp.value": newHp, ...(newHp <= 0 ? { "system.deathAilment": true } : {}) });
+
+    // The 20% Poison chance has no attacking element, so only the Ailment category
+    // rating (p.65) can move it.
+    const outcome = affinityOutcome([actor.system.categoryAffinities?.ailment ?? "normal"]);
+    const rate = outcome.absolute ? 0 : Math.clamp(CONFIG.SMT.zones.damagePoisonChance * outcome.multiplier, 0, 100);
+    let poisoned = false, roll = null;
+    if (rate > 0 && newHp > 0) {
+      roll = await new Roll("1d100").evaluate();
+      ({ roll } = await settleFateRoll(actor, roll, { label: game.i18n.format("SMT.Combat.AilmentFate", { rate }) }));
+      if (roll.total <= rate) poisoned = await inflictAilment(actor, "poison");
+    }
+    if (CONFIG.SMT.debug) console.log("smt-rpg | Damage zone", { actor: actor.name, loss, newHp, rate, roll: roll?.total, poisoned });
+    await ChatMessage.create({
+      speaker: ChatMessage.getSpeaker({ actor }),
+      content: `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Zone.DamageLoss", { name: actor.name, loss })}</p>`
+        + (poisoned ? `<p>${game.i18n.format("SMT.Zone.DamagePoison", { name: actor.name })}</p>` : "") + `</div>`,
+      rolls: roll ? [roll] : []
+    });
+    results.push({ actor, loss, newHp, poisoned });
+  }
+  return results;
+}
+
+// The party enters a dark zone (p.240): every member makes a Luck check, and unless one
+// passes, the party is lost. Fires once per entry: a party token joining others already
+// inside does not re-roll. Runs on the active GM.
+export async function onDarkZoneEntered(region, tokenDoc) {
+  if (!game.user.isActiveGM || !tokenDoc?.actor) return null;
+  const { party, effects } = await partyEffects();
+  const ids = new Set(party.map(a => a.id));
+  if (!ids.has(tokenDoc.actor.id)) return null;
+  const alreadyInside = [...(region?.tokens ?? [])].some(t => t !== tokenDoc && t.id !== tokenDoc.id && ids.has(t.actor?.id));
+  if (alreadyInside) return null;
+  if (effects.ignoreDarkZones) {
+    await ChatMessage.create({ content: `<div class="smt-roll effect-notice"><p>${game.i18n.localize("SMT.Zone.DarkLifted")}</p></div>` });
+    return { lost: false, lifted: true };
+  }
+  const { outcomeFromCheck } = await import("./encounter.mjs");
+  const outcomes = [];
+  for (const actor of party) {
+    const check = await actor.rollPercentile(actor.system.luckTN ?? 0, game.i18n.localize("SMT.Zone.DarkCheck"), { checkType: "other" });
+    outcomes.push(outcomeFromCheck(check));
+  }
+  const lost = darkZoneLost(outcomes);
+  await ChatMessage.create({
+    content: `<div class="smt-roll effect-notice"><p><strong>${game.i18n.localize("SMT.Zone.DarkCheck")}</strong></p>`
+      + `<p>${game.i18n.localize(lost ? "SMT.Zone.DarkLost" : "SMT.Zone.DarkFound")}</p></div>`
+  });
+  return { lost, lifted: false };
+}
+
+// Region Behavior types. Built lazily so the pure half above loads without Foundry.
+export function registerZoneBehaviors() {
+  const Base = foundry.data.regionBehaviors.RegionBehaviorType;
+
+  class DamageZoneBehaviorType extends Base {
+    static defineSchema() { return {}; }
+  }
+
+  class DarkZoneBehaviorType extends Base {
+    static defineSchema() { return {}; }
+    static async #onTokenMoveIn(event) {
+      await onDarkZoneEntered(this.region, event.data.token);
+    }
+    static events = { [CONST.REGION_EVENTS.TOKEN_MOVE_IN]: this.#onTokenMoveIn };
+  }
+
+  CONFIG.RegionBehavior.dataModels[ZONE_TYPES.damage] = DamageZoneBehaviorType;
+  CONFIG.RegionBehavior.dataModels[ZONE_TYPES.dark] = DarkZoneBehaviorType;
+  CONFIG.RegionBehavior.typeIcons[ZONE_TYPES.damage] = "fa-solid fa-biohazard";
+  CONFIG.RegionBehavior.typeIcons[ZONE_TYPES.dark] = "fa-solid fa-moon";
+}

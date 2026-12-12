@@ -46,6 +46,10 @@
       "magatama": {},
       "gear": {},
       "consumable": {}
+    },
+    "RegionBehavior": {
+      "damageZone": {},
+      "darkZone": {}
     }
   },
   "grid": {
