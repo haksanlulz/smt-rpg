@@ -162,9 +162,13 @@
     {{!-- Gear may be carried by all classes; only humans can equip it. --}}
     {{#if showGear}}
     <div class="tab gear {{#if (eq activeTab 'gear')}}active{{/if}}" id="{{rootId}}-tab-gear" data-tab="gear" data-group="primary">
+      {{#if isFiend}}
+      <p class="hint">{{localize "SMT.Gear.FiendHeldNotice"}}</p>
+      {{else}}
       <div class="list-actions">
         <button type="button" class="add-item-btn" data-action="createItem" data-type="gear"><i class="fas fa-plus" inert></i> {{localize "SMT.AddGear"}}</button>
       </div>
+      {{/if}}
       <table class="items-table">
         <thead>
           <tr>
@@ -206,6 +210,9 @@
         {{#if isGM}}
         <button type="button" class="add-item-btn" data-action="buyItems"><i class="fas fa-coins" inert></i> {{localize "SMT.Inventory.Buy"}}</button>
         <button type="button" class="add-item-btn" data-action="sellItems"><i class="fas fa-coins" inert></i> {{localize "SMT.Inventory.Sell"}}</button>
+        <button type="button" class="add-item-btn" data-action="openFountain"><i class="fas fa-droplet" inert></i> {{localize "SMT.Services.Fountain"}}</button>
+        <button type="button" class="add-item-btn" data-action="openSkillRecording"><i class="fas fa-book" inert></i> {{localize "SMT.Services.SkillRecording"}}</button>
+        <button type="button" class="add-item-btn" data-action="openGemExchange"><i class="fas fa-gem" inert></i> {{localize "SMT.Services.Rag"}}</button>
         {{/if}}
         <button type="button" class="add-item-btn" data-action="createItem" data-type="consumable"><i class="fas fa-plus" inert></i> {{localize "SMT.AddItem"}}</button>
       </div>

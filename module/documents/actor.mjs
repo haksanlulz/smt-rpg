@@ -10,6 +10,7 @@ import { actionState, spendActions, turnKey, sameActor } from "../helpers/action
 import { usesFixedPower, explodingPowerDice } from "../helpers/power.mjs";
 import { canUseFate } from "../helpers/fate.mjs";
 import { withHitReceipt } from "../helpers/hit-receipts.mjs";
+import { heldItemsAllowed } from "../helpers/gear.mjs";
 
 // Cap on any single HP delta, guarding against NaN/Infinity or corrupted flag values.
 const MAX_HP_DELTA = 1_000_000;
@@ -26,6 +27,17 @@ function queueDamage(actor, fn) {
 }
 
 export default class SMTActor extends Actor {
+
+  // p.34: a fiend cannot hold Gear. Strip gear rows from a fiend built with embedded
+  // items (importer, duplication, compendium import) rather than refuse the actor.
+  async _preCreate(data, options, user) {
+    if (await super._preCreate(data, options, user) === false) return false;
+    const items = this._source.items ?? [];
+    const allowed = heldItemsAllowed(this.type, items);
+    if (allowed.length === items.length) return;
+    this.updateSource({ items: allowed });
+    ui.notifications?.warn(game.i18n.localize("SMT.Gear.FiendCannotHold"));
+  }
 
   // Non-finite -> 0; else floor at 0, cap at MAX_HP_DELTA.
   static #clampHpDelta(value) {

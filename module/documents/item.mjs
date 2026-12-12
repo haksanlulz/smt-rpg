@@ -1,4 +1,5 @@
 import { isMuteSealed } from "../helpers/ailments.mjs";
+import { gearHoldRefusal } from "../helpers/gear.mjs";
 
 // What Analyze reveals (p.102, "all info in their statblock"): level, HP, MP, stats,
 // affinities and skills, as one chat line.
@@ -15,6 +16,16 @@ function analyzeReport(target) {
 }
 
 export default class SMTItem extends Item {
+
+  // p.34: a fiend cannot hold Gear. Covers every entry that creates an owned item:
+  // the sheet's create and drop, giving, pickup, the shops and macros.
+  async _preCreate(data, options, user) {
+    if (await super._preCreate(data, options, user) === false) return false;
+    const refusal = gearHoldRefusal(this.parent?.type, this.type);
+    if (!refusal) return;
+    ui.notifications?.warn(game.i18n.localize(refusal));
+    return false;
+  }
 
   // A dropped reward can be consumed, sold or transferred before a failed
   // payout is retried. Preserve its receipt before its last copy leaves the

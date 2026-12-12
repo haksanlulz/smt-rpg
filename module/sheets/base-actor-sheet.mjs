@@ -61,6 +61,9 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
       pickupItem: SMTBaseActorSheet.#onPickupItem,
       buyItems: SMTBaseActorSheet.#onBuyItems,
       sellItems: SMTBaseActorSheet.#onSellItems,
+      openFountain: SMTBaseActorSheet.#onOpenFountain,
+      openSkillRecording: SMTBaseActorSheet.#onOpenSkillRecording,
+      openGemExchange: SMTBaseActorSheet.#onOpenGemExchange,
       editItem: SMTBaseActorSheet.#onEditItem,
       deleteItem: SMTBaseActorSheet.#onDeleteItem,
       viewItem: SMTBaseActorSheet.#onViewItem,
@@ -105,6 +108,21 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
   static async #onSellItems() {
     const { openItemTrade } = await import("../helpers/item-trade.mjs");
     return openItemTrade(this.document, { mode: "sell" });
+  }
+
+  static async #onOpenFountain() {
+    const { openFountain } = await import("../helpers/shop-services.mjs");
+    return openFountain(this.document);
+  }
+
+  static async #onOpenSkillRecording() {
+    const { openSkillRecording } = await import("../helpers/shop-services.mjs");
+    return openSkillRecording(this.document);
+  }
+
+  static async #onOpenGemExchange() {
+    const { openGemExchange } = await import("../helpers/shop-services.mjs");
+    return openGemExchange(this.document);
   }
 
   static async #onDoubleMove() {

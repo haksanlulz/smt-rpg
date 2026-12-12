@@ -1,4 +1,11 @@
 // Equipment slots, requirements and reserve ammunition (p.114,118).
+// p.34: "Fiends cannot hold onto Gear." Lang key when an actor of this type may not hold
+// an item of this type, else null. Demons carry gear without equipping it (p.114).
+export const gearHoldRefusal = (actorType, itemType) =>
+  actorType === "fiend" && itemType === "gear" ? "SMT.Gear.FiendCannotHold" : null;
+// Embedded item rows a new fiend may not hold, for document creation paths.
+export const heldItemsAllowed = (actorType, items = []) =>
+  items.filter(item => !gearHoldRefusal(actorType, item?.type));
 const isWeapon = item => item.system.gearType?.startsWith("weapon-");
 export function armorSlots(item) {
   return String(item.system.slot ?? "").toLowerCase().split(/[\/,+]/).map(s => s.trim()).filter(Boolean);

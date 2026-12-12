@@ -1,6 +1,7 @@
 // rewards.mjs — combat-end EXP / macca / loot payout (p.46, p.48)
 
 import { SMT } from "../config.mjs";
+import { heldItemsAllowed } from "./gear.mjs";
 
 const FLAG_SCOPE = "smt-rpg";
 const PAID_KEY = "rewardsPaid";
@@ -191,6 +192,15 @@ export function assignedBossBonus(foe) {
   return CONFIG.SMT.bossRewardPerLevel * Math.max(0, Number(foe.system.level) || 0);
 }
 const isPrintedBoss = actor => !!(actor?.getFlag?.("smt-rpg", "sourceStatblock") ?? actor?.flags?.["smt-rpg"]?.sourceStatblock)?.boss;
+
+// Who holds the shared loot, and what they receive. p.34: a fiend cannot hold Gear, so
+// the stash is the first sorted recipient who can hold all of it; with only fiends,
+// gear the stash cannot hold is not delivered.
+export function lootStash(sortedRecipients, loot) {
+  const holdsAll = actor => heldItemsAllowed(actor.type, loot).length === loot.length;
+  const holder = sortedRecipients.find(holdsAll) ?? sortedRecipients[0];
+  return { holders: holder ? [holder] : [], loot: holder ? heldItemsAllowed(holder.type, loot) : loot };
+}
 
 // Total EXP/macca/loot of the foes (p.46, p.48); EXP summed in full, not divided.
 export function tallyFoeRewards(foes, partyLevel) {
@@ -423,8 +433,7 @@ export async function grantCombatRewards(combat, { notifyEmpty = false, resumeOn
     // Lowest-id recipient is the party stash for shared-mode loot.
     const sortedRecipients = [...recipients].sort((a, b) => a.id.localeCompare(b.id));
     // The foes drop one set of loot whatever the macca mode; it goes to the stash.
-    const lootHolders = sortedRecipients.slice(0, 1);
-    const lootPayloads = await resolveLootPayloads(tally.items);
+    const { holders: lootHolders, loot: lootPayloads } = lootStash(sortedRecipients, await resolveLootPayloads(tally.items));
     const card = {
       foes: tally.breakdown,
       recipients: recipients.map(r => r.name),

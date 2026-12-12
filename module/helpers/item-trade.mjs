@@ -1,6 +1,7 @@
 // Junk Shop transactions (pp.115-118). The GM selects and approves availability;
 // imported buy/sell prices remain independent, and a dash never becomes free.
 import { withInventoryTransaction, transferableItem, removeItemQuantity } from "./inventory-transfer.mjs";
+import { gearHoldRefusal } from "./gear.mjs";
 
 const TYPES = ["gear", "consumable", "magatama"];
 const warn = key => ui.notifications.warn(game.i18n.localize(key));
@@ -33,6 +34,7 @@ export async function tradeItem({ actor, mode, packId, itemId, quantity = 1, app
         || !validAmount(cost) || !validAmount(balance) || (item.type !== "consumable" && lot !== 1)) {
       warn("SMT.Shop.Invalid"); return false;
     }
+    if (mode === "buy" && gearHoldRefusal(actor.type, item.type)) { warn(gearHoldRefusal(actor.type, item.type)); return false; }
     if (mode === "buy" && balance < cost) { warn("SMT.Shop.CannotAfford"); return false; }
     if (mode === "sell" && (!transferableItem(actor, item, units) || !validAmount(balance + cost))) {
       warn("SMT.Shop.Invalid"); return false;
@@ -48,6 +50,7 @@ export async function tradeItem({ actor, mode, packId, itemId, quantity = 1, app
       const rows = data.type === "consumable" ? [data] : Array.from({length: quantity}, () => structuredClone(data));
       try {
         created = await actor.createEmbeddedDocuments("Item", rows);
+        if (created.length !== rows.length) throw new Error("purchase refused");
         await actor.update({ "system.macca": balance - cost });
       } catch (_error) {
         if (created.length) await actor.deleteEmbeddedDocuments("Item", created.map(row => row.id));
