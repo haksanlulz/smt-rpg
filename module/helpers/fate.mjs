@@ -52,8 +52,11 @@ export async function settleFateRoll(actor, roll, { label, tn = null, hasMight =
   while (payer.system.fatePoints.value >= CONFIG.SMT.fate.cost) {
     const evaluated = tn === null ? null : evaluatePercentile(roll.total, tn, { hasMight, cursed: !!actor.system.curseAilment });
     const esc = foundry.utils.escapeHTML ?? (s => s);
-    const text = game.i18n.format("SMT.Combat.SettleFate", { name: label, result: roll.total,
-      outcome: evaluated ? game.i18n.localize(evaluated.outcomeKey) : "", tn: tn ?? "—" });
+    // A roll with no TN (an ailment or zone chance) has no outcome to name.
+    const text = tn === null
+      ? game.i18n.format("SMT.Combat.SettleFateNoTn", { actor: actor.name, name: label, result: roll.total })
+      : game.i18n.format("SMT.Combat.SettleFate", { actor: actor.name, name: label, result: roll.total,
+        outcome: game.i18n.localize(evaluated.outcomeKey), tn });
     const paidBy = payer === actor ? ""
       : `<p>${esc(game.i18n.format("SMT.FateMinion.BossPays", { boss: payer.name, points: payer.system.fatePoints.value }))}</p>`;
     const buttons = [

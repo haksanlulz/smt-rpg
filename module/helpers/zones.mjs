@@ -138,7 +138,7 @@ export async function applyDamageZonePhase(effects) {
     let poisoned = false, roll = null;
     if (rate > 0 && newHp > 0) {
       roll = await new Roll("1d100").evaluate();
-      ({ roll } = await settleFateRoll(actor, roll, { label: game.i18n.format("SMT.Combat.AilmentFate", { rate }) }));
+      ({ roll } = await settleFateRoll(actor, roll, { label: game.i18n.format("SMT.Zone.PoisonFate", { rate }) }));
       if (roll.total <= rate) poisoned = await inflictAilment(actor, "poison");
     }
     if (CONFIG.SMT.debug) console.log("smt-rpg | Damage zone", { actor: actor.name, loss, newHp, rate, roll: roll?.total, poisoned });
