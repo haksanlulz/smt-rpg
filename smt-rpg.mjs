@@ -497,6 +497,9 @@ Hooks.on("updateCombatant", async (combatant, changed) => {
 // A decided fight that waited for its last attack ends once that attack settles.
 async function _endSettledCombats() {
   if (!_isResponsibleGM()) return;
+  // An attack whose fight ended mid-resolution finishes once its cards settle.
+  const { finishSettledSequences } = await import("./module/helpers/combat-sequence.mjs");
+  await finishSettledSequences();
   const waiting = (game.combats?.contents ?? []).filter(c => c.started && c.getFlag("smt-rpg", "endWhenSettled"));
   if (!waiting.length) return;
   const { endCombatIfDecided } = await import("./module/helpers/party.mjs");

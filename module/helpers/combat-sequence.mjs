@@ -218,7 +218,8 @@ export async function advanceAttackSequence(message) {
 // A fight that ends finishes its combatants' attacks: a committed attack whose cards are
 // all resolved only had further parts left, and there is no fight left to take them in.
 // Without this the attacker stays held ("Resolve this part's attacks") until someone
-// finds the old card and presses Finish. Attacks still being resolved are left open.
+// finds the old card and presses Finish. An attack whose cards are still being resolved
+// (a Fate prompt can be open when the fight ends) is marked, and finishes once they settle.
 export async function finishSequencesOfCombat(combat, messages = game.messages ?? []) {
   const since = Number(combat?._stats?.createdTime) || 0;
   const refs = new Set([...(combat?.combatants ?? [])].flatMap(c => [c.token?.uuid, c.actor?.uuid, c.actor?.id, c.actorId].filter(Boolean)));
@@ -228,6 +229,21 @@ export async function finishSequencesOfCombat(combat, messages = game.messages ?
     if ((Number(message.timestamp) || 0) < since) continue;
     const check = message.getFlag?.("smt-rpg", "checkData");
     if (!attackInFlight(check) || !check.resolved || check.finalizing || !ours(check.actorTokenUuid)) continue;
+    const pending = sequenceHasPending(message.id);
+    await message.setFlag("smt-rpg", "checkData", { ...check,
+      sequence: { ...check.sequence, ...(pending ? { closeWhenSettled: true } : { done: true }) } });
+    if (!pending) finished.push(message.id);
+  }
+  return finished;
+}
+
+// Attacks whose fight ended while their cards were still being resolved finish once
+// nothing in them is left to resolve. GM only; run as chat cards change.
+export async function finishSettledSequences(messages = game.messages ?? []) {
+  const finished = [];
+  for (const message of messages) {
+    const check = message.getFlag?.("smt-rpg", "checkData");
+    if (!check?.sequence?.closeWhenSettled || !attackInFlight(check) || !check.resolved || check.finalizing) continue;
     if (sequenceHasPending(message.id)) continue;
     await message.setFlag("smt-rpg", "checkData", { ...check, sequence: { ...check.sequence, done: true } });
     finished.push(message.id);

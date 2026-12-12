@@ -180,4 +180,27 @@ await check('after a reload the open cards shown in chat get their controls back
   assert.match(readFileSync(new URL('../smt-rpg.mjs', import.meta.url), 'utf8'), /registerCombatSequenceControls\(\);\s*await refreshSequenceControls\(\);/);
 });
 
+await check('an attack still resolving when its fight ends finishes once its cards settle',async()=>{
+  // Seen live: the fight was deleted while a boss's Halve Damage prompt was open on the
+  // attack card; the card resolved afterwards and the attacker stayed held.
+  messages.clear();
+  const { finishSequencesOfCombat, finishSettledSequences } = await import("../module/helpers/combat-sequence.mjs");
+  const mk = async (flags, timestamp = 50) => { const m = await ChatMessage.create({ timestamp }); Object.assign(m.flags, flags); return m; };
+  const seq = { done: false, part: 0, parts: 1, shot: 0, shots: 1 };
+  const check = await mk({ checkData: { deferred: true, resolved: true, actorTokenUuid: 'hero', sequence: { ...seq } } });
+  const card = await mk({ attackData: { checkMessageId: check.id, resolved: false, targets: [{ resolved: false }] } });
+  const unrelated = await mk({ checkData: { deferred: true, resolved: true, actorTokenUuid: 'hero', sequence: { ...seq } } }, 5);
+  await mk({ attackData: { checkMessageId: unrelated.id, resolved: true, targets: [{ resolved: true }] } }, 5);
+  const combat = { _stats: { createdTime: 10 }, combatants: [{ token: { uuid: 'hero' }, actor: { id: 'hero', uuid: 'Actor.hero' } }] };
+  assert.deepEqual(await finishSequencesOfCombat(combat), []);
+  assert.equal(check.getFlag('smt-rpg','checkData').sequence.done, false);
+  assert.equal(check.getFlag('smt-rpg','checkData').sequence.closeWhenSettled, true);
+  assert.deepEqual(await finishSettledSequences(), [], 'still resolving: stays open');
+  card.flags.attackData = { ...card.flags.attackData, resolved: true, targets: [{ resolved: true }] };
+  assert.deepEqual(await finishSettledSequences(), [check.id]);
+  assert.equal(check.getFlag('smt-rpg','checkData').sequence.done, true);
+  assert.equal(unrelated.getFlag('smt-rpg','checkData').sequence.done, false, 'an attack never marked is left alone');
+  assert.match(readFileSync(new URL('../smt-rpg.mjs', import.meta.url), 'utf8'), /async function _endSettledCombats\(\) \{[\s\S]{0,300}finishSettledSequences\(\)/);
+});
+
 console.log(`${passed} passed, ${failed} failed`);process.exitCode=failed?1:0;
