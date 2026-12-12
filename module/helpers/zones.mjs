@@ -45,25 +45,26 @@ export function darkZoneLost(outcomes) {
   return !list.some(outcome => outcome === "success" || outcome === "critical");
 }
 
-// p.240 raises the chance of being ambushed to 50% in a dark zone. Applied on top of
-// the p.70 encounter check: a result that already has the demons as aggressor stands;
-// anything else becomes "the PCs get ambushed" when the d100 lands within 50, so the
-// overall chance is never below the printed 50% [inferred: the book gives the chance,
-// not how it combines with the encounter-check total].
+// p.240 raises the chance of being ambushed to 50% in a dark zone.
+// OPERATOR RULING 2026-12-12: the chance is exactly 50% in total. One d100 decides
+// whether the enemy has the jump: within 50 they do, keeping a back attack the p.70
+// check already gave them and otherwise ambushing the PCs; above 50 they do not, and
+// an enemy result from the check becomes no surprise. A PC ambush or back attack from
+// the check stands on the other half.
 export function darkZoneEncounterEffect(effect, d100) {
-  if (effect?.side === "demons") return effect;
   const roll = Number(d100);
-  if (!Number.isFinite(roll) || roll > CONFIG.SMT.zones.darkAmbushChance) return effect;
-  const band = CONFIG.SMT.encounter.bands.find(b => b.id === "pcsAmbushed");
-  return { id: band.id, side: band.side, severity: band.severity };
+  if (!Number.isFinite(roll)) return effect;
+  const band = id => { const b = CONFIG.SMT.encounter.bands.find(x => x.id === id); return { id: b.id, side: b.side, severity: b.severity }; };
+  if (roll <= CONFIG.SMT.zones.darkAmbushChance) return effect?.side === "demons" ? effect : band("pcsAmbushed");
+  return effect?.side === "demons" ? band("none") : effect;
 }
 
-// "Enemies gain a +1d10 bonus to their initiative rolls." Only the demon side, and not
-// twice: a side that is already the aggressor carries the p.71 +1d10, which is the same
-// bonus [inferred: no stacking]. A back-attacked side's "Agility alone" (p.71) is not
-// a roll, so it gains no die either.
-export function darkZoneInitiativeFormula(formula, { side, aggressor = false, flat = false } = {}) {
-  if (side !== "demons" || aggressor || flat) return formula;
+// "Enemies gain a +1d10 bonus to their initiative rolls." Only the demon side.
+// OPERATOR RULING 2026-12-12: this stacks with the ambushing side's own +1d10 (p.71),
+// so enemies that ambush in the dark roll both dice. A back-attacked side's "Agility
+// alone" (p.71) is not a roll, so it gains no die.
+export function darkZoneInitiativeFormula(formula, { side, flat = false } = {}) {
+  if (side !== "demons" || flat) return formula;
   return `${formula} + ${CONFIG.SMT.zones.darkInitiativeBonus}`;
 }
 

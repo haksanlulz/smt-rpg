@@ -76,28 +76,30 @@ ok(combos === 5 * 6 * 6, "dark-zone Luck sweep: lost exactly when no member pass
 eq(darkZoneLost([]), false, "empty party is not lost");
 
 // ---------------------------------------------------------- dark zone ambush
+// Ruling 2026-12-12: exactly 50% in total. Within 50 the enemy has the jump (a back
+// attack the check gave them stays one); above 50 an enemy result becomes none.
 const bands = SMT.encounter.bands.map(b => ({ id: b.id, side: b.side, severity: b.severity }));
-const ambushed = bands.find(b => b.id === "pcsAmbushed");
+const ambushed = bands.find(b => b.id === "pcsAmbushed"), none = bands.find(b => b.id === "none");
 for (const effect of bands) {
   for (let roll = 1; roll <= 100; roll++) {
     const got = darkZoneEncounterEffect(effect, roll);
-    const want = effect.side === "demons" ? effect : roll <= 50 ? ambushed : effect;
+    const want = roll <= 50 ? (effect.side === "demons" ? effect : ambushed) : (effect.side === "demons" ? none : effect);
     if (JSON.stringify(got) !== JSON.stringify(want)) { eq(got, want, `dark ambush ${effect.id} roll ${roll}`); break; }
   }
 }
 passed++;
-// Probability of the PCs being ambushed or worse is at least the printed 50% for every band.
+// The PCs are ambushed or worse on exactly 50 of 100 rolls, whatever the check gave.
 for (const effect of bands) {
   let hits = 0;
   for (let roll = 1; roll <= 100; roll++) if (darkZoneEncounterEffect(effect, roll).side === "demons") hits++;
-  ok(hits >= 50, `${effect.id}: chance of being ambushed in the dark >= 50% (${hits}%)`);
+  eq(hits, 50, `${effect.id}: chance of being ambushed in the dark is exactly 50%`);
 }
 
 // ------------------------------------------------------- dark zone initiative
 const base = SMT.encounter.initiativeFormula;
 eq(darkZoneInitiativeFormula(base, { side: "demons" }), `${base} + 1d10`, "enemies add 1d10");
 eq(darkZoneInitiativeFormula(base, { side: "pcs" }), base, "PCs do not");
-eq(darkZoneInitiativeFormula(`${base} + 1d10`, { side: "demons", aggressor: true }), `${base} + 1d10`, "ambushing enemies already carry the die");
+eq(darkZoneInitiativeFormula(`${base} + 1d10`, { side: "demons", aggressor: true }), `${base} + 1d10 + 1d10`, "ruling 2026-12-12: ambushing enemies in the dark roll both dice");
 eq(darkZoneInitiativeFormula("@agilityTotal", { side: "demons", flat: true }), "@agilityTotal", "Agility alone stays a flat value");
 
 // -------------------------------------------------- Riberama encounter checks

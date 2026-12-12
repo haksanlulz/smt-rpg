@@ -228,7 +228,7 @@ export async function applyEncounterEffect(combat, effect) {
     const treatment = initiativeTreatment(effect, side);
     // p.240: enemies in a dark zone add 1d10 to initiative.
     const formula = dark ? darkZoneInitiativeFormula(treatment.formula,
-      { side, aggressor: isAggressor(effect, side), flat: treatment.flat }) : treatment.formula;
+      { side, flat: treatment.flat }) : treatment.formula;
     const roll = await evaluateInitiativeRoll(actor, formula);
     await combat.updateEmbeddedDocuments("Combatant", [{ _id: combatant.id, initiative: roll.total }]);
 
