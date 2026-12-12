@@ -1,9 +1,9 @@
 // Stateful negotiation, pp.72-77: demand -> payment/check -> support/Fate -> commit.
 import { SMT } from "../config.mjs";
 import { evaluatePercentile } from "./checks.mjs";
-import { talkKey, startNode, demandForNode, transitionNegotiation, classifyApproach, approachMode, supportPlan, ledgerChangeIsAction } from "./negotiation-rules.mjs";
+import { talkKey, startNode, demandForNode, transitionNegotiation, demandApproachOutcome, classifyApproach, approachMode, supportPlan, ledgerChangeIsAction } from "./negotiation-rules.mjs";
 import { partyState, partyHasSpecies, addDemonCard, departActors } from "./party.mjs";
-import { canUseFate } from "./fate.mjs";
+import { canUseFate, fateShiftedTn } from "./fate.mjs";
 import { negotiationGearBonus } from "./gear.mjs";
 import { hitReceipt, withHitReceipt } from "./hit-receipts.mjs";
 const SCOPE = "smt-rpg", FLAG = "negotiationData", TALK_RECEIPTS = "talkReceipts", locks = new Set();
@@ -49,7 +49,8 @@ async function saveCard(message, data) {
     pendingLabel: data.supportPending ? loc("SMT.Talk.ResolveSupport") : data.mode === "information" ? informationLabel(data.check)
       : data.pending?.terminal ? loc("SMT.Talk.OutcomeLabel." + data.pending.terminal) : nodeLabel(data.pending?.node),
     canReroll: waitingCheck && canFate,
-    canBoost: waitingCheck && canFate
+    canBoost: waitingCheck && canFate,
+    canLower: waitingCheck && canFate
   });
   await message.setFlag("smt-rpg", "negotiationData", data);
   await message.update({ content });
@@ -187,7 +188,8 @@ export async function startNegotiation({ talker, target, skill, skillName = "", 
   }
   await prepareDemand(data, target);
   const message = await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor: talker }), content: "", flags: { [SCOPE]: { [FLAG]: data } } });
-  if (["duplicate", "demand"].includes(data.mode)) await checkNegotiation(data, talker, false, target);
+  // A demand approach still faces the space's demand before its one check (p.74-76).
+  if (data.mode === "duplicate") await checkNegotiation(data, talker, false, target);
   await saveCard(message, data); return message;
 }
 async function checkNegotiation(data, talker, met, target = null) {
@@ -200,12 +202,12 @@ async function checkNegotiation(data, talker, met, target = null) {
 function updatePending(data) {
   if (data.mode === "information") { data.pending = { node: data.node, terminal: "information" }; return; }
   if (data.mode === "duplicate") data.pending = { node: data.node, terminal: "leave" };
-  else if (data.mode === "demand") data.pending = { node: data.node, terminal: data.check.isSuccess ? "deal" : "angry" };
+  else if (data.mode === "demand") data.pending = demandApproachOutcome(data.node, data.met, data.check.outcome);
   else data.pending = transitionNegotiation(data.node, data.met, data.check.outcome);
 }
 export async function payNegotiationDemand(message, met) {
   return guarded(message, async (data, { talker, target }) => {
-    if (data.phase !== "demand" || !["ordinary", "stone"].includes(data.mode)) return null;
+    if (data.phase !== "demand" || !["ordinary", "stone", "demand"].includes(data.mode)) return null;
     const d = data.demand;
     // A met demand is paid once. The talker's payment carries a receipt in the same
     // update, and an item handed over is staged on the card, so a retry after a later
@@ -363,13 +365,14 @@ export async function adjustNegotiationFate(message, action) {
     const pending = data.supportPending;
     const owner = pending ? getActorFromTokenUuid(pending.supporterTokenUuid) : talker;
     const check = pending?.check ?? data.check, fate = pending?.fateUsed ?? data.fateUsed;
-    if (!["check", "support"].includes(data.phase) || !["reroll", "boost"].includes(action)) return null;
+    // "boost" raises and "lower" lowers the TN by 20 (p.59, p.298).
+    if (!["check", "support"].includes(data.phase) || !["reroll", "boost", "lower"].includes(action)) return null;
     const cost = SMT.fate.cost;
     if (!canUseFate(owner) || owner.system.fatePoints.value < cost) return null;
     await owner.update({ "system.fatePoints.value": owner.system.fatePoints.value - cost });
     fate[action] = (Number(fate[action]) || 0) + 1;
     if (action === "reroll") check.result = await rollDie("1d100");
-    else check.tn += SMT.fate.boostTN;
+    else check.tn = fateShiftedTn(check.tn, action === "lower" ? "lower" : "raise");
     const e = evaluatePercentile(check.result, check.tn, { cursed: check.cursed, hasMight: !pending && data.mode === "demand" && data.approach === "impress" });
     Object.assign(check, e, { outcome: outcomeOf(e) });
     if (!pending) updatePending(data);

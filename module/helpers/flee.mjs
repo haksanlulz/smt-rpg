@@ -5,8 +5,8 @@
 // it simply succeeds; no roll. If every member of a side flees, combat ends.
 //
 // Blocked, the escapee rolls a dodge check, with +20% when their side outnumbers
-// the enemy. A critical takes one extra ally out with them. A fumble gives every
-// enemy a basic strike against them, and those strikes cannot trigger Counter.
+// the enemy. A critical takes one extra ally out with them. A fumble offers every
+// enemy a chance at a basic strike against them, which cannot trigger Counter.
 //
 // ─── The default is SUCCESS, not a roll ──────────────────────────────────────
 // Unblocked fleeing is automatic. A check only exists because somebody chose to stop it,
@@ -140,21 +140,64 @@ export async function attemptFlee(actor) {
     await departActors(escapees);
   }
 
-  // The fumble's free strikes go through the ordinary strike path so damage, affinity
-  // and riders all behave — with noCounter set, which is p.70's own sentence.
-  if (result.freeStrikes) {
-    const { performBasicStrike } = await import("./combat.mjs");
-    const selfToken = actor.getActiveTokens()[0];
-    for (const foe of foes) {
-      if (!foe.actor || !selfToken) continue;
-      await performBasicStrike(foe.actor, {
-        targets: [selfToken],
-        isReaction: true,
-        label: game.i18n.localize("SMT.Flee.FreeStrike")
-      });
-    }
-  }
+  // p.70: every enemy "gets a chance" at a basic strike. A chance is offered, not
+  // taken: the GM gets one button per enemy on a chat card.
+  if (result.freeStrikes) await postFleeStrikeOffer(actor, foes);
   return result;
+}
+
+// The card's flag data: who fumbled, and one untaken strike per enemy combatant.
+export function fleeStrikeOffer(fumblerTokenUuid, foes = []) {
+  const strikers = [];
+  for (const foe of foes) {
+    const tokenUuid = foe?.tokenUuid;
+    if (typeof tokenUuid !== "string" || !tokenUuid) continue;
+    strikers.push({ tokenUuid, name: String(foe.name ?? ""), taken: false });
+  }
+  return { fumblerTokenUuid, strikers };
+}
+
+async function renderFleeStrikeCard(fumblerName, data) {
+  return foundry.applications.handlebars.renderTemplate("systems/smt-rpg/templates/chat/flee-strikes.hbs", {
+    offer: game.i18n.format("SMT.Flee.FreeStrikeOffer", { name: fumblerName }),
+    strikers: data.strikers.map(s => ({ ...s, label: game.i18n.format("SMT.Flee.FreeStrikeTake", { name: s.name }) }))
+  });
+}
+
+export async function postFleeStrikeOffer(actor, foes) {
+  const { getTokenUuid } = await import("./combat.mjs");
+  const data = fleeStrikeOffer(getTokenUuid(actor) ?? actor.id,
+    foes.filter(c => c.actor).map(c => ({ tokenUuid: getTokenUuid(c.actor) ?? c.actor.id, name: c.name ?? c.actor.name })));
+  if (!data.strikers.length) return null;
+  return ChatMessage.create({
+    speaker: ChatMessage.getSpeaker({ actor }),
+    content: await renderFleeStrikeCard(actor.name, data),
+    flags: { "smt-rpg": { fleeStrikes: data } }
+  });
+}
+
+// One enemy takes its offered strike. It goes through the ordinary strike path so
+// damage, affinity and riders all behave, as a reaction — which carries noCounter,
+// p.70's "These attacks cannot trigger the Counter skill". The strike is claimed on
+// the card before it rolls, so a second click cannot give the same enemy two.
+export async function takeFleeStrike(message, index) {
+  if (!game.user.isGM || !message || !Number.isInteger(index)) return null;
+  const data = structuredClone(message.getFlag("smt-rpg", "fleeStrikes") ?? null);
+  const striker = data?.strikers?.[index];
+  if (!striker || striker.taken) return null;
+  const { getActorFromTokenUuid, performBasicStrike } = await import("./combat.mjs");
+  const foe = getActorFromTokenUuid(striker.tokenUuid);
+  const fumbler = getActorFromTokenUuid(data.fumblerTokenUuid);
+  const target = fumbler?.getActiveTokens?.()[0];
+  if (!foe || !target) return null;
+  striker.taken = true;
+  await message.setFlag("smt-rpg", "fleeStrikes", data);
+  await message.update({ content: await renderFleeStrikeCard(fumbler.name, data) });
+  return performBasicStrike(foe, {
+    targets: [target],
+    isReaction: true,
+    label: game.i18n.localize("SMT.Flee.FreeStrike")
+  });
 }
 
 // Smoke items resolve a guaranteed nonboss escape after their own action/payment.

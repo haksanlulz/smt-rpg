@@ -14,27 +14,62 @@ export function canUseFate(actor) {
   return !!actor && (actor.system.isBoss || isPlayerCharacter(actor));
 }
 
+// A Fate Point changes a TN by 20 in either direction (p.59 "Changing the TN ...
+// by 20%", p.298 "increase or decrease"). Anything else is not a direction.
+export const FATE_TN_DIRECTIONS = Object.freeze({ raise: 1, lower: -1 });
+export function fateShiftedTn(tn, direction) {
+  if (typeof direction !== "string" || !Object.hasOwn(FATE_TN_DIRECTIONS, direction)) return null;
+  return (Number(tn) || 0) + FATE_TN_DIRECTIONS[direction] * CONFIG.SMT.fate.boostTN;
+}
+
+// p.123: "Bosses can use fate points. If they have minions, they can use fate points
+// on their minions." A minion is a non-PC combatant on a living boss's side of the
+// current combat; the boss with the most Fate pays.
+const sideOf = combatant => combatant?.token?.disposition ?? combatant?.actor?.prototypeToken?.disposition;
+export function minionBossFor(actor, combatants = globalThis.game?.combat?.combatants ?? []) {
+  if (!actor || canUseFate(actor)) return null;
+  const list = [...(combatants ?? [])];
+  const same = c => c.actor === actor || (!!actor.uuid && c.actor?.uuid === actor.uuid);
+  const own = list.find(same);
+  if (!own || sideOf(own) === undefined) return null;
+  const bosses = list.filter(c => !same(c) && c.actor?.system?.isBoss && !isPlayerCharacter(c.actor)
+    && !c.actor.system.deathAilment && sideOf(c) === sideOf(own)).map(c => c.actor);
+  bosses.sort((a, b) => (Number(b.system.fatePoints?.value) || 0) - (Number(a.system.fatePoints?.value) || 0));
+  return bosses[0] ?? null;
+}
+
+// Whose Fate pays for this actor's roll: its own, or its boss's (p.123).
+export function fatePayer(actor, combatants) {
+  if (!actor) return null;
+  return canUseFate(actor) ? actor : minionBossFor(actor, combatants);
+}
+
 // Immediate checks (dodge, save, Aid, flee) must settle Fate before their caller
 // changes the world. Attack checks use the persisted chat sequence instead.
 export async function settleFateRoll(actor, roll, { label, tn = null, hasMight = false, formula = "1d100" } = {}) {
-  if (!canUseFate(actor) || !foundry.applications?.api?.DialogV2?.wait) return { roll, tn };
-  while (actor.system.fatePoints.value >= CONFIG.SMT.fate.cost) {
+  const payer = fatePayer(actor);
+  if (!payer || !foundry.applications?.api?.DialogV2?.wait) return { roll, tn };
+  while (payer.system.fatePoints.value >= CONFIG.SMT.fate.cost) {
     const evaluated = tn === null ? null : evaluatePercentile(roll.total, tn, { hasMight, cursed: !!actor.system.curseAilment });
     const esc = foundry.utils.escapeHTML ?? (s => s);
     const text = game.i18n.format("SMT.Combat.SettleFate", { name: label, result: roll.total,
       outcome: evaluated ? game.i18n.localize(evaluated.outcomeKey) : "", tn: tn ?? "—" });
+    const paidBy = payer === actor ? ""
+      : `<p>${esc(game.i18n.format("SMT.FateMinion.BossPays", { boss: payer.name, points: payer.system.fatePoints.value }))}</p>`;
     const buttons = [
       { action: "accept", label: game.i18n.localize("SMT.Combat.AcceptCheck"), default: true },
       { action: "reroll", label: game.i18n.localize("SMT.FateReroll") }
     ];
-    if (tn !== null) buttons.push({ action: "boost", label: game.i18n.localize("SMT.FateBoostTN") });
+    if (tn !== null) buttons.push({ action: "boost", label: game.i18n.localize("SMT.FateBoostTN") },
+      { action: "lower", label: game.i18n.localize("SMT.FateLowerTN") });
     const action = await foundry.applications.api.DialogV2.wait({
-      window: { title: label }, content: `<p>${esc(text)}</p>`, buttons, close: () => "accept"
+      window: { title: label }, content: `<p>${esc(text)}</p>${paidBy}`, buttons, close: () => "accept"
     }).catch(() => "accept");
-    if (!["reroll", "boost"].includes(action)) break;
-    await actor.update({ "system.fatePoints.value": actor.system.fatePoints.value - CONFIG.SMT.fate.cost });
+    const direction = action === "boost" ? "raise" : action;
+    if (action !== "reroll" && (tn === null || fateShiftedTn(tn, direction) === null)) break;
+    await payer.update({ "system.fatePoints.value": payer.system.fatePoints.value - CONFIG.SMT.fate.cost });
     if (action === "reroll") roll = await new Roll(formula).evaluate();
-    else tn += CONFIG.SMT.fate.boostTN;
+    else tn = fateShiftedTn(tn, direction);
   }
   return { roll, tn };
 }

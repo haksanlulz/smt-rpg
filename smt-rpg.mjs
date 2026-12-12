@@ -371,7 +371,24 @@ Hooks.on("renderChatMessageHTML", (message, html) => {
   _bindFateDamageButtons(message, html);
   _bindNegotiationButtons(message, html);
   _bindCounterButton(message, html);
+  _bindFleeStrikeButtons(message, html);
 });
+
+// p.70: a fumbled escape offers each enemy one basic strike. Only the GM takes them.
+async function _bindFleeStrikeButtons(message, html) {
+  const data = message.getFlag("smt-rpg", "fleeStrikes");
+  if (!data) return;
+  for (const btn of html.querySelectorAll('[data-action="flee-strike"]')) {
+    const index = Number(btn.dataset.index);
+    if (!game.user.isGM || data.strikers?.[index]?.taken) { btn.disabled = true; continue; }
+    btn.addEventListener("click", async (event) => {
+      event.preventDefault();
+      btn.disabled = true;
+      const { takeFleeStrike } = await import("./module/helpers/flee.mjs");
+      await takeFleeStrike(message, index);
+    });
+  }
+}
 
 // Elect one responsible client so a hook that fires everywhere writes once: active GM if
 // any is connected, else the lowest-id connected owner.
@@ -804,14 +821,16 @@ async function _bindAttackButtons(message, html) {
 }
 
 async function _bindFateCheckButtons(message, html) {
-  const { canUseFate } = await import("./module/helpers/fate.mjs");
+  const { fatePayer } = await import("./module/helpers/fate.mjs");
   const checkData = message.getFlag("smt-rpg", "checkData");
   if (!checkData || checkData.resolved) return;
   const { getActorFromTokenUuid } = await import("./module/helpers/combat.mjs");
   const actor = getActorFromTokenUuid(checkData.actorTokenUuid);
-  if (!canUseFate(actor) || actor.system.fatePoints.value <= 0) return;
-  // Only the GM or an owner of the acting actor may spend its Fate Points.
-  if (!(game.user.isGM || actor.canUserModify(game.user, "update"))) return;
+  // A minion spends its boss's Fate (p.123).
+  const payer = fatePayer(actor);
+  if (!payer || payer.system.fatePoints.value <= 0) return;
+  // Only the GM or an owner of the acting and paying actors may spend Fate Points.
+  if (!(game.user.isGM || (actor.canUserModify(game.user, "update") && payer.canUserModify(game.user, "update")))) return;
   const container = html.querySelector(".fate-buttons");
   if (!container || container.hasChildNodes()) return;
 
@@ -830,10 +849,20 @@ async function _bindFateCheckButtons(message, html) {
   boostBtn.textContent = game.i18n.localize("SMT.FateBoostTN");
   boostBtn.addEventListener("click", async (event) => {
     event.preventDefault();
-    await runRelayed("boostCheck", { messageId: message.id });
+    await runRelayed("boostCheck", { messageId: message.id, direction: "raise" });
   });
 
-  container.append(rerollBtn, boostBtn);
+  // p.298: the same Fate Point may lower the TN instead.
+  const lowerBtn = document.createElement("button");
+  lowerBtn.type = "button";
+  lowerBtn.dataset.action = "fate-lower";
+  lowerBtn.textContent = game.i18n.localize("SMT.FateLowerTN");
+  lowerBtn.addEventListener("click", async (event) => {
+    event.preventDefault();
+    await runRelayed("boostCheck", { messageId: message.id, direction: "lower" });
+  });
+
+  container.append(rerollBtn, boostBtn, lowerBtn);
 }
 
 async function _bindFateDamageButtons(message, html) {

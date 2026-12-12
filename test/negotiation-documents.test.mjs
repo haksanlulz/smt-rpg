@@ -135,10 +135,13 @@ let choices = [offered.id, "1"];
 foundry.applications.api.DialogV2.prompt = async options => options.ok.callback(null, { form: { elements: {
   item() {}, namedItem: name => { assert.equal(name, "item"); return { value: choices.shift() }; }
 } } });
-rolls = [2, 25];
+rolls = [2];
 const trade = await n.startNegotiation({ talker, target, skill: { name: "Trade", system: { talk: { modifier: 20 } } }, relation: "neutral", configured: true });
 eq(trade?.getFlag("smt-rpg", "negotiationData").tradeItemId, "offered");
 eq(trade?.getFlag("smt-rpg", "negotiationData").tradeRewardName, "Chakra Drop");
+// A demand approach answers the space's demand, then makes its one check (p.74-76).
+rolls = [25];
+await n.payNegotiationDemand(trade, false);
 await n.confirmNegotiation(trade);
 eq(offered.system.quantity, 1);
 eq(talker.items.get("spare").system.quantity, 2);

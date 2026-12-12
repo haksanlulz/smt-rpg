@@ -322,12 +322,23 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
 
   // Action handlers
 
-  static #onRollCheck(event, target) {
+  // Shift-click asks for a one-off TN modifier first (p.57); a cancelled prompt rolls nothing.
+  static async #onRollCheck(event, target) {
     const tn = parseInt(target.dataset.tn);
     const label = target.dataset.label || game.i18n.localize("SMT.UI.Check");
-    if (!isNaN(tn)) {
-      this.document.rollPercentile(tn, label, { checkType: "other" });
+    if (isNaN(tn)) return;
+    let modifier = 0;
+    if (event?.shiftKey) {
+      const esc = foundry.utils.escapeHTML;
+      modifier = await foundry.applications.api.DialogV2.prompt({
+        window: { title: game.i18n.localize("SMT.Check.ModifierTitle") },
+        content: `<p>${esc(game.i18n.format("SMT.Check.ModifierPrompt", { label, tn }))}</p>`
+          + `<label>${esc(game.i18n.localize("SMT.Check.Modifier"))}<input type="number" name="modifier" step="1" value="0" autofocus></label>`,
+        ok: { label: game.i18n.localize("SMT.UI.Check"), callback: (_event, button) => button.form.elements.modifier.value }
+      }).catch(() => null);
+      if (modifier === null || modifier === undefined) return;
     }
+    return this.document.rollPercentile(tn, label, { checkType: "other", modifier });
   }
 
   // Basic melee strike: percentile vs Strength TN, then power roll + pending attacks.

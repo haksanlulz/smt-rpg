@@ -6,7 +6,7 @@
     <input type="number" id="{{@root.rootId}}-stat-{{entry.key}}" name="system.{{entry.key}}" value="{{entry.base}}" min="0" max="40" class="stat-base" />
     <span class="stat-bonus" {{#if entry.bonus}}data-tooltip="{{entry.bonusTooltip}}" data-tooltip-direction="UP"{{/if}}>{{#if entry.bonus}}+{{entry.bonus}}{{else}}&mdash;{{/if}}</span>
     <span class="stat-total">=&nbsp;{{entry.total}}</span>
-    <button type="button" class="stat-tn smt-link" data-action="rollCheck" data-tn="{{entry.tn}}" data-label="{{localize entry.fullLabel}}">
+    <button type="button" class="stat-tn smt-link" data-action="rollCheck" data-tooltip="{{localize 'SMT.Check.ModifierHint'}}" data-tn="{{entry.tn}}" data-label="{{localize entry.fullLabel}}">
       {{localize "SMT.TN"}}: {{entry.tn}}%
     </button>
   </div>

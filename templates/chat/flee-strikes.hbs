@@ -1,0 +1,8 @@
+<div class="smt-roll effect-notice">
+  <p>{{offer}}</p>
+  <div>
+    {{#each strikers}}
+    <button type="button" data-action="flee-strike" data-index="{{@index}}" {{#if taken}}disabled{{/if}}>{{label}}</button>
+    {{/each}}
+  </div>
+</div>
