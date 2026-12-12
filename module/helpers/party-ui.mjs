@@ -1,7 +1,28 @@
-import { partyState, setPartyMembers, recordDemonCard, reconstructCard, consumeDemonCards, reconstructionPrice } from "./party.mjs";
+import { partyState, setPartyMembers, recordDemonCard, reconstructCard, consumeDemonCards, reconstructionPrice,
+  activePartyActors, activePartyLevel } from "./party.mjs";
 const loc = key => game.i18n.localize(key);
 const esc = value => foundry.utils.escapeHTML(String(value ?? ""));
 const select = (name, entries) => '<select name="' + name + '">' + entries.map(([id, label]) => '<option value="' + esc(id) + '">' + esc(label) + "</option>").join("") + "</select>";
+
+// The Cooldown (pp.54, 88): scenario EXP for each PC the GM confirms stayed to the end.
+export async function openCooldownDialog() {
+  const { grantScenarioExp, scenarioExp, scenarioExpPaidFor } = await import("./rewards.mjs");
+  const members = activePartyActors(), partyLevel = activePartyLevel(), session = partyState().session;
+  if (!members.length) { ui.notifications.warn(loc("SMT.Cooldown.NoParty")); return 0; }
+  const rows = members.map(actor => {
+    const paid = scenarioExpPaidFor(actor, session);
+    return '<label><input type="checkbox" name="pc" value="' + esc(actor.id) + '"' + (paid ? "" : " checked") + ">"
+      + esc(actor.name) + (paid ? " (" + esc(loc("SMT.Cooldown.AlreadyPaid")) + ")" : "") + "</label>";
+  }).join("<br>");
+  const ids = await foundry.applications.api.DialogV2.prompt({
+    window: { title: loc("SMT.Cooldown.Title") },
+    content: "<p>" + esc(game.i18n.format("SMT.Cooldown.Hint", { exp: scenarioExp(partyLevel), level: partyLevel })) + "</p>" + rows,
+    ok: { label: loc("SMT.Cooldown.Award"), callback: (_e, b) => [...b.form.querySelectorAll('input[name="pc"]:checked')].map(i => i.value) },
+    rejectClose: false
+  }).catch(() => null);
+  if (!ids?.length) return 0;
+  return grantScenarioExp(members.filter(actor => ids.includes(actor.id)), { partyLevel, session });
+}
 
 export async function openPartyDialog() {
   const state = partyState();
@@ -15,7 +36,7 @@ export async function openPartyDialog() {
     + "<label>" + loc("SMT.Party.Payer") + select("payer", actors.map(a => [a.id, a.name])) + "</label>"
     + "<p>" + loc("SMT.Party.Cycle") + ": " + state.cycle + "</p>"
     + "<p>" + loc("SMT.Kagutsuchi.Phase") + ": " + game.settings.get("smt-rpg", "kagutsuchiPhase") + "</p>";
-  const actions = game.user.isGM ? ["save", "record", "reconstruct", "view", "discard", "fuse", "manifest", "evolve", "nextScene", "randomPhase", "sudden", "buildEncounter", "reason", "close"] : ["view", "reason", "close"];
+  const actions = game.user.isGM ? ["save", "record", "reconstruct", "view", "discard", "fuse", "manifest", "evolve", "nextScene", "randomPhase", "sudden", "buildEncounter", "reason", "cooldown", "close"] : ["view", "reason", "close"];
   const result = await foundry.applications.api.DialogV2.wait({
     classes: ["smt-party-dialog"], position: { width: 760 },
     window: { title: loc("SMT.Party.Title") }, content,
@@ -34,6 +55,7 @@ export async function openPartyDialog() {
       const { openReasonDialog } = await import("./reason-ui.mjs");
       await openReasonDialog();
     }
+    if (result.action === "cooldown") await openCooldownDialog();
     if (result.action === "save") await setPartyMembers(result.members);
     if (result.action === "record") await recordDemonCard(result.card);
     if (result.action === "reconstruct") await reconstructCard(result.record, game.actors.get(result.payer));

@@ -21,7 +21,9 @@ const stats = (name, clan, level, extra = {}) => ({ name, clan, level, stats: { 
   affinities: "", favoredStat: "magic", skills: [{ name: "Native", learnLv: level }], ...extra });
 const corpus = [stats("Aeros", "element", 11), stats("Saki Mitama", "mitama", 35), stats("Shiva", "fury", 20),
   stats("Alpha", "fairy", 2), stats("Beta", "fairy", 3), stats("Evolved", "fairy", 8),
-  stats("Michael", "seraph", 12), stats("Cursed Form", "vile", 20)];
+  stats("Michael", "seraph", 12), stats("Cursed Form", "vile", 20),
+  // p.221 prints Sakahagi as a boss; the HP/MP here are synthetic, not the printed pools.
+  stats("Sakahagi", "corpus", 69, { boss: true, hp: 999, mp: 555, skills: [{ name: "Boss Native" }] })];
 globalThis.fetch = async () => ({ ok: true, json: async () => ({ demons: corpus }) });
 const actors = new Map(); actors.filter = fn => [...actors.values()].filter(fn);
 globalThis.game = { user: { isGM: true }, actors, packs: new Map(), settings: {
@@ -117,6 +119,11 @@ function fakePC(data, id = "pc") {
     async levelUp() { await this.update({"system.level": this.system.level + 1, "system.strength": this.system.strength + 1}); }
   };
   actor.items.forEach((i, n) => i.id = `old${n}`); actors.set(id, actor); party.memberIds = [id]; return actor;
+}
+// A second party member sets the party level (p.19) without being an ingredient.
+function raiseParty(pc, level) {
+  actors.set("ally", { id: "ally", type: "human", system: { level } });
+  party.memberIds = [pc.id, "ally"];
 }
 await check("manifestation consumes card, changes human type and resets EXP only on level change", async () => {
   const actor = fakePC({...demon("PC", "", 15, [item("Human skill")]), type: "human"});
@@ -239,7 +246,7 @@ await check("active party Curse automatically selects the Cursed chart", async (
   assert.equal(result.name, "Cursed Form");
 });
 await check("demon PC fusion changes existing actor and consumes its ingredient card", async () => {
-  const actor = fakePC(demon("Alpha", "fairy", 2, [item("Keep")]));
+  const actor = fakePC(demon("Alpha", "fairy", 2, [item("Keep")])); raiseParty(actor, 11);
   party.cards = [card("b", demon("Beta", "fairy", 3))];
   const result = await transform.fusePartyDemons({pcId: actor.id, cardIds: ["b"], inheritNames: ["Keep"]});
   assert.equal(result.id, actor.id); assert.equal(actor.system.species, "Aeros");
@@ -250,7 +257,7 @@ globalThis.Roll = class { constructor() { this.total = growthFaces.shift(); } as
 foundry.applications = {api:{DialogV2:{wait:async()=>growthChoices.shift()??"accept"}}};
 game.i18n.format = key => key;
 await check("PC sacrifice growth settles Fate and preserves its paid pool through new form", async () => {
-  const actor=fakePC(demon("Alpha","fairy",2)); actor.system.fatePoints={value:2};actor._stats={modifiedTime:1};
+  const actor=fakePC(demon("Alpha","fairy",2)); raiseParty(actor, 12); actor.system.fatePoints={value:2};actor._stats={modifiedTime:1};
   const update=actor.update.bind(actor);actor.update=async changes=>{await update(changes);actor._stats.modifiedTime++;};
   await actor.update({});
   party.cards=[card("b",demon("Beta","fairy",3)),card("s",demon("Sacrifice","brute",12))];phase=8;
@@ -261,7 +268,7 @@ await check("PC sacrifice growth settles Fate and preserves its paid pool throug
   assert.equal(actor.system.fatePoints.value,1);assert.equal(party.cards.length,0);
 });
 await check("PC sacrifice Fate permission cannot hide a concurrent unrelated edit", async () => {
-  const actor=fakePC(demon("Alpha","fairy",2));actor.system.fatePoints={value:2};await actor.update({});
+  const actor=fakePC(demon("Alpha","fairy",2));raiseParty(actor, 12);actor.system.fatePoints={value:2};await actor.update({});
   party.cards=[card("b",demon("Beta","fairy",3)),card("s",demon("Sacrifice","brute",12))];phase=8;
   growthFaces=[1,3];let edited=false;
   foundry.applications.api.DialogV2.wait=async()=>{if(!edited){edited=true;await actor.update({"system.macca":1001});return"reroll";}return"accept";};
@@ -271,7 +278,7 @@ await check("PC sacrifice Fate permission cannot hide a concurrent unrelated edi
 });
 await check("stale queued fusion preserves the Actor and limits committed while waiting", async () => {
   reset();
-  const pc = fakePC(demon("Alpha", "fairy", 2, [item("Original")]));
+  const pc = fakePC(demon("Alpha", "fairy", 2, [item("Original")])); raiseParty(pc, 11);
   const laterLimits = {power: true, change: true, completed: [2]};
   eventLedger = { [pc.uuid]: {power: false, change: false} };
   const {changeParty} = await import("../module/helpers/party.mjs");
@@ -348,7 +355,7 @@ await check('ledger restoration failure preserves the original transaction error
 });
 await check("fusion dialog refuses an Actor changed during inheritance preview", async () => {
   reset();
-  const pc = fakePC(demon("Alpha", "fairy", 2));
+  const pc = fakePC(demon("Alpha", "fairy", 2)); raiseParty(pc, 11);
   const {showFusionDialog} = await import("../module/helpers/transformation-ui.mjs");
   const warnings = [];
   const originalUI = globalThis.ui;
@@ -419,6 +426,98 @@ await check("p.110 a second Luck Smiles can be inherited when both parents carry
   assert.equal(transform.validateInheritance(["Luck Smiles", "Luck Smiles"], [luckA, luckB], {}, [], { count: 2 }).length, 2);
   assert.throws(() => transform.validateInheritance(["Luck Smiles", "Luck Smiles"], [luckA], {}, [], { count: 2 }), /InvalidInheritance/);
   assert.equal(transform.inheritanceOptions([strike, strike2], {}, [], { count: 2 }).length, 1, "an ordinary skill is still one copy");
+});
+// R1 (ruled to keep): a starred three-demon recipe still needs Full Kagutsuchi. p.84
+// picks the third demon "like in sacrificial fusion", and p.80 allows that only at Full.
+for (const [label, cards] of [
+  ["Michael from three Seraphs", [card("u", demon("Uriel", "seraph", 1)), card("r", demon("Raphael", "seraph", 1)), card("g", demon("Gabriel", "seraph", 1))]],
+  ["Shiva pair plus a sacrifice", [card("r", demon("Rangda", "femme", 1)), card("b", demon("Barong", "avatar", 1)), card("p", demon("Pixie", "fairy", 1))]]
+]) {
+  for (const p of [0, 1, 4, 7]) await check(`pp.80,84 ${label} refuses at phase ${p} without spending cards`, async () => {
+    phase = p; party.cards = structuredClone(cards); const before = writes;
+    await assert.rejects(transform.fusePartyDemons({ cardIds: cards.map(c => c.id), inheritNames: [] }), /FullRequired/);
+    assert.equal(writes, before); assert.equal(party.cards.length, 3);
+  });
+}
+// M14: a demon PC's fusion result may not exceed the party level (pp.85, 87). Swept
+// across the boundary: Alpha (2) + Beta (3) gives Aeros at level 11.
+for (const partyLevel of [2, 9, 10, 11, 12, 30]) {
+  await check(`pp.85,87 demon PC fusion into level 11 at party level ${partyLevel}`, async () => {
+    phase = 0;
+    const pc = fakePC(demon("Alpha", "fairy", 2)); raiseParty(pc, partyLevel);
+    party.cards = [card("b", demon("Beta", "fairy", 3))]; const before = writes;
+    const run = transform.fusePartyDemons({ pcId: pc.id, cardIds: ["b"], inheritNames: [] });
+    if (partyLevel < 11) {
+      await assert.rejects(run, /PartyLevel/);
+      assert.equal(writes, before); assert.equal(pc.system.species, "Alpha"); assert.equal(party.cards.length, 1);
+    } else {
+      await run; assert.equal(pc.system.species, "Aeros"); assert.equal(pc.system.level, 11);
+    }
+  });
+}
+await check("pp.85,87 a card-only fusion above the party level still makes a card", async () => {
+  phase = 0; const pc = fakePC(demon("Low", "fairy", 2));
+  party.cards = [card("a", demon("Alpha", "fairy", 2)), card("b", demon("Beta", "fairy", 3))];
+  const result = await transform.fusePartyDemons({ cardIds: ["a", "b"], inheritNames: [] });
+  assert.equal(result.name, "Aeros"); assert.equal(pc.system.species, "Low");
+});
+await check("pp.85,87 sacrifice growth counts toward the PC's party-level cap", async () => {
+  phase = 8; const pc = fakePC(demon("Alpha", "fairy", 2)); raiseParty(pc, 11);
+  party.cards = [card("b", demon("Beta", "fairy", 3)), card("s", demon("Sacrifice", "brute", 12))];
+  await assert.rejects(transform.fusePartyDemons({ pcId: pc.id, cardIds: ["b", "s"], inheritNames: [] }), /PartyLevel/);
+  assert.equal(party.cards.length, 2);
+});
+// M17: Manikin restrictions (p.47).
+const manikin = (level = 40, owned = [item("Item Pro"), item("Dark Null")], subclass = "manikin") => {
+  const pc = fakePC({ ...demon("Manikin PC", "", level, owned), type: "human" });
+  pc.system.subclass = subclass; pc.system.exp = 5; return pc;
+};
+for (const partyLevel of [40, 59, 60, 61, 80]) {
+  await check(`p.47 a Manikin evolves to Sakahagi only from party level 60 (party ${partyLevel})`, async () => {
+    const pc = manikin(); raiseParty(pc, partyLevel);
+    assert.equal(transform.sakahagiAvailable(pc), partyLevel >= 60);
+    const run = transform.evolveManikin({ actor: pc, evilTendency: true, inheritNames: ["Item Pro"] });
+    if (partyLevel < 60) { await assert.rejects(run, /CannotEvolve/); assert.equal(pc.type, "human"); return; }
+    await run;
+    assert.equal(pc.type, "demon"); assert.equal(pc.system.species, "Sakahagi"); assert.equal(pc.system.level, 69);
+    assert.equal(pc.system.isBoss, undefined, "a PC Sakahagi is not a boss");
+    assert.deepEqual([pc.system.hpMaxOverride, pc.system.mpMaxOverride], [0, 0], "the doubled boss pools do not carry over");
+    assert.equal(pc.system.exp, Math.floor(69 ** 3 * 1.3), "a human moves to the demon EXP curve");
+    assert.deepEqual(pc.items.map(i => i.name), ["Boss Native", "Item Pro"]);
+  });
+}
+await check("p.47 Sakahagi needs the GM to confirm a strong evil tendency", async () => {
+  const pc = manikin(); raiseParty(pc, 60);
+  await assert.rejects(transform.evolveManikin({ actor: pc, inheritNames: [] }), /SakahagiTendency/);
+  assert.equal(pc.type, "human");
+});
+await check("p.47 only a Manikin evolves to Sakahagi", async () => {
+  const pc = manikin(40, [], "potential"); raiseParty(pc, 70);
+  assert.equal(transform.sakahagiAvailable(pc), false);
+  await assert.rejects(transform.evolveManikin({ actor: pc, evilTendency: true, inheritNames: [] }), /CannotEvolve/);
+});
+await check("p.47 a Manikin loses Null Dark when it stops being a Manikin", async () => {
+  const pc = manikin(); raiseParty(pc, 60);
+  await assert.rejects(transform.evolveManikin({ actor: pc, evilTendency: true, inheritNames: ["Dark Null"] }), /InvalidInheritance/);
+  const other = manikin(20, [item("Null Dark"), item("Item Pro")]);
+  party.cards = [card("form", demon("Form", "fairy", 10))];
+  await assert.rejects(transform.manifestDemon({ actor: other, cardId: "form", inheritNames: ["Null Dark"] }), /InvalidInheritance/);
+  assert.equal(other.type, "human"); assert.equal(party.cards.length, 1);
+});
+await check("p.47 a non-Manikin human still inherits Null Dark on manifestation", async () => {
+  const pc = manikin(20, [item("Null Dark")], "potential");
+  party.cards = [card("form", demon("Form", "fairy", 10))];
+  await transform.manifestDemon({ actor: pc, cardId: "form", inheritNames: ["Null Dark"] });
+  assert.deepEqual(pc.items.map(i => i.name), ["Null Dark"]);
+});
+await check("p.48 the Manikin schedule's Dark Null grants the p.109 Null Dark passive", async () => {
+  const { resolvePassiveEffect } = await import("../module/helpers/passives.mjs");
+  assert.equal(resolvePassiveEffect({ name: "Dark Null", system: {} }, SMT.passiveEffects)?.id, "nullDark");
+});
+await check("p.47 a Manikin cannot be a fusion ingredient", async () => {
+  const pc = manikin(); raiseParty(pc, 99);
+  party.cards = [card("b", demon("Beta", "fairy", 3))];
+  await assert.rejects(transform.fusePartyDemons({ pcId: pc.id, cardIds: ["b"], inheritNames: [] }), /InvalidPC/);
 });
 console.log(`fusion-play: ${passed} passed, ${failed} failed`);
 if (failed) process.exitCode = 1;

@@ -1155,5 +1155,14 @@
   "SMT.Services.NoExchange": "Rag's exchange lists have not been imported. Import the rulebook to enable gem exchange.",
   "SMT.Services.MissingGems": "Missing gems: {gems}.",
   "SMT.Services.NotImported": "Not found in the imported compendiums: {name}.",
-  "SMT.Services.Exchanged": "{name} traded {gems} to Rag for {result}."
+  "SMT.Services.Exchanged": "{name} traded {gems} to Rag for {result}.",
+  "SMT.Party.Action.cooldown": "Cooldown: scenario EXP",
+  "SMT.Cooldown.Title": "Cooldown",
+  "SMT.Cooldown.Hint": "Scenario EXP = Party Level x 10: {exp} EXP at party level {level}. Tick each PC who was with the story the whole way through.",
+  "SMT.Cooldown.AlreadyPaid": "already awarded this session",
+  "SMT.Cooldown.Award": "Award scenario EXP",
+  "SMT.Cooldown.Awarded": "Scenario EXP: {exp} (party level {level}) to {names}.",
+  "SMT.Cooldown.NoParty": "No active party members to award.",
+  "SMT.Transform.SakahagiTendency": "A Manikin evolves to Sakahagi only if their evil tendency is strong.",
+  "SMT.Transform.SakahagiTendencyConfirm": "This Manikin's evil tendency is strong (Sakahagi, party level 60 or higher)."
 }

@@ -708,6 +708,15 @@ SMT.rewards = {
   // foundry.CONST.TOKEN_DISPOSITIONS values, read via rewards.harvestFoes.
   excludedFoeDispositions: ["FRIENDLY"]
 };
+// Scenario EXP at the Cooldown = Party Level x 10 (pp.48, 54, 88).
+SMT.rewards.scenarioExpPerLevel = 10;
+// A raised demon grants +10% EXP and macca per level or special effect added (p.275).
+SMT.rewards.raisedPercentPerStep = 10;
+
+// Manikin restrictions (p.47): evolution to Sakahagi from party level 60.
+SMT.manikin = { sakahagiPartyLevel: 60, evolution: "Sakahagi" };
+// The Manikin schedule prints "Dark Null" (p.48) for the Null Dark passive (p.109).
+SMT.passiveEffects.nullDark.legacyNames.push("Dark Null");
 
 // Demon fusion (p.79-82) — read by helpers/fusion.mjs.
 SMT.fusion = {

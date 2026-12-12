@@ -151,7 +151,8 @@ export function harvestFoes(combat) {
     seen.add(combatant.id);
     // Synthetic token actors may share a base Actor id. The combatant, not the
     // base document, identifies this particular defeated enemy and its payout.
-    foes.push({ id: combatant.id, uuid: combatant.uuid, actorId: actor.id, name: actor.name, system: actor.system });
+    foes.push({ id: combatant.id, uuid: combatant.uuid, actorId: actor.id, name: actor.name, system: actor.system,
+      raised: raisedDemonSteps(actor) });
   }
   return foes;
 }
@@ -202,6 +203,27 @@ export function lootStash(sortedRecipients, loot) {
   return { holders: holder ? [holder] : [], loot: holder ? heldItemsAllowed(holder.type, loot) : loot };
 }
 
+// Demons raised like a PC grant 10% more EXP and macca "per special effect added or
+// per level increased" (p.275): 10 levels and 3 skills is +130%. Counted against the
+// imported stat block: levels above its printed level, skills it does not list, and
+// Mitama fusions (each leaves one Fate penalty, p.84). A hand-built foe has no
+// printed baseline and stays as entered.
+export function raisedDemonSteps(actor) {
+  const printed = actor?.getFlag?.(FLAG_SCOPE, "sourceStatblock") ?? actor?.flags?.[FLAG_SCOPE]?.sourceStatblock;
+  if (!printed) return 0;
+  const key = name => String(name ?? "").normalize("NFKD").replace(/[^a-z0-9]/gi, "").toLowerCase();
+  const listed = new Set((printed.skills ?? []).map(skill => key(skill.name)));
+  const levels = Math.max(0, (Number(actor.system?.level) || 0) - (Number(printed.level) || 0));
+  const skills = [...(actor.items ?? [])].filter(item => item.type === "skill" && !listed.has(key(item.name))).length;
+  const perMitama = CONFIG.SMT.fusion?.mitamaFatePenalty || 1;
+  const mitama = Math.floor(Math.max(0, Number(actor.system?.fateMaxPenalty) || 0) / perMitama);
+  return levels + skills + mitama;
+}
+export function raisedReward(value, steps) {
+  const base = sanitizeRewardValue(value);
+  return checkedTotal(Math.floor(base * (100 + CONFIG.SMT.rewards.raisedPercentPerStep * sanitizeRewardValue(steps)) / 100));
+}
+
 // Total EXP/macca/loot of the foes (p.46, p.48); EXP summed in full, not divided.
 export function tallyFoeRewards(foes, partyLevel) {
   let exp = 0;
@@ -212,8 +234,9 @@ export function tallyFoeRewards(foes, partyLevel) {
   for (const foe of foes ?? []) {
     const drops = foe.system?.drops ?? {};
     const bonus = assignedBossBonus(foe);
-    const foeExp = expForDefeat(sanitizeRewardValue(drops.exp) + bonus, foe.system?.level, partyLevel);
-    const foeMacca = sanitizeRewardValue(drops.macca) + bonus;
+    const raised = sanitizeRewardValue(foe.raised ?? 0);
+    const foeExp = expForDefeat(raisedReward(drops.exp, raised) + bonus, foe.system?.level, partyLevel);
+    const foeMacca = raisedReward(drops.macca, raised) + bonus;
     exp += foeExp;
     macca += foeMacca;
 
@@ -508,4 +531,36 @@ export async function postRewardCard({ foes, recipients, exp, maccaTotal, maccaP
     speaker: ChatMessage.getSpeaker({ alias: game.i18n.localize("SMT.Rewards.Title") }),
     content
   });
+}
+
+// Scenario EXP (pp.48, 54, 88): Party Level x 10 for each PC who was with the story
+// to the end, handed out at the Cooldown. Banked like combat EXP; a PC with enough
+// may then level up as usual.
+export function scenarioExp(partyLevel) {
+  const level = sanitizeRewardValue(Number(partyLevel));
+  return checkedTotal(level * CONFIG.SMT.rewards.scenarioExpPerLevel);
+}
+
+const SCENARIO_KEY = "scenarioExpSession";
+export const scenarioExpPaidFor = (actor, session) => actor?.getFlag?.(FLAG_SCOPE, SCENARIO_KEY) === session;
+
+// The GM names who stayed to the end. A repeat is never refused; the session mark
+// only lets the dialog leave already-paid PCs unticked.
+export async function grantScenarioExp(actors, { partyLevel, session }) {
+  if (!canGrantRewards()) {
+    ui.notifications.warn(game.i18n.localize("SMT.Warnings.RewardsGM"));
+    return 0;
+  }
+  const exp = scenarioExp(partyLevel);
+  if (!actors?.length || exp <= 0) return 0;
+  // Stage every balance before the first write, as the combat payout does.
+  const updates = actors.map(actor => [actor, { ..._actorRewardUpdate(actor, exp, 0),
+    [`flags.${FLAG_SCOPE}.${SCENARIO_KEY}`]: session }]);
+  for (const [actor, update] of updates) await actor.update(update);
+  await ChatMessage.create({
+    speaker: ChatMessage.getSpeaker({ alias: game.i18n.localize("SMT.Cooldown.Title") }),
+    content: `<p>${foundry.utils.escapeHTML(game.i18n.format("SMT.Cooldown.Awarded",
+      { exp, level: partyLevel, names: actors.map(actor => actor.name).join(", ") }))}</p>`
+  });
+  return exp;
 }

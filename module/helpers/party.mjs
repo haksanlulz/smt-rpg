@@ -154,9 +154,30 @@ export async function departActors(actors, { combat = game.combat } = {}) {
     await combat.setFlag("smt-rpg", "departedActors", [...new Set([...prior, ...actors.map(a => a.uuid)])]);
   }
   if (departing.length) await combat.deleteEmbeddedDocuments("Combatant", departing.map(c => c.id));
-  const remaining = [...(combat?.combatants ?? [])].filter(c => !departing.some(d => d.id === c.id) && c.actor && !c.isDefeated);
-  // Foundry endCombat() opens an additional confirmation. The resolved departure
-  // already determines that combat ends, so delete through the document API directly.
-  if (combat?.started && new Set(remaining.map(c => allegiance(c.actor, c))).size < 2) await combat.delete();
+  await endCombatIfDecided(combat, { excluding: departing });
   return departing.length;
+}
+
+// A combatant who has died: tracker Defeated, the Death ailment, or 0 HP (pp.63, 67).
+export function combatantFallen(combatant) {
+  const actor = combatant?.actor;
+  if (!actor || combatant.isDefeated || actor.system?.deathAilment) return true;
+  const hp = actor.system?.hp?.value;
+  return typeof hp === "number" && hp <= 0;
+}
+
+// "Combat ends once all opponents on one side have died, fled, or retreated due to
+// negotiation" (p.63). Flight and negotiation remove the combatant; death leaves it
+// in the tracker, so the fallen are skipped here. Foundry endCombat() opens an extra
+// confirmation; the outcome is already decided, so delete through the document API.
+// Several deaths from one "all" attack each ask; the first deletion answers for the rest.
+const endingCombats = new Set();
+export async function endCombatIfDecided(combat, { excluding = [] } = {}) {
+  if (!combat?.started || endingCombats.has(combat.id)) return false;
+  const standing = [...(combat.combatants ?? [])]
+    .filter(c => !excluding.some(d => d.id === c.id) && !combatantFallen(c));
+  if (new Set(standing.map(c => allegiance(c.actor, c))).size >= 2) return false;
+  endingCombats.add(combat.id);
+  try { await combat.delete(); } finally { endingCombats.delete(combat.id); }
+  return true;
 }
