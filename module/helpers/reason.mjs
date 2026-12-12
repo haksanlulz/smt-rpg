@@ -1,4 +1,5 @@
 import { partyState, changeParty, activePartyActors, allegiance } from "./party.mjs";
+import { formatText, htmlText } from "./text.mjs";
 export function contribution(endorsements, faction, die) {
   if (!String(faction).trim() || !Number.isInteger(die) || die < 1 || die > 10) return null;
   const next = Object.fromEntries(Object.entries(endorsements ?? {}).map(([key, value]) => [key, Math.max(0, Math.floor(Number(value) || 0) - (key === faction ? 0 : 1))]));
@@ -76,7 +77,7 @@ export async function summonOuterGod(actor, id, name, { holyGround = false } = {
     });
   }
   if (god) await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor }),
-    content: `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Himorogi.Summoned", { god: foundry.utils.escapeHTML(name), cost })}</p></div>` });
+    content: `<div class="smt-roll effect-notice"><p>${formatText("SMT.Himorogi.Summoned", { god: name, cost })}</p></div>` });
   return god;
 }
 export async function useHimorogi(id, effect, { target = null, message = null } = {}) {

@@ -7,6 +7,7 @@ import { spendUse, ledgerKey } from "./uses.mjs";
 import { fatePayer, fateShiftedTn, fateShownAfter, settleFateRoll, spendFate } from "./fate.mjs";
 import { tacticalGridEnabled } from "./tactical-grid.mjs";
 import { hitReceipt, withHitReceipt } from "./hit-receipts.mjs";
+import { formatText, htmlText } from "./text.mjs";
 
 // Resolvers claim a message id here before their first await, guarding double-click/concurrent re-entry on top of the persisted `resolved` flag.
 export const combatLocks = new Set();
@@ -242,7 +243,7 @@ export async function promptMultiAction(tn, plan, label) {
 
   const picked = await foundry.applications.api.DialogV2.prompt({
     window: { title: game.i18n.localize("SMT.MultiAction.Title") },
-    content: `<p>${game.i18n.format("SMT.MultiAction.Prompt", { action: label, tn })}</p>`
+    content: `<p>${formatText("SMT.MultiAction.Prompt", { action: label, tn })}</p>`
       + `<select name="parts" style="width:100%;">${options.join("")}</select>`,
     ok: {
       label: game.i18n.localize("SMT.MultiAction.Confirm"),
@@ -686,7 +687,7 @@ async function _resolveStoneShatter(target, pct) {
   });
 
   const key = shattered ? "SMT.Stone.Shatters" : "SMT.Stone.Holds";
-  const content = `<div class="smt-roll effect-notice"><p>${game.i18n.format(key, { name: target.name, pct })}</p></div>`;
+  const content = `<div class="smt-roll effect-notice"><p>${formatText(key, { name: target.name, pct })}</p></div>`;
   await ChatMessage.create({
     speaker: ChatMessage.getSpeaker({ actor: target }),
     content,

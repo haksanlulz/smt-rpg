@@ -1,5 +1,6 @@
 import { partyState, activePartyActors } from "./party.mjs";
 import { fusePartyDemons, inheritanceOptions, manifestDemon, evolveDemon, evolveManikin, sakahagiAvailable, isManikin } from "./transformations.mjs";
+import { formatText, htmlText } from "./text.mjs";
 const loc = key => game.i18n.localize(key);
 const esc = value => foundry.utils.escapeHTML(String(value ?? ""));
 const select = (name, options) => `<select name="${name}">${options.map(([value, label]) => `<option value="${esc(value)}">${esc(label)}</option>`).join("")}</select>`;
@@ -9,9 +10,9 @@ export async function chooseInheritance({ payload, initial, candidates, allowed,
   const cap = Math.max(0, Math.min(allowed, CONFIG.SMT.fusion.skillCap - initial.length));
   const content = `<p>${esc(payload.name)} — ${loc("SMT.Level")} ${recipe?.level ?? payload.system.level}</p>`
     + `<p>${Object.keys(CONFIG.SMT.stats).map(stat => `${loc(CONFIG.SMT.stats[stat])}: ${payload.system[stat]}`).join(" · ")}</p>`
-    + (payload.system.fateMaxPenalty ? `<p>${game.i18n.format("SMT.Transform.FatePenalty", { penalty: payload.system.fateMaxPenalty })}</p>` : "")
+    + (payload.system.fateMaxPenalty ? `<p>${formatText("SMT.Transform.FatePenalty", { penalty: payload.system.fateMaxPenalty })}</p>` : "")
     + `<p>${loc("SMT.Transform.InitialSkills")}: ${initial.map(i => esc(i.name)).join(", ")}</p>`
-    + `<p>${game.i18n.format("SMT.Transform.ChooseSkills", { count: cap })}</p>`
+    + `<p>${formatText("SMT.Transform.ChooseSkills", { count: cap })}</p>`
     + options.map(item => `<label><input type="checkbox" name="skill" value="${esc(item.name)}">${esc(item.name)}</label>`).join("<br>")
     + (options.some(item => /^wing buffet$/i.test(item.name)) ? `<p><label><input type="checkbox" name="hasWings">${loc("SMT.Transform.HasWings")}</label></p>` : "");
   return foundry.applications.api.DialogV2.prompt({

@@ -1,5 +1,6 @@
 import { isMuteSealed } from "../helpers/ailments.mjs";
 import { gearHoldRefusal } from "../helpers/gear.mjs";
+import { formatText, htmlText } from "../helpers/text.mjs";
 
 // What Analyze reveals (p.102, "all info in their statblock"): level, HP, MP, stats,
 // affinities and skills, as one chat line.
@@ -168,7 +169,7 @@ export default class SMTItem extends Item {
       if (!(await actor.spendSkillUse(this))) return;
       await ChatMessage.create({
         speaker: ChatMessage.getSpeaker({ actor }),
-        content: `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Passive.OnceASnake", { name: foundry.utils.escapeHTML(actor.name) })}</p></div>`
+        content: `<div class="smt-roll effect-notice"><p>${formatText("SMT.Passive.OnceASnake", { name: actor.name })}</p></div>`
       });
       return;
     }
@@ -602,7 +603,7 @@ export default class SMTItem extends Item {
     if (target.system.isBoss) {
       await ChatMessage.create({
         speaker: ChatMessage.getSpeaker({ actor }),
-        content: `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Analyze.Boss", { name: target.name })}</p></div>`
+        content: `<div class="smt-roll effect-notice"><p>${formatText("SMT.Analyze.Boss", { name: target.name })}</p></div>`
       });
       return;
     }
@@ -687,7 +688,7 @@ export default class SMTItem extends Item {
 
     await ChatMessage.create({
       speaker: ChatMessage.getSpeaker({ actor }),
-      content: `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Fumble.HitOwnSide", {
+      content: `<div class="smt-roll effect-notice"><p>${formatText("SMT.Fumble.HitOwnSide", {
         name: actor.name,
         victims: victims.map(v => v.target === "self" ? actor.name : allies[v.index]?.actor?.name)
           .filter(Boolean).join(", ")

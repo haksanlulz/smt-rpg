@@ -20,6 +20,7 @@
 
 import { allegiance, activePartyActors } from "./party.mjs";
 import { evaluateInitiativeRoll } from "./power.mjs";
+import { formatText, htmlText } from "./text.mjs";
 export const ENCOUNTER_OUTCOMES = ["critical", "success", "failure", "autoFail", "fumble"];
 
 // What one PC's Luck check contributes (p.70): Critical +2, Success +1, Failure -1,
@@ -191,7 +192,7 @@ export async function runEncounterCheck(combat, { pcsPrepared = false, demonsPre
   if (dark) {
     const darkRoll = await new Roll("1d100").evaluate();
     effect = darkZoneEncounterEffect(effect, darkRoll.total);
-    darkLine = `<p>${game.i18n.format("SMT.Zone.DarkAmbushRoll", { roll: darkRoll.total, chance: CONFIG.SMT.zones.darkAmbushChance })}</p>`;
+    darkLine = `<p>${formatText("SMT.Zone.DarkAmbushRoll", { roll: darkRoll.total, chance: CONFIG.SMT.zones.darkAmbushChance })}</p>`;
   }
 
   if (CONFIG.SMT.debug) console.log("smt-rpg | Encounter check", { tnShift, results, sum, effect });
@@ -199,7 +200,7 @@ export async function runEncounterCheck(combat, { pcsPrepared = false, demonsPre
   await ChatMessage.create({
     content: `<div class="smt-roll effect-notice"><p><strong>${game.i18n.localize("SMT.Encounter.CheckLabel")}</strong></p>`
       + `<p>${lines.join("<br>")}</p>`
-      + `<p><strong>${game.i18n.format("SMT.Encounter.Total", { sum })}</strong> — `
+      + `<p><strong>${formatText("SMT.Encounter.Total", { sum })}</strong> — `
       + `${game.i18n.localize(`SMT.Encounter.Effect.${effect.id}`)}</p>${darkLine}</div>`
   });
 

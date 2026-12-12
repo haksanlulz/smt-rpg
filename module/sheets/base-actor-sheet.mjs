@@ -1,5 +1,6 @@
 import { SMT } from "../config.mjs";
 import { ELEMENTS, AILMENT_ELEMENTS, STATS } from "../data/fields.mjs";
+import { formatText, htmlText } from "../helpers/text.mjs";
 
 const { HandlebarsApplicationMixin } = foundry.applications.api;
 const { ActorSheetV2 } = foundry.applications.sheets;
@@ -368,7 +369,7 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
     if (!await reloadWeapon(actor, weapon)) return;
     await ChatMessage.create({
       speaker: ChatMessage.getSpeaker({ actor }),
-      content: `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Reload.Done", { name: actor.name })}</p></div>`
+      content: `<div class="smt-roll effect-notice"><p>${formatText("SMT.Reload.Done", { name: actor.name })}</p></div>`
     });
   }
 
@@ -435,7 +436,7 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
       .join("");
     const action = await foundry.applications.api.DialogV2.prompt({
       window: { title: game.i18n.localize("SMT.Action.Aid") },
-      content: `<p>${game.i18n.format("SMT.Action.AidPrompt", { name: target.name })}</p>`
+      content: `<p>${formatText("SMT.Action.AidPrompt", { name: target.name })}</p>`
         + `<select name="action" style="width:100%;">${optionTags}</select>`,
       ok: {
         label: game.i18n.localize("SMT.Action.Aid"),
@@ -516,7 +517,7 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
     const next = current + 1;
     const confirmed = await foundry.applications.api.DialogV2.confirm({
       window: { title: game.i18n.localize("SMT.LevelUp.Title") },
-      content: `<p>${game.i18n.format("SMT.LevelUp.Prompt", { name: actor.name, current, next })}</p>`
+      content: `<p>${formatText("SMT.LevelUp.Prompt", { name: actor.name, current, next })}</p>`
         + `<ul class="smt-levelup-effects">`
         + `<li>${game.i18n.localize("SMT.LevelUp.StatPoint")}</li>`
         + `<li>${game.i18n.localize("SMT.LevelUp.FullHeal")}</li>`

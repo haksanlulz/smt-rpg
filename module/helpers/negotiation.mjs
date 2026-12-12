@@ -310,7 +310,7 @@ export async function confirmNegotiation(message) {
     if (data.mode === "information") {
       data.resolved = true; data.phase = "resolved";
       await saveCard(message, data);
-      await notice(talker, esc(data.topic) + ": " + informationLabel(data.check));
+      await notice(talker, data.topic + ": " + informationLabel(data.check));
       return data;
     }
     const terminal = data.pending.terminal;
@@ -472,8 +472,7 @@ function receivedItem(name, quantity, given = null) {
   return given === "setDown" ? game.i18n.format("SMT.Talk.ReceivedSetDown", { item: line }) : line;
 }
 function receivedList(received) {
-  const esc = foundry.utils?.escapeHTML ?? (s => s);
-  return (received ?? []).map(s => esc(String(s))).join(", ");
+  return (received ?? []).map(s => String(s)).join(", ");
 }
 export async function resolveGift(_message, talker, target) {
   const entry = lookupBand(SMT.talk.giftTable, await rollDie("1d10"));
@@ -536,7 +535,7 @@ export async function resolvePanicNegotiation(actor) {
   return check;
 }
 async function notice(actor, text) {
-  return ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor }), content: '<div class="smt-roll effect-notice"><p>' + text + "</p></div>" });
+  return ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor }), content: '<div class="smt-roll effect-notice"><p>' + esc(text) + "</p></div>" });
 }
 
 export function registerNegotiationHooks() {

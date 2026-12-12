@@ -1,3 +1,4 @@
+import { formatText, htmlText } from "./text.mjs";
 // Fleeing (p.70). Pure: reads CONFIG.SMT, touches no document.
 //
 // Rule, in brief (see p.70 for the printed text): fleeing is available in any
@@ -97,7 +98,7 @@ export async function attemptFlee(actor) {
 
   const blocked = await foundry.applications.api.DialogV2.confirm({
     window: { title: game.i18n.localize("SMT.Flee.Attempt") },
-    content: `<p>${game.i18n.format("SMT.Flee.BlockPrompt", { name: actor.name })}</p>`,
+    content: `<p>${formatText("SMT.Flee.BlockPrompt", { name: actor.name })}</p>`,
     yes: { label: game.i18n.localize("SMT.Flee.Blocked") },
     no: { label: game.i18n.localize("SMT.Flee.Unblocked") },
     rejectClose: false
@@ -232,7 +233,7 @@ export async function escapeSkillEscape(actor, item) {
   const escaped = await escapeParty(actor);
   if (escaped) await ChatMessage.create({
     speaker: ChatMessage.getSpeaker({ actor }),
-    content: `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Flee.EscapeSkillUsed", { name: foundry.utils.escapeHTML(actor.name) })}</p></div>`
+    content: `<div class="smt-roll effect-notice"><p>${formatText("SMT.Flee.EscapeSkillUsed", { name: actor.name })}</p></div>`
   });
   return escaped;
 }
@@ -244,6 +245,6 @@ async function postFleeOutcome(actor, result) {
         : result.escaped ? "SMT.Flee.Escaped" : "SMT.Flee.Failed";
   await ChatMessage.create({
     speaker: ChatMessage.getSpeaker({ actor }),
-    content: `<div class="smt-roll effect-notice"><p>${game.i18n.format(key, { name: actor.name })}</p></div>`
+    content: `<div class="smt-roll effect-notice"><p>${formatText(key, { name: actor.name })}</p></div>`
   });
 }

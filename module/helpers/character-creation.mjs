@@ -2,6 +2,7 @@
 // is supplied by the user's import; this module contains rules, not stat blocks.
 import { resolveSkillItems } from "./skill-learning.mjs";
 import { skillKey } from "./skill-compendium.mjs";
+import { formatText, htmlText } from "./text.mjs";
 
 const localize = key => game.i18n.localize(key);
 const escape = value => foundry.utils.escapeHTML(String(value));
@@ -240,7 +241,7 @@ async function initializeCharacterChoices(actor) {
     const stats = Object.keys(CONFIG.SMT.stats);
     const allocation = await foundry.applications.api.DialogV2.prompt({
       window: { title: localize("SMT.Creation.StatAllocation") },
-      content: `<p>${game.i18n.format("SMT.Creation.AllocatePoints", { points: level - 1 })}</p>`
+      content: `<p>${formatText("SMT.Creation.AllocatePoints", { points: level - 1 })}</p>`
         + stats.map(stat => `<label>${localize(CONFIG.SMT.stats[stat])}<input type="number" name="${stat}" min="0" max="${40 - updates[`system.${stat}`]}" value="0"></label>`).join(""),
       ok: { label: localize("SMT.Creation.Choose"), callback: (event, button) => Object.fromEntries(stats.map(stat => [stat, Number(button.form.elements[stat].value)])) }
     });

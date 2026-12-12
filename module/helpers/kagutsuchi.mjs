@@ -1,3 +1,4 @@
+import { formatText, htmlText } from "./text.mjs";
 // The Kagutsuchi Chart (p.56, p.301). Pure: reads CONFIG.SMT, touches no document.
 //
 // p.55: "Starting from New, it takes eight steps to get to Full, then another eight
@@ -117,7 +118,7 @@ export async function advanceKagutsuchi(steps = 1, { reason = "scene" } = {}) {
   if (CONFIG.SMT.debug) console.log("smt-rpg | Kagutsuchi", { from, to, steps, passings, reason });
 
   await ChatMessage.create({
-    content: `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Kagutsuchi.Advanced", {
+    content: `<div class="smt-roll effect-notice"><p>${formatText("SMT.Kagutsuchi.Advanced", {
       from, to, trend: game.i18n.localize(`SMT.Kagutsuchi.Trend.${phaseTrend(to)}`)
     })}</p>${isFull(to) ? `<p><em>${game.i18n.localize("SMT.Kagutsuchi.FullNotice")}</em></p>` : ""}</div>`
   });

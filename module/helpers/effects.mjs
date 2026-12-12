@@ -8,6 +8,7 @@ import { turnStartPlan, fumbledSaveResources } from "./ailments.mjs";
 import { barrierExpiry, barrierActive, barrierConsumed } from "./barriers.mjs";
 import { settleFateRoll } from "./fate.mjs";
 import { sameActor } from "./actions.mjs";
+import { formatText, htmlText } from "./text.mjs";
 
 const FLAG_SCOPE = "smt-rpg";
 const BUFF_KEY = "buff";
@@ -457,7 +458,7 @@ export async function rollCurseMishap(actor) {
 
   await ChatMessage.create({
     speaker: ChatMessage.getSpeaker({ actor }),
-    content: `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Curse.Mishap", { name: actor.name })}</p></div>`,
+    content: `<div class="smt-roll effect-notice"><p>${formatText("SMT.Curse.Mishap", { name: actor.name })}</p></div>`,
     rolls: [roll]
   });
   return true;
@@ -479,7 +480,7 @@ export async function applyPoisonDrain(actor) {
     actor: actor.name, damage, newHp
   });
 
-  const content = `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Poison.Drain", { name: actor.name, damage })}</p></div>`;
+  const content = `<div class="smt-roll effect-notice"><p>${formatText("SMT.Poison.Drain", { name: actor.name, damage })}</p></div>`;
   await ChatMessage.create({
     speaker: ChatMessage.getSpeaker({ actor }),
     content,
@@ -545,7 +546,7 @@ export async function resolvePanicAction(actor) {
     ?? SMT.panic.table[SMT.panic.table.length - 1];
   const effectText = game.i18n.localize(entry.label);
 
-  const content = `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Panic.Acts", { name: actor.name, effect: effectText })}</p></div>`;
+  const content = `<div class="smt-roll effect-notice"><p>${formatText("SMT.Panic.Acts", { name: actor.name, effect: effectText })}</p></div>`;
   await ChatMessage.create({
     speaker: ChatMessage.getSpeaker({ actor }),
     content,

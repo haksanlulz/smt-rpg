@@ -13,6 +13,7 @@ import { withHitReceipt } from "../helpers/hit-receipts.mjs";
 import { heldItemsAllowed } from "../helpers/gear.mjs";
 import { pcTokenDefaults } from "../helpers/pc-token.mjs";
 import { attackInFlight } from "../helpers/attack-state.mjs";
+import { formatText, htmlText } from "../helpers/text.mjs";
 
 // Cap on any single HP delta, guarding against NaN/Infinity or corrupted flag values.
 const MAX_HP_DELTA = 1_000_000;
@@ -472,7 +473,7 @@ export default class SMTActor extends Actor {
         : "";
       await ChatMessage.create({
         speaker: ChatMessage.getSpeaker({ actor: this }),
-        content: `<div class="smt-chat"><strong>${this.name}</strong>`
+        content: `<div class="smt-chat"><strong>${htmlText(this.name)}</strong>`
           + (learned ? ` — ${learned}` : "")
           + caveats.map(c => `<div class="smt-caveat">${c}</div>`).join("")
           + "</div>"
@@ -530,7 +531,7 @@ export default class SMTActor extends Actor {
 
     await ChatMessage.create({
       speaker: ChatMessage.getSpeaker({ actor: this }),
-      content: `<div class="smt-chat"><strong>${this.name}</strong> — ${content}</div>`,
+      content: `<div class="smt-chat"><strong>${htmlText(this.name)}</strong> — ${content}</div>`,
       rolls: roll ? [roll] : []
     });
 
@@ -585,7 +586,7 @@ export default class SMTActor extends Actor {
       await this.update({ "system.curseAilment": true });
       await ChatMessage.create({
         speaker: ChatMessage.getSpeaker({ actor: this }),
-        content: `<div class="smt-roll effect-notice"><p>${game.i18n.format("SMT.Curse.Inflicted", { name: this.name })}</p></div>`
+        content: `<div class="smt-roll effect-notice"><p>${formatText("SMT.Curse.Inflicted", { name: this.name })}</p></div>`
       });
     }
 

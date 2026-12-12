@@ -24,6 +24,7 @@ const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 // the other. Deleting and recreating them together keeps a re-import atomic from the
 // user's point of view: either every pack is the new import or none is.
 import { PACK_DEFS as PACKS, packsWithContent } from "../helpers/onboarding.mjs";
+import { formatText, htmlText } from "../helpers/text.mjs";
 
 const WRITE_CHUNK = 25;
 
@@ -188,7 +189,7 @@ export default class SMTImporterApp extends HandlebarsApplicationMixin(Applicati
     if (populated.length) {
       const confirmed = await foundry.applications.api.DialogV2.confirm({
         window: { title: i18n.localize("SMT.Importer.ReplaceTitle") },
-        content: `<p>${i18n.format("SMT.Importer.ReplaceBody",
+        content: `<p>${formatText("SMT.Importer.ReplaceBody",
           { packs: populated.map(p => `"${p.metadata.label}"`).join(", ") })}</p>`
       });
       if (!confirmed) throw new Error(i18n.localize("SMT.Importer.Cancelled"));
