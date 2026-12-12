@@ -458,6 +458,22 @@ Hooks.on("updateActor", async (actor, changed) => {
   await _syncAilmentStatus(actor);
 });
 
+// Combat ends once one side has all died (p.63), through the same ending as flight and
+// negotiation. One elected GM decides, so several clients do not each delete it.
+Hooks.on("updateActor", async (actor, changed) => {
+  if (changed.system?.deathAilment !== true && changed.system?.hp?.value === undefined) return;
+  if (!_isResponsibleGM()) return;
+  const { endCombatIfDecided } = await import("./module/helpers/party.mjs");
+  const fought = (game.combats?.contents ?? []).filter(combat => combat.started
+    && combat.combatants.some(c => c.actor?.uuid === actor.uuid));
+  for (const combat of fought) await endCombatIfDecided(combat);
+});
+Hooks.on("updateCombatant", async (combatant, changed) => {
+  if (changed.defeated !== true || !_isResponsibleGM()) return;
+  const { endCombatIfDecided } = await import("./module/helpers/party.mjs");
+  await endCombatIfDecided(combatant.parent);
+});
+
 // Mirror system.ailment + death/curse flags onto the HUD icons (p.67-68). One common-slot
 // icon at a time; Death/Curse stack alongside. Removes stale ailment effects first.
 async function _syncAilmentStatus(actor) {
