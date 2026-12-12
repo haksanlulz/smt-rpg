@@ -67,7 +67,7 @@ export async function executeBossSkill(plan) {
     const current = actor.effects.find(e => e.getFlag("smt-rpg", "combatModifier")?.aurora !== undefined);
     const old = current?.getFlag("smt-rpg", "combatModifier");
     const index = old ? (old.aurora + 1) % CONFIG.SMT.auroraElements.length : 0;
-    const payload = { name: game.i18n.localize("SMT.Combat.Aurora"), changes: [],
+    const payload = { name: game.i18n.localize("SMT.Combat.Aurora"),
       flags: { "smt-rpg": { combatModifier: { aurora: index }, combatTemporary: true } } };
     if (current) await current.update(payload); else await actor.createEmbeddedDocuments("ActiveEffect", [payload]);
     return true;
@@ -78,7 +78,7 @@ export async function executeBossSkill(plan) {
     // Prepare the expanded maxima before the document's HP/MP write guard runs.
     await actor.update({ "system.hpMaxOverride": hp, "system.mpMaxOverride": mp });
     await actor.update({ "system.hp.value": hp, "system.mp.value": mp });
-    await actor.createEmbeddedDocuments("ActiveEffect", [{ name: game.i18n.localize("SMT.Combat.FoulUnion"), changes: [],
+    await actor.createEmbeddedDocuments("ActiveEffect", [{ name: game.i18n.localize("SMT.Combat.FoulUnion"),
       flags: { "smt-rpg": { combatTemporary: true, combatModifier: { allTN: plan.parts.length * CONFIG.SMT.bossSkills[key].bonusPerMember, power: plan.parts.length * CONFIG.SMT.bossSkills[key].bonusPerMember } } } }]);
     const removed = plan.parts.filter(t => t.id !== source.id);
     const combatants = game.combat?.combatants.filter(c => removed.some(t => t.id === c.tokenId)).map(c => c.id) ?? [];

@@ -625,12 +625,12 @@ await check("p.96 an area buff or Provoke rolls once and every target gets the s
   const a = actor("buffA"), b = actor("buffB"), caster = actor("buffCaster");
   rolls.push(3, 8);
   await socket.runRelayed("buffCast", { casterTokenUuid: "buffCaster", targetTokenUuids: ["buffA", "buffB"], key: "tarukaja", itemId: "i" });
-  const value = x => Number(x.effects.find(e => e.getFlag("smt-rpg", "buff")?.effect === "tarukaja")?.changes?.[0]?.value);
+  const value = x => Number(x.effects.find(e => e.getFlag("smt-rpg", "buff")?.effect === "tarukaja")?.system?.changes?.[0]?.value);
   assert.equal(value(a), 3); assert.equal(value(b), 3);
   const p = actor("provA"), q = actor("provB");
   rolls.length = 0; rolls.push(5, 9);
   await socket.runRelayed("provoke", { casterTokenUuid: "buffCaster", targetTokenUuids: ["provA", "provB"], itemId: "i" });
-  const amount = x => Number(x.effects.find(e => e.getFlag("smt-rpg", "buff")?.effect === "provoke")?.changes?.[1]?.value);
+  const amount = x => Number(x.effects.find(e => e.getFlag("smt-rpg", "buff")?.effect === "provoke")?.system?.changes?.[1]?.value);
   assert.equal(amount(p), 5); assert.equal(amount(q), 5);
   void caster;
 });

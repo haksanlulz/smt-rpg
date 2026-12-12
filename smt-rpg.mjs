@@ -395,7 +395,8 @@ Hooks.on("createActiveEffect", async (effect, options, userId) => {
   // A real cast already carries our flag + changes — leave it untouched.
   const flags = effect.flags?.["smt-rpg"];
   if (flags?.buff || flags?.concentrate || flags?.defend !== undefined) return;
-  if (effect.changes?.length) return;
+  const { addChange, effectChanges, changeRows } = await import("./module/helpers/effects.mjs");
+  if (changeRows(effect).length) return;
 
   const statusId = [...effect.statuses][0];
   if (!statusId) return;
@@ -413,21 +414,17 @@ Hooks.on("createActiveEffect", async (effect, options, userId) => {
     // One signed buffDie as an ADD change per axis; mirrors applyBuff's first-stack branch (p.96).
     const roll = await new Roll(SMT.buffDie).evaluate();
     const magnitude = (Number(roll.total) || 0) * def.sign;
-    const changes = def.axes.map(axis => ({
-      key: `system.buffs.${axis}`,
-      mode: CONST.ACTIVE_EFFECT_MODES.ADD,
-      value: String(magnitude)
-    }));
+    const changes = def.axes.map(axis => addChange(`system.buffs.${axis}`, magnitude));
     await effect.update({
       name: `${game.i18n.localize(def.label)} ×1`,
-      changes,
+      ...effectChanges(changes),
       "flags.smt-rpg.buff": { effect: buffKey, group: def.group, stacks: 1 }
     });
   } else if (isConcentrate) {
     const bonus = SMT.concentrate.bonusPct;
     await effect.update({
       name: `${game.i18n.localize(SMT.actionEffects.concentrate.label)} +${bonus}%`,
-      changes: [{ key: "system.concentrate.amount", mode: CONST.ACTIVE_EFFECT_MODES.ADD, value: String(bonus) }],
+      ...effectChanges([addChange("system.concentrate.amount", bonus)]),
       // Empty action: consumeConcentrate treats a falsy held action as "any" (p.64).
       "flags.smt-rpg.concentrate": { action: "" }
     });
@@ -435,7 +432,7 @@ Hooks.on("createActiveEffect", async (effect, options, userId) => {
     const bonus = SMT.defend.dodgeBonus;
     await effect.update({
       name: `${game.i18n.localize(SMT.actionEffects.defend.label)} +${bonus}%`,
-      changes: [{ key: "system.defend.amount", mode: CONST.ACTIVE_EFFECT_MODES.ADD, value: String(bonus) }],
+      ...effectChanges([addChange("system.defend.amount", bonus)]),
       "flags.smt-rpg.defend": true
     });
   }

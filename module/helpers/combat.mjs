@@ -637,7 +637,6 @@ export async function resolveAttack(message, index, skipDodge = false) {
     if (riders?.weakensPhys && dmgResult && !dmgResult.isNull && !dmgResult.isDrain && !dmgResult.isRepel && !done.has("weak")) {
       await target.createEmbeddedDocuments("ActiveEffect", [{
         name: game.i18n.localize("SMT.Combat.WeakPhys"),
-        changes: [],
         flags: { "smt-rpg": { combatTemporary: true, combatModifier: { weakPhys: true } } }
       }]);
       await _markTargetStage(message, index, "weak");

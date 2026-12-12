@@ -220,7 +220,7 @@ export default class SMTBaseActorSheet extends HandlebarsApplicationMixin(ActorS
     for (const e of this.document.effects) {
       const f = e.flags?.["smt-rpg"];
       if (!f) continue;
-      const mag = Number(e.changes?.[0]?.value) || 0;
+      const mag = Number((e.system?.changes ?? e.changes)?.[0]?.value) || 0;
       let kind = null;
       let detail = "";
       if (f.buff) {

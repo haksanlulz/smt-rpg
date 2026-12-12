@@ -8,7 +8,7 @@ export async function applyExplorationEffect(actor, kind) {
   await actor.createEmbeddedDocuments("ActiveEffect", [{
     name: game.i18n.localize(CONFIG.SMT.itemSpecialEffects[kind]),
     img: "icons/magic/perception/eye-ringed-glow-angry-large-teal.webp",
-    changes: [], flags: { "smt-rpg": { exploration: { kind, level: actor.system.level } } }
+    flags: { "smt-rpg": { exploration: { kind, level: actor.system.level } } }
   }]);
   return true;
 }
