@@ -65,9 +65,15 @@ await check("the reward card names the Gear that was set down", () => {
 await check("p.123 two minions spending one boss's last Fate Point: only one spend lands", async () => {
   const boss = { uuid: "Actor.boss", system: { fatePoints: { value: SMT.fate.cost } },
     async update(changes) { await new Promise(r => setTimeout(r, 5)); boss.system.fatePoints.value = changes["system.fatePoints.value"]; } };
-  const results = await Promise.all([fate.spendFate(boss), fate.spendFate(boss)]);
-  assert.deepEqual(results.sort(), [false, true]);
+  const warned = [], warn = ui.notifications.warn;
+  ui.notifications.warn = m => warned.push(m);
+  try {
+    const results = await Promise.all([fate.spendFate(boss), fate.spendFate(boss)]);
+    assert.deepEqual(results.sort(), [false, true]);
+  } finally { ui.notifications.warn = warn; }
   assert.equal(boss.system.fatePoints.value, 0, "never below zero");
+  assert.equal(warned.length, 1, "the refused spend says why");
+  assert.match(warned[0], /SMT\.FateNoneLeft/);
 });
 await check("every Fate debit goes through the shared spend", () => {
   for (const file of ["../module/helpers/fate.mjs", "../module/helpers/combat.mjs", "../module/helpers/combat-sequence.mjs"]) {
@@ -185,6 +191,16 @@ await check("a cancelled attack check cannot be committed afterwards", () => {
   const cancel = src.slice(src.indexOf("export async function cancelPendingAttack"));
   assert.match(cancel, /cancelled: true[^;]{0,80}finalizing: null/);
   assert.match(src, /check\?\.deferred && !check\.cancelled/);
+});
+
+// Foundry expands dotted keys into nested objects; a key that is also the prefix of
+// another ("SMT.Fate" and "SMT.Fate.NoneLeft") makes the expansion fail, and every
+// system string then shows as its raw key. Seen live after adding such a key.
+await check("no lang key is the prefix of another", () => {
+  const keys = Object.keys(JSON.parse(read("../lang/en.json")));
+  const all = new Set(keys);
+  const clashes = keys.filter(key => key.split(".").some((_, i, parts) => i > 0 && all.has(parts.slice(0, i).join("."))));
+  assert.deepEqual(clashes, []);
 });
 
 console.log(`core-book-review: ${passed} passed, ${failed} failed`);

@@ -1180,6 +1180,7 @@
   "SMT.Transform.SakahagiTendencyConfirm": "This Manikin's evil tendency is strong (Sakahagi, party level 60 or higher).",
   "SMT.FateLowerTN": "Fate: Lower TN (−20%)",
   "SMT.Talk.FateLower": "Lower TN −20 (1 FP)",
+  "SMT.FateNoneLeft": "{name} has only {have} Fate Points left; the roll stands as it is.",
   "SMT.FateMinion.BossPays": "{boss} spends Fate on this minion ({points} left).",
   "SMT.FateTn.Direction": "Fate changes the TN",
   "SMT.FateTn.Raise": "Raise (+20 each)",

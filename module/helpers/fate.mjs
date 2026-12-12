@@ -80,14 +80,19 @@ export function minionBossFor(actor, combatants = globalThis.game?.combat?.comba
 
 // Spend Fate from one payer, one spend at a time: the balance is read again when the
 // spend runs, so two minions of one boss cannot both spend its last point. Resolves
-// false, spending nothing, when the payer no longer has enough.
+// false, spending nothing, when the payer no longer has enough, and says so: the other
+// prompt may have shown the same last point.
 const fateQueues = new Map();
 export function spendFate(payer, points = 1) {
   const key = payer?.uuid ?? payer?.id;
   const job = (fateQueues.get(key) ?? Promise.resolve()).then(async () => {
     const cost = CONFIG.SMT.fate.cost * points;
     const have = Number(payer?.system?.fatePoints?.value) || 0;
-    if (!payer || !(points > 0) || have < cost) return false;
+    if (!payer || !(points > 0)) return false;
+    if (have < cost) {
+      globalThis.ui?.notifications?.warn(game.i18n.format("SMT.FateNoneLeft", { name: payer.name, have }));
+      return false;
+    }
     await payer.update({ "system.fatePoints.value": have - cost });
     return true;
   });
