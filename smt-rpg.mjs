@@ -368,7 +368,24 @@ Hooks.on("renderChatMessageHTML", (message, html) => {
   _bindFateDamageButtons(message, html);
   _bindNegotiationButtons(message, html);
   _bindCounterButton(message, html);
+  _bindFleeStrikeButtons(message, html);
 });
+
+// p.70: a fumbled escape offers each enemy one basic strike. Only the GM takes them.
+async function _bindFleeStrikeButtons(message, html) {
+  const data = message.getFlag("smt-rpg", "fleeStrikes");
+  if (!data) return;
+  for (const btn of html.querySelectorAll('[data-action="flee-strike"]')) {
+    const index = Number(btn.dataset.index);
+    if (!game.user.isGM || data.strikers?.[index]?.taken) { btn.disabled = true; continue; }
+    btn.addEventListener("click", async (event) => {
+      event.preventDefault();
+      btn.disabled = true;
+      const { takeFleeStrike } = await import("./module/helpers/flee.mjs");
+      await takeFleeStrike(message, index);
+    });
+  }
+}
 
 // Elect one responsible client so a hook that fires everywhere writes once: active GM if
 // any is connected, else the lowest-id connected owner.
