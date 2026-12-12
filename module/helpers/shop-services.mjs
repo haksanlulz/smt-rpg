@@ -7,6 +7,15 @@ import { withInventoryTransaction, removeItemQuantity } from "./inventory-transf
 import { skillKey } from "./skill-compendium.mjs";
 
 const SERVICES = ["hp", "mp", "revive", "curse", "ailment"];
+
+// One quote line: HP/MP amounts plus every cure bought, so the price is legible.
+function fountainLine(name, quote) {
+  const cures = ["revive", "curse", "ailment"].filter(key => quote[key])
+    .map(key => game.i18n.localize(`SMT.Services.Offer.${key}`));
+  return game.i18n.format("SMT.Services.FountainLine", {
+    name, hp: quote.healedHp, mp: quote.healedMp, cost: quote.cost,
+    cures: cures.length ? `, ${cures.join(", ")}` : "" });
+}
 const STATS = ["strength", "magic", "vitality", "agility", "luck"];
 const warn = (key, data) => ui.notifications.warn(data ? game.i18n.format(key, data) : game.i18n.localize(key));
 const validAmount = value => Number.isSafeInteger(value) && value >= 0;
@@ -111,8 +120,7 @@ export async function purchaseFountain({ payer, orders = [], rates: overrides = 
       for (const actor of done) await actor.update(before.get(actor.id)).catch(() => {});
       warn("SMT.Services.Failed"); return false;
     }
-    const lines = quotes.map(({ actor, quote }) => game.i18n.format("SMT.Services.FountainLine", {
-      name: actor.name, hp: quote.healedHp, mp: quote.healedMp, cost: quote.cost }));
+    const lines = quotes.map(({ actor, quote }) => fountainLine(actor.name, quote));
     await notice(payer, [game.i18n.format("SMT.Services.FountainPaid", { payer: payer.name, cost: total }), ...lines]);
     return true;
   });
@@ -340,7 +348,7 @@ export async function openFountain(actor) {
   const spot = SERVICES.map(key => `<label><input type="checkbox" name="offer-${key}" checked>${local(`SMT.Services.Offer.${key}`)}`
     + `<input type="number" name="rate-${key}" min="0" step="1" value="${base[key]}"></label>`).join("");
   const choice = await foundry.applications.api.DialogV2.prompt({
-    window: { title: local("SMT.Services.Fountain") },
+    window: { title: local("SMT.Services.Fountain") }, classes: ["smt-scroll-dialog"],
     content: `<p>${esc(local("SMT.Services.FountainRule"))}</p>${payerSelect(people)}${rows}`
       + `<fieldset><legend>${local("SMT.Services.HealSpot")}</legend>${spot}</fieldset>${approval}`,
     ok: { label: local("SMT.Services.Quote"), callback: (_event, button) => {
@@ -363,9 +371,8 @@ export async function openFountain(actor) {
   if (refused) { warn(refused.quote.error); return false; }
   const total = quotes.reduce((sum, row) => sum + row.quote.cost, 0);
   const confirmed = await foundry.applications.api.DialogV2.confirm({
-    window: { title: local("SMT.Services.Fountain") },
-    content: quotes.map(({ a, quote }) => `<p>${esc(game.i18n.format("SMT.Services.FountainLine",
-      { name: a.name, hp: quote.healedHp, mp: quote.healedMp, cost: quote.cost }))}</p>`).join("")
+    window: { title: local("SMT.Services.Fountain") }, classes: ["smt-scroll-dialog"],
+    content: quotes.map(({ a, quote }) => `<p>${esc(fountainLine(a.name, quote))}</p>`).join("")
       + `<p><strong>${esc(game.i18n.format("SMT.Services.Total", { payer: payer.name, cost: total, macca: payer.system.macca }))}</strong></p>`
   }).catch(() => false);
   if (!confirmed) return false;
@@ -385,7 +392,7 @@ export async function openSkillRecording(actor) {
   if (!options.length) { warn("SMT.Services.NoRecord"); return false; }
   const current = record ? game.i18n.format("SMT.Services.CurrentRecord", { skill: record.name }) : local("SMT.Services.NoRecord");
   const choice = await foundry.applications.api.DialogV2.prompt({
-    window: { title: local("SMT.Services.SkillRecording") },
+    window: { title: local("SMT.Services.SkillRecording") }, classes: ["smt-scroll-dialog"],
     content: `<p>${esc(local("SMT.Services.SkillRecordingRule"))}</p><p>${esc(current)}</p>${payerSelect(people)}`
       + `<label>${local("SMT.Services.Service")}<select name="service">${options.join("")}</select></label>${approval}`,
     ok: { label: local("SMT.Services.SkillRecording"), callback: (_event, button) => ({
@@ -412,7 +419,7 @@ export async function openGemExchange(actor) {
     options.push(`<option value="${kind}:${index}" ${short ? "disabled" : ""}>${esc(`${label} — ${gemText(row.gems)}`)}</option>`);
   });
   const choice = await foundry.applications.api.DialogV2.prompt({
-    window: { title: local("SMT.Services.Rag") },
+    window: { title: local("SMT.Services.Rag") }, classes: ["smt-scroll-dialog"],
     content: `<p>${esc(local("SMT.Services.RagRule"))}</p><label>${local("SMT.Services.Exchange")}<select name="row">${options.join("")}</select></label>${approval}`,
     ok: { label: local("SMT.Services.Exchange"), callback: (_event, button) => ({
       row: field(button.form, "row").value, approved: field(button.form, "available").checked }) }

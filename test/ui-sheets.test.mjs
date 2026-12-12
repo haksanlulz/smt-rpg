@@ -441,6 +441,15 @@ if (relayFromControls) {
   }
 }
 
+// --- U12: long service dialogs scroll instead of clipping their top rows ---
+{
+  const src = JS_SRC.find(([p]) => p.endsWith("shop-services.mjs"))?.[1] ?? "";
+  const dialogs = src.match(/DialogV2\.(prompt|confirm)\(\{[^]*?window: \{[^}]*\}[^\n]*/g) ?? [];
+  ok(dialogs.length >= 4, `U12a the service dialogs are found (${dialogs.length})`);
+  ok(dialogs.every(d => d.includes("smt-scroll-dialog")), "U12b every service dialog carries the scrolling class");
+  ok(/\.smt-scroll-dialog \.window-content\s*\{[^}]*overflow-y:\s*auto/.test(CSS), "U12c the scrolling class lets the content scroll");
+}
+
 // --- J4: the counter offer is visibly unavailable to viewers who cannot take it -------
 {
   const src = JS_SRC.find(([p]) => p === "smt-rpg.mjs")[1];

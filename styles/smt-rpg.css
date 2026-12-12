@@ -66,6 +66,12 @@
   font-family: "Signika", sans-serif;
 }
 
+/* Service dialogs list one row per party member plus the price table; on a short
+   screen Foundry clamps the window to the viewport, so the content must scroll. */
+.smt-scroll-dialog .window-content {
+  overflow-y: auto;
+}
+
 /* Ensure the window-content fills the application and allows scrolling */
 .smt-rpg .window-content {
   display: flex;
