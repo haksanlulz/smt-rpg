@@ -212,11 +212,14 @@ export async function onDarkZoneEntered(region, tokenDoc) {
   return { lost, lifted: false };
 }
 
+// By the time a token's exit is heard it has already left `region.tokens`, so the
+// prune in partyInside has dropped it; the stored record is brought in line either way.
 export async function onDarkZoneExited(region, tokenDoc) {
   if (!game.user.isActiveGM || !region || !tokenDoc) return;
   const inside = partyInside(region);
-  if (!inside.delete(tokenDoc.uuid)) return;
-  await saveInside(region, inside);
+  inside.delete(tokenDoc.uuid);
+  const stored = region.getFlag?.("smt-rpg", "partyInside") ?? [];
+  if (stored.length !== inside.size || stored.some(uuid => !inside.has(uuid))) await saveInside(region, inside);
 }
 
 // Region Behavior types. Built lazily so the pure half above loads without Foundry.

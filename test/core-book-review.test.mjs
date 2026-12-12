@@ -123,6 +123,7 @@ await check("p.240 the party entering a dark zone together checks Luck once", as
   assert.equal(a.rolls + b.rolls, 2);
   // The whole party leaves and comes back: a new entry.
   region.tokens.clear(); await zones.onDarkZoneExited(region, ta); await zones.onDarkZoneExited(region, tb);
+  assert.deepEqual(region.getFlag("smt-rpg", "partyInside"), [], "the stored record empties as the party leaves");
   region.tokens.add(ta); await zones.onDarkZoneEntered(region, ta);
   assert.equal(a.rolls + b.rolls, 4);
 });
