@@ -22,6 +22,9 @@ globalThis.foundry = {
   abstract: { TypeDataModel: class {} }
 };
 const { default: SMTActor } = await import("../module/documents/actor.mjs");
+// The switch handler loads socket.mjs on demand; loading it here first means the
+// handler's import resolves from the module cache before settle()'s timer fires.
+await import("../module/helpers/socket.mjs");
 
 let passed = 0, failed = 0;
 async function check(name, fn) {
