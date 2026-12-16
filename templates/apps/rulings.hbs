@@ -1,0 +1,16 @@
+<div class="smt-rulings-body">
+  <p class="smt-rulings-intro">{{localize "SMT.Rulings.Intro"}}</p>
+  <ul class="smt-rulings-list">
+    {{#each rulings}}
+    <li class="smt-ruling{{#if changed}} smt-ruling--changed{{/if}}">
+      <label for="smt-ruling-{{id}}" class="smt-ruling-name">{{localize name}} <span class="smt-ruling-page">p.{{page}}</span></label>
+      <select id="smt-ruling-{{id}}" name="{{field}}" aria-describedby="smt-ruling-{{id}}-hint">
+        {{#each options}}
+        <option value="{{value}}" {{#if selected}}selected{{/if}}>{{localize label}}{{#if isDefault}} {{localize "SMT.Rulings.DefaultMark"}}{{/if}}</option>
+        {{/each}}
+      </select>
+      <p id="smt-ruling-{{id}}-hint" class="hint">{{localize hint}}</p>
+    </li>
+    {{/each}}
+  </ul>
+</div>

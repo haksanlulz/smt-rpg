@@ -1,0 +1,164 @@
+{{#if showNPCActions}}
+<div class="effect-actions">
+  <button type="button" class="effect-action-btn" data-action="npcNext">{{localize "SMT.Combat.NextNPC"}}</button>
+  <button type="button" class="effect-action-btn" data-action="npcRandom">{{localize "SMT.Combat.RandomNPC"}}</button>
+</div>
+{{/if}}
+{{#if tacticalGrid}}
+<div class="effect-actions">
+  <button type="button" class="effect-action-btn" data-action="doubleMove">{{localize "SMT.Grid.DoubleMove"}}</button>
+  <button type="button" class="effect-action-btn" data-action="finishMove">{{localize "SMT.Grid.FinishMove"}}</button>
+  {{#if isGM}}<button type="button" class="effect-action-btn" data-action="prepareGrid">{{localize "SMT.Grid.Prepare"}}</button>{{/if}}
+</div>
+<p class="grid-instructions">{{localize "SMT.Grid.Instructions"}}</p>
+{{/if}}
+{{!-- HP / MP / Fate Bars --}}
+<div class="combat-resources">
+  <div class="resource-bar hp-bar">
+    <label for="{{@root.rootId}}-hp">{{localize "SMT.HP"}}</label>
+    <div class="bar-container">
+      <input type="number" id="{{@root.rootId}}-hp" name="system.hp.value" value="{{source.hp.value}}" min="0" max="{{system.hp.max}}" />
+      <span class="separator">/</span>
+      <span class="max-value">{{system.hp.max}}</span>
+    </div>
+  </div>
+
+  <div class="resource-bar mp-bar">
+    <label for="{{@root.rootId}}-mp">{{localize "SMT.MP"}}</label>
+    <div class="bar-container">
+      <input type="number" id="{{@root.rootId}}-mp" name="system.mp.value" value="{{source.mp.value}}" min="0" max="{{system.mp.max}}" />
+      <span class="separator">/</span>
+      <span class="max-value">{{system.mp.max}}</span>
+    </div>
+  </div>
+
+  <div class="resource-bar fate-bar">
+    <label for="{{@root.rootId}}-fate">{{localize "SMT.Fate"}}</label>
+    <div class="bar-container">
+      <input type="number" id="{{@root.rootId}}-fate" name="system.fatePoints.value" value="{{source.fatePoints.value}}" min="0" max="{{system.fatePoints.max}}" />
+      <span class="separator">/</span>
+      <span class="max-value">{{system.fatePoints.max}}</span>
+    </div>
+  </div>
+</div>
+
+{{!-- Resistances, base power and derived TNs: one row of read-outs. --}}
+<dl class="derived-values">
+  <div class="derived-value">
+    <dt>{{localize "SMT.PhysResist"}}</dt>
+    <dd>{{system.physicalResistance}}</dd>
+  </div>
+  <div class="derived-value">
+    <dt>{{localize "SMT.MagResist"}}</dt>
+    <dd>{{system.magicalResistance}}</dd>
+  </div>
+  <div class="derived-value">
+    <dt>{{localize "SMT.BasePhysPower"}}</dt>
+    <dd>{{system.basePhysicalPower}}</dd>
+  </div>
+  <div class="derived-value">
+    <dt>{{localize "SMT.BaseMagPower"}}</dt>
+    <dd>{{system.baseMagicalPower}}</dd>
+  </div>
+  <div class="derived-value">
+    <dt>{{localize "SMT.DodgeTN"}}</dt>
+    <dd><button type="button" class="smt-link" data-action="rollCheck" data-combat="true" data-tooltip="{{localize 'SMT.Check.ModifierHint'}}" data-tn="{{system.dodgeTN}}" data-label="{{localize 'SMT.DodgeTN'}}" aria-label="{{localize 'SMT.UI.RollCheckNamed' check=(localize 'SMT.DodgeTN') shown=(concat system.dodgeTN '%')}}">{{system.dodgeTN}}%</button></dd>
+  </div>
+  <div class="derived-value">
+    <dt>{{localize "SMT.NegotiationTN"}}</dt>
+    <dd><button type="button" class="smt-link" data-action="rollCheck" data-tooltip="{{localize 'SMT.Check.ModifierHint'}}" data-tn="{{system.negotiationTN}}" data-label="{{localize 'SMT.NegotiationTN'}}" aria-label="{{localize 'SMT.UI.RollCheckNamed' check=(localize 'SMT.NegotiationTN') shown=(concat system.negotiationTN '%')}}">{{system.negotiationTN}}%</button></dd>
+  </div>
+  <div class="derived-value">
+    <dt>{{localize "SMT.SaveTN"}}</dt>
+    <dd><button type="button" class="smt-link" data-action="rollCheck" data-combat="true" data-tooltip="{{localize 'SMT.Check.ModifierHint'}}" data-tn="{{system.saveTN}}" data-label="{{localize 'SMT.SaveTN'}}" aria-label="{{localize 'SMT.UI.RollCheckNamed' check=(localize 'SMT.SaveTN') shown=(concat system.saveTN '%')}}">{{system.saveTN}}%</button></dd>
+  </div>
+</dl>
+
+{{!-- Buffs / Debuffs & Combat Actions (p.96, p.64) --}}
+<div class="effects-panel">
+  <div class="effects-header">
+    <h3 class="section-title">{{localize "SMT.Effects.Label"}}</h3>
+    <div class="effect-actions">
+      <button type="button" class="effect-action-btn" data-action="concentrate" data-tooltip="{{localize 'SMT.Action.ConcentrateHint'}}">
+        <i class="fas fa-brain" inert></i> {{localize "SMT.Action.Concentrate"}}
+      </button>
+      <button type="button" class="effect-action-btn" data-action="aid" data-tooltip="{{localize 'SMT.Action.AidHint'}}">
+        <i class="fas fa-hands-helping" inert></i> {{localize "SMT.Action.Aid"}}
+      </button>
+      <button type="button" class="effect-action-btn" data-action="defend" data-tooltip="{{localize 'SMT.Action.DefendHint'}}">
+        <i class="fas fa-shield-alt" inert></i> {{localize "SMT.Action.Defend"}}
+      </button>
+      <button type="button" class="effect-action-btn" data-action="flee" data-tooltip="{{localize 'SMT.Action.FleeHint'}}">
+        <i class="fas fa-person-running" inert></i> {{localize "SMT.Action.Flee"}}
+      </button>
+    </div>
+  </div>
+  {{#if effectChips.length}}
+  <div class="effect-chips">
+    {{#each effectChips as |fx|}}
+    <div class="effect-chip {{fx.kind}}" data-effect-id="{{fx.id}}">
+      <img src="{{fx.img}}" alt="" width="20" height="20" />
+      <span class="effect-name">{{fx.name}}</span>
+      {{#if fx.showStacks}}<span class="effect-stacks">×{{fx.stacks}}</span>{{/if}}
+      <button type="button" class="effect-remove" data-action="removeEffect" aria-label="{{localize 'SMT.Effects.Remove'}}" data-tooltip="{{localize 'SMT.Effects.Remove'}}"><i class="fas fa-times" inert></i></button>
+    </div>
+    {{/each}}
+  </div>
+  {{else}}
+  <p class="effects-empty">{{localize "SMT.Effects.None"}}</p>
+  {{/if}}
+</div>
+
+{{!-- Ailment --}}
+<div class="ailment-status">
+  <label for="{{@root.rootId}}-ailment">{{localize "SMT.Ailment.Label"}}</label>
+  <select id="{{@root.rootId}}-ailment" name="system.ailment">
+    <option value="none" {{#if (eq system.ailment "none")}}selected{{/if}}>{{localize "SMT.None"}}</option>
+    {{#each ailmentChoices as |label key|}}
+      <option value="{{key}}" {{#if (eq key ../system.ailment)}}selected{{/if}}>{{localize label}}</option>
+    {{/each}}
+  </select>
+  <label class="smt-check-label"><input type="checkbox" name="system.deathAilment" {{checked system.deathAilment}}> {{localize "SMT.Ailment.Death"}}</label>
+  <label class="smt-check-label"><input type="checkbox" name="system.curseAilment" {{checked system.curseAilment}}> {{localize "SMT.Ailment.Curse"}}</label>
+</div>
+
+<details class="smt-talk-controls" data-sync="talk-controls">
+  <summary>{{localize "SMT.Talk.Controls"}}</summary>
+  <div class="effect-actions talk-actions">
+    <button type="button" class="effect-action-btn" data-action="basicTalk">{{localize "SMT.Talk.Basic"}}</button>
+    <button type="button" class="effect-action-btn" data-action="gatherInformation">{{localize "SMT.Talk.GatherInfo"}}</button>
+    <button type="button" class="effect-action-btn" data-action="openParty">{{localize "SMT.Party.Title"}}</button>
+    <button type="button" class="effect-action-btn" data-action="notice">{{localize "SMT.Encounter.Notice"}}</button>
+  </div>
+  <label>{{localize "SMT.Talk.Reason"}}<input type="text" name="system.reason" value="{{system.reason}}"></label>
+  <label>{{localize "SMT.Talk.Gender"}}<input type="text" name="system.gender" value="{{system.gender}}"></label>
+  <label>{{localize "SMT.Talk.Age"}}<input type="text" name="system.age" value="{{system.age}}"></label>
+</details>
+
+{{!-- Basic Attack (Strike) --}}
+<div class="basic-strike">
+  <h3 class="section-title">{{localize "SMT.BasicAttack"}}</h3>
+  <div class="strike-row">
+    <button type="button" class="smt-link" data-action="strike">
+      {{localize "SMT.HitCheck"}}: {{system.strengthTN}}%
+    </button>
+    <span>{{localize "SMT.Power"}}: {{system.basePhysicalPower}}</span>
+    <span>{{localize "SMT.Element.Phys"}}</span>
+  </div>
+</div>
+
+{{!-- Shoot (Ranged Weapon — Human only) --}}
+{{#if system.hasRangedWeapon}}
+<div class="basic-strike">
+  <h3 class="section-title">{{localize "SMT.Shoot"}} ({{system.rangedWeapon.name}})</h3>
+  <div class="strike-row">
+    <button type="button" class="smt-link" data-action="shoot">
+      {{localize "SMT.HitCheck"}}: {{system.rangedWeapon.tn}}%
+    </button>
+    <span>{{localize "SMT.Power"}}: {{system.rangedWeapon.power}}</span>
+    <span>{{localize "SMT.Element.Phys"}}</span>
+    <span>{{localize "SMT.Ammo"}}: {{system.rangedWeapon.ammo.value}} / {{system.rangedWeapon.ammo.max}}</span>
+    <button type="button" class="smt-link" data-action="reload">{{localize "SMT.Reload.Label"}}</button>
+  </div>
+</div>
+{{/if}}

@@ -1,0 +1,8 @@
+# Rulebook files stay local: the PDF and any text extracted from it.
+*.pdf
+rulebook-text/
+data-local/
+
+# Python caches
+__pycache__/
+*.pyc

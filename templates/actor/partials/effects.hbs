@@ -1,0 +1,56 @@
+{{!-- Effects panel: all buff/debuff/stance effects (magnitude + stacks; toggle / edit / remove)
+  plus the common ailment and Death/Curse flags (each with a clear control). --}}
+<table class="items-table effects-table">
+  <thead>
+    <tr>
+      <th scope="col" class="item-name">{{localize "SMT.Effects.Label"}}</th>
+      <th scope="col">{{localize "SMT.Effects.Value"}}</th>
+      <th scope="col" class="item-controls"><span class="smt-visually-hidden">{{localize "SMT.UI.Actions"}}</span></th>
+    </tr>
+  </thead>
+  <tbody>
+  {{#each effectsList as |fx|}}
+  <tr class="effect-row {{fx.kind}}{{#if fx.disabled}} disabled{{/if}}" data-effect-id="{{fx.id}}">
+    <th scope="row" class="item-name"><span class="effect-label"><img src="{{fx.img}}" width="18" height="18" alt="" /> {{fx.name}}</span></th>
+    <td>{{fx.detail}}</td>
+    <td class="item-controls">
+      <button type="button" class="item-control" data-action="toggleEffect" aria-label="{{localize 'SMT.Effects.Toggle'}}" aria-pressed="{{#if fx.disabled}}false{{else}}true{{/if}}" data-tooltip="{{localize 'SMT.Effects.Toggle'}}"><i class="fas {{#if fx.disabled}}fa-toggle-off{{else}}fa-toggle-on{{/if}}" inert></i></button>
+      <button type="button" class="item-control" data-action="editEffect" aria-label="{{localize 'SMT.Effects.Edit'}}" data-tooltip="{{localize 'SMT.Effects.Edit'}}"><i class="fas fa-edit" inert></i></button>
+      <button type="button" class="item-control" data-action="removeEffect" aria-label="{{localize 'SMT.Effects.Remove'}}" data-tooltip="{{localize 'SMT.Effects.Remove'}}"><i class="fas fa-times" inert></i></button>
+    </td>
+  </tr>
+  {{/each}}
+
+  {{#if conditions.ailment}}
+  <tr class="effect-row ailment">
+    <th scope="row" class="item-name"><span class="effect-label"><i class="fas fa-skull-crossbones" inert></i> {{localize conditions.ailment.label}}</span></th>
+    <td>{{localize "SMT.Effects.Ailment"}}</td>
+    <td class="item-controls">
+      <button type="button" class="item-control" data-action="clearAilment" aria-label="{{localize 'SMT.ClearCondition'}}" data-tooltip="{{localize 'SMT.ClearCondition'}}"><i class="fas fa-times" inert></i></button>
+    </td>
+  </tr>
+  {{/if}}
+  {{#if conditions.death}}
+  <tr class="effect-row ailment">
+    <th scope="row" class="item-name"><span class="effect-label"><i class="fas fa-skull" inert></i> {{localize "SMT.Ailment.Death"}}</span></th>
+    <td>{{localize "SMT.Effects.Ailment"}}</td>
+    <td class="item-controls">
+      <button type="button" class="item-control" data-action="clearDeath" aria-label="{{localize 'SMT.ClearCondition'}}" data-tooltip="{{localize 'SMT.ClearCondition'}}"><i class="fas fa-times" inert></i></button>
+    </td>
+  </tr>
+  {{/if}}
+  {{#if conditions.curse}}
+  <tr class="effect-row ailment">
+    <th scope="row" class="item-name"><span class="effect-label"><i class="fas fa-ghost" inert></i> {{localize "SMT.Ailment.Curse"}}</span></th>
+    <td>{{localize "SMT.Effects.Ailment"}}</td>
+    <td class="item-controls">
+      <button type="button" class="item-control" data-action="clearCurse" aria-label="{{localize 'SMT.ClearCondition'}}" data-tooltip="{{localize 'SMT.ClearCondition'}}"><i class="fas fa-times" inert></i></button>
+    </td>
+  </tr>
+  {{/if}}
+
+  {{#unless conditions.any}}{{#unless effectsList.length}}
+  <tr class="items-empty"><td colspan="3">{{localize "SMT.Effects.None"}}</td></tr>
+  {{/unless}}{{/unless}}
+  </tbody>
+</table>

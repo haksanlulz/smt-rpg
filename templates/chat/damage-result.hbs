@@ -1,0 +1,60 @@
+<div class="smt-roll damage {{affinity}}">
+  <h3>{{skillName}} — {{targetName}}</h3>
+  {{#if fateMitigation}}<p>{{fateMitigation}}</p>{{/if}}
+
+  {{#if isNull}}
+    <div class="roll-outcome null">{{localize "SMT.Damage.Null"}}</div>
+  {{else if isDrain}}
+    <div class="roll-outcome drain">{{localize "SMT.Damage.Drain"}}</div>
+    <div class="damage-breakdown">
+      <span>{{localize "SMT.Damage.Healed"}}: +{{healedAmount}} {{localize "SMT.HP"}}</span>
+    </div>
+  {{else if isRepel}}
+    <div class="roll-outcome repel">{{localize "SMT.Damage.Repel"}}</div>
+    {{!-- Only once the attacker's write landed; a refused one is paid on the next Apply. --}}
+    {{#if attackerName}}
+    <div class="damage-breakdown">
+      <span>{{localize "SMT.Damage.Reflected"}}: {{reflectedAmount}} → {{attackerName}}</span>
+    </div>
+    {{/if}}
+  {{else}}
+    {{#if (ne affinity "normal")}}
+      <div class="roll-outcome {{affinity}}">
+        {{#if (eq affinity "weak")}}{{localize "SMT.Damage.Weak"}}{{/if}}
+        {{#if (eq affinity "strong")}}{{localize "SMT.Damage.Strong"}}{{/if}}
+      </div>
+    {{/if}}
+    <div class="damage-breakdown">
+      <span>{{localize "SMT.Damage.Raw"}}: {{rawPower}}</span>
+      {{#if (ne affinity "normal")}}
+        <span>{{localize "SMT.Damage.AfterAffinity"}}: {{afterAffinity}}</span>
+      {{/if}}
+      {{#if isCritical}}
+        <span class="critical">{{localize "SMT.Damage.ResistIgnored"}}</span>
+      {{else if resistanceApplied}}
+        <span>{{localize "SMT.Damage.Resistance"}}: -{{resistanceApplied}}</span>
+      {{/if}}
+    </div>
+    <div class="roll-result">
+      <span class="roll-value">{{finalDamage}}</span>
+      <span class="roll-label">{{localize "SMT.Damage.Final"}}</span>
+    </div>
+    {{#if wokeFrom}}
+      <div class="roll-outcome">{{wokeFrom}}</div>
+    {{/if}}
+  {{/if}}
+  {{!-- Resulting-HP footer (p.65). Suppressed for null/repel, where the target
+       takes no HP loss; shown for hits and drains. --}}
+  {{#unless isNull}}{{#unless isRepel}}
+    {{#if targetHpMax}}
+      <div class="target-hp {{#if targetDefeated}}defeated{{/if}}">
+        {{localize "SMT.HP"}}: {{targetHp}} / {{targetHpMax}}
+        {{#if targetDefeated}}<span class="defeated-tag">{{localize "SMT.Defeated"}}</span>{{/if}}
+      </div>
+    {{/if}}
+  {{/unless}}{{/unless}}
+  {{#if fpImmune}}
+    <div class="fp-immune-note">{{localize "SMT.Damage.FateImmune"}}</div>
+  {{/if}}
+  <div class="fate-buttons"></div>
+</div>

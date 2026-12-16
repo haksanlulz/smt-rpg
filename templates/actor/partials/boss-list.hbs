@@ -1,0 +1,16 @@
+{{!-- Boss HP/MP List (pp.124-125): the row in force and, when a boss is listed twice, the row picker. --}}
+{{#if system.bossListRow}}
+<div class="form-row">
+  {{#if (gt system.bossListChoices.length 1)}}
+  <div class="form-group">
+    <label for="{{rootId}}-boss-list-location">{{localize "SMT.Optional.BossList.Location"}}</label>
+    <select id="{{rootId}}-boss-list-location" name="flags.smt-rpg.bossListLocation">
+      {{#each system.bossListChoices}}
+      <option value="{{this.location}}" {{#if (eq this.location @root.system.bossListRow.location)}}selected{{/if}}>{{this.location}}</option>
+      {{/each}}
+    </select>
+  </div>
+  {{/if}}
+  <p class="hint">{{localize "SMT.Optional.BossList.Applied" hp=system.bossListRow.hp mp=system.bossListRow.mp macca=system.bossListRow.macca exp=system.bossListRow.exp}}</p>
+</div>
+{{/if}}
