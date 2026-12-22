@@ -168,6 +168,10 @@ export async function runEncounterCheck(combat, { pcsPrepared = false, demonsPre
 
   const tnShift = surpriseTnModifier({ pcsPrepared, demonsPrepared });
   const activeIds = new Set(activePartyActors().map(a => a.id));
+  if (!activeIds.size) {
+    ui.notifications.warn(game.i18n.localize("SMT.Encounter.NoRoster"));
+    return null;
+  }
   const pcs = combat.combatants.filter(c => c.actor && activeIds.has(c.actor.id));
   if (!pcs.length) {
     ui.notifications.warn(game.i18n.localize("SMT.Encounter.NoPCs"));

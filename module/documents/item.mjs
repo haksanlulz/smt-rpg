@@ -569,13 +569,13 @@ export default class SMTItem extends Item {
     if (!Object.keys(update).length) return true;
     // An unpaid part does not run: a refused cost, or one whose turn passed while it was
     // written, gives back whatever of it landed.
-    const { checkedUpdate, landed, WriteRefused } = await import("../helpers/write-check.mjs");
+    const { checkedUpdate, deletion, landed, WriteRefused } = await import("../helpers/write-check.mjs");
     const { currentTurnKey } = await import("../helpers/combat-sequence.mjs");
     const giveBack = async () => {
       const back = {};
       if (paysCost && landed(actor, { [resourcePath]: update[resourcePath] })) back[resourcePath] = before;
       if (key && actor.system.useLedger?.[key] === (priorUses ?? 0) + 1) {
-        if (priorUses === undefined) back[`system.useLedger.-=${key}`] = null;
+        if (priorUses === undefined) Object.assign(back, deletion(`system.useLedger.${key}`));
         else back[`system.useLedger.${key}`] = priorUses;
       }
       if (Object.keys(back).length) await checkedUpdate(actor, back).catch(undo => console.error("smt-rpg | repeat cost refund failed", undo));
@@ -972,13 +972,17 @@ export default class SMTItem extends Item {
     const special = sys.specialEffect && sys.specialEffect !== "none";
     const barrier = sys.barrier && sys.barrier !== "none";
     const dispel = sys.buffEffect === "dekaja";
+    // An Incense raises a stat; one already at the cap gains nothing.
+    const raiseStat = sys.statIncrease && sys.statIncrease !== "none" ? sys.statIncrease : null;
+    const raiseFrom = raiseStat ? Number(target._source?.system?.[raiseStat] ?? target.system[raiseStat]) || 0 : 0;
+    const willRaise = !!raiseStat && sys.statIncreaseAmount > 0 && raiseFrom < CONFIG.SMT.creation.maxStat;
     const allies = (sys.healAllAllies || barrier) ? await this._getAllyTargets(actor) : [];
     const dispelTargets = dispel ? validateAttackTargets(actor, resolveTargets(actor, "All Foes"), { kind: "magic" }) : [];
     const noLegalTargets = isAttackItem ? !attackTargets.length : sys.healAllAllies || barrier ? !allies.length : dispel ? !dispelTargets.length
       : !validateAttackTargets(actor, manual.length ? manual.slice(0, 1)
         : [actor.token?.object ?? actor.getActiveTokens?.()[0] ?? { actor }], { kind: "magic" }).length;
     if (noLegalTargets) { warnActing(actor, "SMT.Warnings.NoTargets"); return; }
-    if (!willHeal && !willCure && !willRevive && !isAttackItem && !special && !barrier && !dispel) {
+    if (!willHeal && !willCure && !willRevive && !willRaise && !isAttackItem && !special && !barrier && !dispel) {
       warnActing(actor, "SMT.Warnings.NoEffect");
       return;
     }
@@ -1025,9 +1029,11 @@ export default class SMTItem extends Item {
       if (await applied(() => this._applyAilmentCure(who, sys.curesAilment))) results.push(`${who.name}: ${game.i18n.localize("SMT.AilmentCured")}`);
     };
 
-    if (sys.statIncrease && sys.statIncrease !== "none") {
-      const value = target._source?.system?.[sys.statIncrease] ?? target.system[sys.statIncrease];
-      await applied(() => checkedUpdate(target, { [`system.${sys.statIncrease}`]: Math.min(CONFIG.SMT.creation.maxStat, value + sys.statIncreaseAmount) }));
+    if (willRaise) {
+      const to = Math.min(CONFIG.SMT.creation.maxStat, raiseFrom + sys.statIncreaseAmount);
+      if (await applied(() => checkedUpdate(target, { [`system.${raiseStat}`]: to })))
+        results.push(game.i18n.format("SMT.ItemEffect.StatRaised", { name: target.name,
+          stat: game.i18n.localize(CONFIG.SMT.stats[raiseStat] ?? raiseStat), from: raiseFrom, to }));
     }
 
     // Revival lands first, so a revive-and-restore item heals the character it raised.

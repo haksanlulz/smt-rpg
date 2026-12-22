@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.1
+
+### Characters
+- New actors start at full HP and MP
+- A consumable whose only effect is a stat increase raises the stat, and the item card shows the raise
+
+### Combat
+- Sleep recovery cards show the HP and MP the sleeper gained; a turn that restores nothing says the actor sleeps
+- Strike and skill clicks open one plan dialog per attacker
+- Chat card, combat tracker and Party window buttons show a warning when their action fails
+
+### Exploration
+- Encounter Check on an empty party roster points to the Party window
+
+### Compatibility
+- Action and use records are cleared with Foundry v14's deletion operator
+
 ## 0.2.0
 
 The first public release, covering the full *Tokyo Conception* core rulebook.

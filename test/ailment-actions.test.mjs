@@ -21,8 +21,9 @@ function getProperty(obj, path) { return path.split(".").reduce((o, k) => o?.[k]
 function setProperty(obj, path, value) {
   const keys = path.split("."); let o = obj;
   for (const k of keys.slice(0, -1)) o = o[k] ??= {};
-  // A "-=" key deletes, as Foundry's update does.
+  // A "-=" key (v13) or a _del value (v14) deletes, as Foundry's update does.
   if (keys.at(-1).startsWith("-=")) delete o[keys.at(-1).slice(2)];
+  else if (value === globalThis._del) delete o[keys.at(-1)];
   else o[keys.at(-1)] = value;
 }
 const users = Object.assign([], { activeGM: null, get(id) { return this.find(u => u.id === id); } });

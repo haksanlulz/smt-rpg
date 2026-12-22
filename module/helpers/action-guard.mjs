@@ -18,6 +18,9 @@ const guard = handler => async function (...args) {
   catch (error) { reportActionError(error); }
 };
 
+// The browser does not await a DOM listener either (chat-card and tracker buttons).
+export const guardListener = listener => guard(listener);
+
 // Accepts Foundry's two forms: a handler, or { handler, buttons }.
 export function guardActions(actions) {
   return Object.fromEntries(Object.entries(actions).map(([name, action]) => [name,

@@ -3,14 +3,14 @@
   "id": "smt-rpg",
   "title": "Shin Megami Tensei: Tokyo Conception",
   "description": "A Foundry VTT system for the Shin Megami Tensei: The Roleplaying Game - Tokyo Conception tabletop RPG. A d100 percentile-based system featuring Fiends, Demons, and Humans in the post-apocalyptic Vortex World.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "compatibility": {
     "minimum": "13",
     "verified": "14"
   },
   "url": "https://github.com/haksanlulz/smt-rpg",
   "manifest": "https://github.com/haksanlulz/smt-rpg/releases/latest/download/system.json",
-  "download": "https://github.com/haksanlulz/smt-rpg/releases/download/v0.2.0/smt-rpg.zip",
+  "download": "https://github.com/haksanlulz/smt-rpg/releases/download/v0.2.1/smt-rpg.zip",
   "license": "https://github.com/haksanlulz/smt-rpg/blob/main/LICENSE",
   "readme": "https://github.com/haksanlulz/smt-rpg/blob/main/README.md",
   "bugs": "https://github.com/haksanlulz/smt-rpg/issues",

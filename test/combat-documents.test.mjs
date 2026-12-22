@@ -140,6 +140,7 @@ await check("Foundry merge semantics: action and use ledgers actually clear", as
       const parts=path.split('.').slice(1),leaf=parts.pop();let target=a.system;
       for(const key of parts)target=target[key]??={};
       if(leaf.startsWith('-='))delete target[leaf.slice(2)];
+      else if(value===globalThis._del)delete target[leaf];
       else target[leaf]=typeof value==='object'?{...target[leaf],...value}:value;
     }
   };

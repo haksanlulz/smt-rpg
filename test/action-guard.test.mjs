@@ -60,6 +60,48 @@ await check("every sheet guards its actions", () => {
   }
   assert.deepEqual(open, []);
 });
+// The browser does not await a listener either: a chat-card or combat-tracker button whose
+// relay or helper threw left only an unhandled rejection in the console.
+const { guardListener } = await import("../module/helpers/action-guard.mjs");
+await check("a listener that rejects warns with its reason", async () => {
+  warned.length = 0;
+  const listener = guardListener(async () => { throw new WriteRefused("ChatMessage.m"); });
+  assert.equal(await listener({ type: "click" }), undefined);
+  assert.deepEqual(warned, ["A change was refused."]);
+});
+await check("a listener's code fault shows the plain line", async () => {
+  warned.length = 0;
+  await guardListener(async () => { undefined.x; })({ type: "click" });
+  assert.deepEqual(warned, ["SMT.Warnings.ActionFailed"]);
+});
+await check("a guarded listener gets its event and keeps its result", async () => {
+  warned.length = 0;
+  const event = { type: "click", shiftKey: true };
+  assert.equal(await guardListener(async e => e.shiftKey)(event), true);
+  assert.deepEqual(warned, []);
+});
+function sources(dir, out = []) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const url = new URL(entry.name + (entry.isDirectory() ? "/" : ""), dir);
+    if (entry.isDirectory()) sources(url, out);
+    else if (entry.name.endsWith(".mjs")) out.push(url);
+  }
+  return out;
+}
+await check("every async DOM listener is guarded", () => {
+  const files = [new URL("../smt-rpg.mjs", import.meta.url), ...sources(new URL("../module/", import.meta.url))];
+  const open = [];
+  for (const url of files) {
+    const source = readFileSync(url, "utf8");
+    for (const match of source.matchAll(/addEventListener\(\s*"[\w-]+",\s*async\b/g))
+      open.push(`${url.pathname.split("/").slice(-2).join("/")}:${source.slice(0, match.index).split("\n").length}`);
+  }
+  assert.deepEqual(open, []);
+});
+await check("a failed party-window action reports like a sheet action", () => {
+  const party = readFileSync(new URL("../module/helpers/party-ui.mjs", import.meta.url), "utf8");
+  assert.match(party, /catch \(error\) \{ failed = true; reportActionError\(error\); \}/);
+});
 await check("the plain line exists", () => {
   const lang = JSON.parse(readFileSync(new URL("../lang/en.json", import.meta.url), "utf8"));
   assert.equal(typeof lang["SMT.Warnings.ActionFailed"], "string");

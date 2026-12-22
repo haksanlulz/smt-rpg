@@ -15,6 +15,7 @@ import { stripPlayerOutfit } from "../helpers/pre-conception.mjs";
 import { listedToggleMax } from "../helpers/boss-list.mjs";
 import { heldItemsAllowed } from "../helpers/gear.mjs";
 import { pcTokenDefaults } from "../helpers/pc-token.mjs";
+import { startingPools } from "../helpers/starting-pools.mjs";
 import { attackInFlight } from "../helpers/attack-state.mjs";
 import { formatText, htmlText } from "../helpers/text.mjs";
 import { checkedSetFlag, checkedUpdate, checkedUpdateOrRestore, deletion, landed, WriteRefused } from "../helpers/write-check.mjs";
@@ -52,6 +53,8 @@ export default class SMTActor extends Actor {
     if (await super._preCreate(data, options, user) === false) return false;
     const token = pcTokenDefaults(this.type, data);
     if (Object.keys(token).length) this.updateSource(token);
+    const pools = startingPools(data, this.system);
+    if (Object.keys(pools).length) this.updateSource(pools);
     const items = this._source.items ?? [];
     const allowed = heldItemsAllowed(this.type, items);
     if (allowed.length === items.length) return;
@@ -425,7 +428,7 @@ export default class SMTActor extends Actor {
       const back = { ...extra };
       for (const [key, value] of Object.entries(update["system.actionLedger"] ?? {})) {
         if (Object.hasOwn(held, key)) back[`system.actionLedger.${key}`] = held[key];
-        else if (value !== undefined) back[`system.actionLedger.-=${key}`] = null;
+        else if (value !== undefined) Object.assign(back, deletion(`system.actionLedger.${key}`));
       }
       await withFateLock(this, async () => {
         if (fateCost && fate) back["system.fatePoints.value"] = (Number(this.system.fatePoints?.value) || 0) + fateCost;
@@ -491,7 +494,7 @@ export default class SMTActor extends Actor {
           for (const [key, count] of Object.entries(value)) {
             if (this.system.useLedger?.[key] !== count || prior[path]?.[key] === count) continue;
             if (prior[path] && Object.hasOwn(prior[path], key)) back[`system.useLedger.${key}`] = prior[path][key];
-            else back[`system.useLedger.-=${key}`] = null;
+            else Object.assign(back, deletion(`system.useLedger.${key}`));
           }
         } else if (landed(this, { [path]: value })) {
           Object.assign(back, path.startsWith("flags.smt-rpg.actionsInFlight.") ? deletion(path) : { [path]: prior[path] ?? null });
@@ -564,8 +567,8 @@ export default class SMTActor extends Actor {
     // ObjectField updates merge; replacing system with recursive:false also
     // discards unrelated actor data. Delete only this ledger's stored keys.
     // not read back: housekeeping; a refused clear leaves a ledger the turn key already ignores
-    await this.update(Object.fromEntries(Object.keys(this.system.actionLedger)
-      .map(key => [`system.actionLedger.-=${key}`, null])));
+    await this.update(Object.assign({}, ...Object.keys(this.system.actionLedger)
+      .map(key => deletion(`system.actionLedger.${key}`))));
   }
 
   // Clear the ledger entries a boundary retires. "round" and "combat" fire from the
@@ -575,7 +578,7 @@ export default class SMTActor extends Actor {
     const ledger = this.system.useLedger ?? {};
     const drop = clearedByBoundary(ledger, boundary);
     if (!drop.length) return 0;
-    try { await checkedUpdate(this, Object.fromEntries(drop.map(key => [`system.useLedger.-=${key}`, null]))); }
+    try { await checkedUpdate(this, Object.assign({}, ...drop.map(key => deletion(`system.useLedger.${key}`)))); }
     catch (error) {
       if (!(error instanceof WriteRefused)) throw error;
       warnActing(this, "SMT.Write.Refused"); return 0;

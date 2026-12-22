@@ -11,6 +11,7 @@ import { ruling } from "./rulings.mjs";
 import { checkedSetFlag, checkedUpdate, WriteRefused } from "./write-check.mjs";
 import { warnActing } from "./notify.mjs";
 import { actionHolds } from "./uses.mjs";
+import { guardListener } from "./action-guard.mjs";
 
 // An all-HP cost (p.108) is paid when the skill is used, so every way out of the
 // commit, a miss or a cancellation, pays it. A refused write is reported, not assumed.
@@ -28,11 +29,23 @@ const tokenFor = uuid => fromUuidSync(uuid)?.object ?? (() => {
   return actor ? { actor, document: { uuid } } : null;
 })();
 
+// Attackers whose plan dialog is open on this client; a second click while it waits
+// is ignored.
+const planning = new WeakSet();
+
 // Asks for an attack's plan: Fate points, their direction and the parts. Nothing is
-// spent here. null when the dialog is dismissed.
-export async function askAttackPlan(actor, tn, { label, autoSuccess = false, noMultiAction = false } = {}) {
+// spent here. null when the dialog is dismissed or is already open for this attacker.
+export async function askAttackPlan(actor, tn, options = {}) {
+  if (options.autoSuccess) return { points: 0, direction: "raise", parts: 1 };
+  if (!actor) return askAttackPlanOnce(actor, tn, options);
+  if (planning.has(actor)) return null;
+  planning.add(actor);
+  try { return await askAttackPlanOnce(actor, tn, options); }
+  finally { planning.delete(actor); }
+}
+
+async function askAttackPlanOnce(actor, tn, { label, noMultiAction = false } = {}) {
   const none = { points: 0, direction: "raise", parts: 1 };
-  if (autoSuccess) return none;
   // A minion's pre-roll Fate comes from its boss (p.123).
   const payer = fatePayer(actor);
   const available = payer ? Math.floor((payer.system.fatePoints?.value ?? 0) / CONFIG.SMT.fate.cost) : 0;
@@ -646,7 +659,7 @@ export function registerCombatSequenceControls() {
       container?.append(button, note);
       return;
     }
-    button.addEventListener("click", async () => { const { runRelayed } = await import("./socket.mjs"); await runRelayed(action, { messageId: message.id }); });
+    button.addEventListener("click", guardListener(async () => { const { runRelayed } = await import("./socket.mjs"); await runRelayed(action, { messageId: message.id }); }));
     container?.append(button);
   });
   // A card that changes or goes away can settle its parent: redraw the parent's controls.

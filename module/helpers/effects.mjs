@@ -13,6 +13,7 @@ import { checkedCreate, checkedDelete, checkedUpdate, landed, WriteRefused } fro
 import { formatText, htmlText } from "./text.mjs";
 import { ruling } from "./rulings.mjs";
 import { chargeAction, refundAction } from "./action-charge.mjs";
+import { regenerate } from "./resources.mjs";
 
 const FLAG_SCOPE = "smt-rpg";
 const BUFF_KEY = "buff";
@@ -608,6 +609,27 @@ export async function takeActionAilments(actor, { reaction = false, turnKey = ""
   return live() && able();
 }
 
+// Sleep restores up to (regenStat + level) HP and MP (p.66). Each pool gains what it
+// has room for; a pool with no room is not written, and a turn that restores nothing
+// says only that the actor sleeps.
+export async function applySleepRegen(actor) {
+  const stat = SMT.sleep.regenStat;
+  const amount = (Number(actor.system[`${stat}Total`]) || 0) + (Number(actor.system.level) || 0);
+  const hpBefore = actor.system.hp.value;
+  const mpBefore = actor.system.mp.value;
+  const healed = regenerate(hpBefore, actor.system.hp.max, amount) - hpBefore;
+  const recovered = regenerate(mpBefore, actor.system.mp.max, amount) - mpBefore;
+  if (healed === 0 && recovered === 0) {
+    await postEffectNotice(actor, game.i18n.format("SMT.Sleep.NoRegen", { name: actor.name }));
+    return;
+  }
+  const changes = {};
+  if (healed) changes["system.hp.value"] = hpBefore + healed;
+  if (recovered) changes["system.mp.value"] = mpBefore + recovered;
+  if (!await landedOrWarn(actor, () => checkedUpdate(actor, changes))) return;
+  await postEffectNotice(actor, game.i18n.format("SMT.Sleep.Regen", { name: actor.name, healed, recovered }));
+}
+
 // Resolve start-of-turn ailment effects (p.66-68): auto-recovery, sleep regen,
 // panic, then can't-act forfeit, in that order.
 const combatTurnKey = () => {
@@ -644,18 +666,8 @@ export async function processAilmentTurnStart(actor) {
   if (ailment === "none" || actor.system.hp.value <= 0 || actor.system.deathAilment) return;
   label = game.i18n.localize(SMT.ailments[ailment] ?? ailment);
 
-  // Sleep regen: restore (regenStat + level) HP and MP each turn (p.66).
-  if (ailment === "sleep") {
-    const stat = SMT.sleep.regenStat;
-    const amount = Math.max(0, (Number(actor.system[`${stat}Total`]) || 0) + (Number(actor.system.level) || 0));
-    if (amount > 0) {
-      const newHp = Math.min(actor.system.hp.value + amount, actor.system.hp.max);
-      const newMp = Math.min(actor.system.mp.value + amount, actor.system.mp.max);
-      if (await landedOrWarn(actor, () => checkedUpdate(actor, { "system.hp.value": newHp, "system.mp.value": newMp }))) {
-        await postEffectNotice(actor, game.i18n.format("SMT.Sleep.Regen", { name: actor.name, amount }));
-      }
-    }
-  }
+  // Sleep regen: up to (regenStat + level) HP and MP each turn (p.66).
+  if (ailment === "sleep") await applySleepRegen(actor);
 
   // Panic: chance to act randomly off the table (p.67).
   if (ailment === "panic") return; // rolled for each attempted action, including press actions

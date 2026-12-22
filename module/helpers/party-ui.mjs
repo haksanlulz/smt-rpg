@@ -1,3 +1,4 @@
+import { reportActionError } from "./action-guard.mjs";
 import { partyState, setPartyMembers, recordDemonCard, reconstructCard, consumeDemonCards, reconstructionPrice,
   activePartyActors, activePartyLevel } from "./party.mjs";
 const loc = key => game.i18n.localize(key);
@@ -109,7 +110,7 @@ export async function openPartyDialog({ members: pendingMembers = null } = {}) {
       const { showEncounterBuilder } = await import("./exploration-ui.mjs");
       await showEncounterBuilder();
     }
-  } catch (error) { failed = true; ui.notifications.warn(loc(error.message)); }
+  } catch (error) { failed = true; reportActionError(error); }
   // Unsaved member ticks survive the other actions and a Save that did not land.
   const unsaved = game.user.isGM && (result.action !== "save" || failed)
     && [...result.members].sort().join() !== [...partyState().memberIds].sort().join();

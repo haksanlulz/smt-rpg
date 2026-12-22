@@ -70,7 +70,7 @@ const entry = readFileSync(new URL("../smt-rpg.mjs", import.meta.url), "utf8");
 const tracker = entry.slice(entry.indexOf('Hooks.on("renderCombatTracker"'));
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 for (const [variable, fnName] of [["encounter", "runEncounterCheck"], ["button", "grantCombatRewards"]]) {
-  const source = tracker.match(new RegExp(variable + '\\.addEventListener\\("click", async \\(event\\) => \\{([\\s\\S]*?)\\n  \\}\\);'))?.[1];
+  const source = tracker.match(new RegExp(variable + '\\.addEventListener\\("click", guardListener\\(async \\(event\\) => \\{([\\s\\S]*?)\\n  \\}\\)\\);'))?.[1];
   assert.ok(source, "shipped tracker callback must be reachable");
   const body = source.replace(/const \{[^}]+\} = await import\([^\n]+\);/, "");
   const callback = new AsyncFunction("event", "app", "game", "combat", fnName, body);

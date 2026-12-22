@@ -60,5 +60,17 @@ for (const file of files) {
 if (sites.length) fail(`${sites.length} document write(s) neither checked nor annotated "// not read back: <reason>":\n  ${sites.join("\n  ")}`);
 else passed++;
 
+// v14 deletes a key with `_del` and deprecates the "-=key" form; a deletion goes through
+// deletion() in write-check.mjs, which picks the form the running core accepts.
+const legacy = [];
+for (const file of files) {
+  if (file.endsWith("write-check.mjs")) continue;
+  readFileSync(file, "utf8").split(/\r?\n/).forEach((line, i) => {
+    if (/[`"']system\.[\w.]*\.-=/.test(line) || /\.-=\$\{/.test(line)) legacy.push(`${rel(file)}:${i + 1}`);
+  });
+}
+if (legacy.length) fail(`${legacy.length} deletion key(s) written as "-=" instead of deletion():\n  ${legacy.join("\n  ")}`);
+else passed++;
+
 console.log(`write-scan: ${passed} passed, ${failed} failed`);
 process.exitCode = failed ? 1 : 0;

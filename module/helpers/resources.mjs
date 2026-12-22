@@ -29,3 +29,10 @@ export function printedGrowthOverride({ override, printed, printedBase, currentB
       || !Number.isFinite(currentBase) || override <= 0 || override !== printed) return override;
   return Math.max(1, Math.floor(currentBase + printed - printedBase));
 }
+
+// A resource after regenerating `amount`: it rises to its maximum and no further,
+// never falls, and keeps any excess it already holds.
+export function regenerate(before, max, amount) {
+  if (before >= max || amount <= 0) return before;
+  return Math.min(before + amount, max);
+}

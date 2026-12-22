@@ -22,6 +22,7 @@ import { registerZoneBehaviors } from "./module/helpers/zones.mjs";
 import { refreshFleeCards } from "./module/helpers/flee.mjs";
 import { registerRelay, runRelayed, runRelayedSettled, isResponsibleClient } from "./module/helpers/socket.mjs";
 import { relayFromControls, relayReachable } from "./module/helpers/chat-controls.mjs";
+import { guardListener } from "./module/helpers/action-guard.mjs";
 import {
   SETTING_ONBOARDED, ensureWorldPacks, needsOnboarding, showOnboarding, noticeEmptyPack
 } from "./module/helpers/onboarding.mjs";
@@ -475,10 +476,10 @@ function _bindNewEncounterButton(message, html) {
   const btn = html.querySelector('[data-action="new-encounter"]');
   if (!data || !btn) return;
   if (!game.user.isGM) { btn.remove(); return; }
-  btn.addEventListener("click", async () => {
+  btn.addEventListener("click", guardListener(async () => {
     const { showEncounterBuilder } = await import("./module/helpers/exploration-ui.mjs");
     await showEncounterBuilder({ minimumEncounterLevel: data.minimumEncounterLevel });
-  });
+  }));
 }
 
 // p.70: a fumbled escape offers each enemy one basic strike. Only the GM takes them.
@@ -491,7 +492,7 @@ async function _bindFleeStrikeButtons(message, html) {
     const index = Number(btn.dataset.index);
     if (!open && !data.strikers?.[index]?.taken) btn.title = game.i18n.localize("SMT.Flee.StrikeExpired");
     if (!game.user.isGM || data.strikers?.[index]?.taken || !open) { btn.disabled = true; continue; }
-    btn.addEventListener("click", async (event) => {
+    btn.addEventListener("click", guardListener(async (event) => {
       event.preventDefault();
       btn.disabled = true;
       const { takeFleeStrike } = await import("./module/helpers/flee.mjs");
@@ -502,7 +503,7 @@ async function _bindFleeStrikeButtons(message, html) {
       const stillOpen = fleeOfferOpen(now, game.combat);
       btn.disabled = !!now?.strikers?.[index]?.taken || !stillOpen;
       if (!stillOpen) btn.title = game.i18n.localize("SMT.Flee.StrikeExpired");
-    });
+    }));
   }
 }
 
@@ -853,12 +854,12 @@ Hooks.on("renderCombatTracker", (app, html, data) => {
   // Never disabled, and never disabled-on-click: the GM decides when to press this, so it
   // stays live for the whole encounter and pays out whatever is defeated and not yet
   // rewarded (RULINGS.md, "Paying rewards").
-  button.addEventListener("click", async (event) => {
+  button.addEventListener("click", guardListener(async (event) => {
     event.preventDefault();
     const { grantCombatRewards } = await import("./module/helpers/rewards.mjs");
     const current = app.viewed ?? game.combat;
     if (current) await grantCombatRewards(current, { notifyEmpty: true });
-  });
+  }));
 
   row.appendChild(button);
 
@@ -868,11 +869,11 @@ Hooks.on("renderCombatTracker", (app, html, data) => {
   bonus.className = "combat-control";
   bonus.dataset.tooltip = game.i18n.localize("SMT.Rewards.BonusHint");
   bonus.textContent = game.i18n.localize("SMT.Rewards.Bonus");
-  bonus.addEventListener("click", async event => {
+  bonus.addEventListener("click", guardListener(async event => {
     event.preventDefault();
     const { grantCombatBonus } = await import("./module/helpers/bonus-drop.mjs");
     await grantCombatBonus(app.viewed ?? game.combat);
-  });
+  }));
   row.appendChild(bonus);
 
   // Encounter check (p.70). Same row, same private-attribute trick, same reasoning about
@@ -895,7 +896,7 @@ Hooks.on("renderCombatTracker", (app, html, data) => {
   encounter.append(encIcon, encLabel);
   encounter.dataset.tooltip = game.i18n.localize("SMT.Encounter.CheckHint");
   encounter.setAttribute("aria-label", game.i18n.localize("SMT.Encounter.Check"));
-  encounter.addEventListener("click", async (event) => {
+  encounter.addEventListener("click", guardListener(async (event) => {
     event.preventDefault();
     const { runEncounterCheck } = await import("./module/helpers/encounter.mjs");
     const current = app.viewed ?? game.combat;
@@ -903,7 +904,7 @@ Hooks.on("renderCombatTracker", (app, html, data) => {
       pcsPrepared: event.shiftKey,
       demonsPrepared: event.altKey
     });
-  });
+  }));
 
   row.appendChild(encounter);
 });
@@ -957,18 +958,18 @@ async function _bindAttackButtons(message, html) {
     const rowControls = [dodgeBtn, applyBtn, luckBtn];
     const relayRow = (action, data) => relayFromControls(rowControls, () => runRelayedSettled(action, data), relayReachable);
 
-    luckBtn?.addEventListener("click", async (event) => {
+    luckBtn?.addEventListener("click", guardListener(async (event) => {
       event.preventDefault();
       await relayRow("luckSmiles", { messageId: message.id, index });
-    });
-    dodgeBtn?.addEventListener("click", async (event) => {
+    }));
+    dodgeBtn?.addEventListener("click", guardListener(async (event) => {
       event.preventDefault();
       await relayRow("resolveAttack", { messageId: message.id, index, skipDodge: false });
-    });
-    applyBtn?.addEventListener("click", async (event) => {
+    }));
+    applyBtn?.addEventListener("click", guardListener(async (event) => {
       event.preventDefault();
       await relayRow("resolveAttack", { messageId: message.id, index, skipDodge: true });
-    });
+    }));
   }
 }
 
@@ -1007,29 +1008,29 @@ async function _bindFateCheckButtons(message, html) {
   rerollBtn.type = "button";
   rerollBtn.dataset.action = "fate-reroll";
   rerollBtn.textContent = game.i18n.localize("SMT.FateReroll");
-  rerollBtn.addEventListener("click", async (event) => {
+  rerollBtn.addEventListener("click", guardListener(async (event) => {
     event.preventDefault();
     await runRelayed("rerollCheck", { messageId: message.id });
-  });
+  }));
 
   const boostBtn = document.createElement("button");
   boostBtn.type = "button";
   boostBtn.dataset.action = "fate-boost";
   boostBtn.textContent = game.i18n.localize("SMT.FateBoostTN");
-  boostBtn.addEventListener("click", async (event) => {
+  boostBtn.addEventListener("click", guardListener(async (event) => {
     event.preventDefault();
     await runRelayed("boostCheck", { messageId: message.id, direction: "raise" });
-  });
+  }));
 
   // p.298: the same Fate Point may lower the TN instead.
   const lowerBtn = document.createElement("button");
   lowerBtn.type = "button";
   lowerBtn.dataset.action = "fate-lower";
   lowerBtn.textContent = game.i18n.localize("SMT.FateLowerTN");
-  lowerBtn.addEventListener("click", async (event) => {
+  lowerBtn.addEventListener("click", guardListener(async (event) => {
     event.preventDefault();
     await runRelayed("boostCheck", { messageId: message.id, direction: "lower" });
-  });
+  }));
 
   container.append(rerollBtn, boostBtn, lowerBtn);
 }
@@ -1058,10 +1059,10 @@ async function _bindFateDamageButtons(message, html) {
   halveBtn.type = "button";
   halveBtn.dataset.action = "fate-halve";
   halveBtn.textContent = game.i18n.localize("SMT.FateHalveDamage");
-  halveBtn.addEventListener("click", async (event) => {
+  halveBtn.addEventListener("click", guardListener(async (event) => {
     event.preventDefault();
     await runRelayed("halveDamage", { messageId: message.id });
-  });
+  }));
 
   container.append(halveBtn);
 }
@@ -1084,10 +1085,10 @@ async function _bindCounterButton(message, html) {
     btn.disabled = true;
     return;
   }
-  btn.addEventListener("click", async (event) => {
+  btn.addEventListener("click", guardListener(async (event) => {
     event.preventDefault();
     await relayFromControls([btn], () => runRelayedSettled("counterAttack", { messageId: message.id }), relayReachable);
-  });
+  }));
 }
 
 // Bind the negotiation card's demand and outcome buttons (p.73-76). Demands stay live across
@@ -1116,7 +1117,7 @@ async function _bindNegotiationButtons(message, html) {
 
   for (const btn of buttons) {
     if (btn.dataset.action === "negotiation-adjust" && !game.user.isGM) { btn.remove(); continue; }
-    btn.addEventListener("click", async (event) => {
+    btn.addEventListener("click", guardListener(async (event) => {
       event.preventDefault();
       for (const button of buttons) button.disabled = true;
       try {
@@ -1130,7 +1131,7 @@ async function _bindNegotiationButtons(message, html) {
       } finally {
         for (const button of buttons) button.disabled = false;
       }
-    });
+    }));
   }
 }
 
